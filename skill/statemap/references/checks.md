@@ -37,12 +37,14 @@ transitions can fail but that has no error state and no `failure_to`.
 **`undeclared-state-ref`** (medium): a transition names a state that no file declares.
 - Usually two files disagree on a state's name. Verify the real value.
 
-**`orphan-emit`** (low): an event is emitted and nothing in the model consumes it.
+**`orphan-emit`** (low): an event is emitted and nothing in the model consumes it. Not
+raised for `call` events: a call into a helper with no states of its own is normal.
 - Verify: search for consumers in unreviewed code, other repos, infrastructure config.
   Events meant to leave the system should use channel `external`.
 
-**`orphan-consume`** (medium; low for http): something waits for an event nobody emits and
-it is not an entry point.
+**`orphan-consume`** (medium; low for http and call): something waits for an event nobody
+emits and it is not an entry point. Calls are often made by name, through a dispatch table,
+or from code outside the review, so a `call` with no caller is only a hint.
 - Verify: find the producer. If it is another system, the consumer should be `entry: true`.
   If no producer exists, the handler is dead code or the producer was lost.
 
@@ -65,8 +67,10 @@ in a machine where other declared transitions are observed.
 
 ## Paradoxes
 
-**`nondeterministic-transition`** (high when guards definitely overlap; medium when they
-may): the same state and event lead to two different states.
+**`nondeterministic-transition`** (high when the guards are recorded and overlap; low when a
+guard is missing on either side, since that is usually a dropped if/else; not raised when
+both moves are inferred and the overlap is not certain): the same state and event lead to
+two different states.
 - Verify: are both handlers live for the same event? Is there an ordering that makes them
   exclusive (if/elif, priority, first-match router)? If the code makes them exclusive,
   reject and say how; the guard was extracted wrongly.
@@ -95,8 +99,10 @@ machine differently (terminal in one, normal in another; workflow in one, code i
 
 ## Error handling
 
-**`unhandled-failure`** (medium): a transition that can fail with no `failure_to` and no
-failure transition from the same states.
+**`unhandled-failure`** (medium): a transition that can fail with no `failure_to`, no
+`propagates`, and no failure exit from the state it starts in. Not raised inside a plain
+`function` machine unless the transition is an entry point: a function that raises leaves
+the failure to its caller, which is checked in its own right.
 - Verify: follow the exception. Is it caught higher up (middleware, a job runner that
   retries and dead-letters)? If so, reject and say where; if it surfaces as a 500 or a
   silently stuck entity, confirm.
@@ -117,7 +123,8 @@ not cover that privilege (none, or only a lower role).
   request data, impersonation without an admin check.
 
 **`unguarded-boundary`** (high when marked crossing; medium when trust zones differ): control
-crosses a trust boundary with no auth on that transition.
+crosses a trust boundary with no auth on that transition. Not raised for an operator's own
+command line (`cli`) unless the transition is marked as crossing.
 - Verify: is the check made on an earlier transition, or by infrastructure (mTLS, network
   policy)? If so, reject and name it.
 

@@ -280,7 +280,8 @@ def _undeclared_ref(model):
 @check("orphan-emit", "missing-link")
 def _orphan_emit(model):
     for key, e in model["events"].items():
-        if e["emitters"] and not e["consumers"] and not key.startswith("external:"):
+        # A call with no modelled callee is a call into a helper that holds no state: normal.
+        if e["emitters"] and not e["consumers"] and not key.startswith(("external:", "call:")):
             first = e["emitters"][0]
             yield finding("orphan-emit", "missing-link", "low",
                           f"Event `{key}` is emitted ({len(e['emitters'])}x) but nothing in the model consumes it.",
@@ -299,9 +300,11 @@ def _orphan_consume(model):
         if not waiting:
             continue
         first = waiting[0]
-        sev = "low" if channel == "http" else "medium"
+        # Calls are often made by name, through a dispatch table or from unreviewed code.
+        sev = "low" if channel in ("http", "call") else "medium"
+        what = "nothing in the model calls it" if channel == "call" else "nothing in the model emits it"
         yield finding("orphan-consume", "missing-link", sev,
-                      f"`{first['machine']}` waits for `{key}`, but nothing in the model emits it and it is not marked as an entry point.",
+                      f"`{first['machine']}` waits for `{key}`, but {what} and it is not marked as an entry point.",
                       machine=first["machine"], subject=key, layer="code",
                       evidence=_transition_evidence(model, first),
                       suggestion="Find the producer (it may be in an unreviewed file) or mark the transition entry: true.")
@@ -373,8 +376,13 @@ def _nondeterministic(model):
                     level = guards_overlap(a, b)
                     if not level:
                         continue
+                    if a.get("source") == b.get("source") == "inferred" and level != "definite":
+                        continue
                     reported.add(pair)
-                    sev = "high" if level == "definite" else "medium"
+                    # Two moves with no guard recorded on either usually means the extractor
+                    # dropped an if/else, not that the code is ambiguous.
+                    unknown = not (a.get("guard") or a.get("guard_expr") or b.get("guard") or b.get("guard_expr"))
+                    sev = "low" if unknown or level == "likely" else "high"
                     yield finding("nondeterministic-transition", "paradox", sev,
                                   f"In `{m['id']}`, state `{frm}` on `{evk}` can go to both `{a['to']}` and `{b['to']}`: the guards ({a.get('guard') or 'none'} / {b.get('guard') or 'none'}) {'overlap' if level == 'definite' else 'may overlap'}.",
                                   machine=m["id"], subject=f"{pair[0]}|{pair[1]}", layer=m["layer"],
@@ -479,7 +487,11 @@ def _unhandled_failure(model):
         for frm, t in expanded(m):
             out_by_state[frm].append(t)
         for t in m["transitions"]:
-            if not t.get("can_fail") or t.get("failure_to"):
+            if not t.get("can_fail") or t.get("failure_to") or t.get("propagates"):
+                continue
+            # A failing step inside a plain function usually raises to its caller; that is
+            # handling, not a gap. Flag it there only when nothing above can catch it.
+            if m.get("kind") == "function" and not t.get("entry"):
                 continue
             siblings = out_by_state[t["from"]]  # a failure exit from the state the work started in
             if any(s is not t and FAILURE_WORDS.search(s["event"]) for s in siblings):
@@ -587,7 +599,8 @@ def _boundary(model):
     for m in machines(model):
         st = states_of(m)
         for frm, t in expanded(m):
-            if t.get("auth"):
+            # A command line run by the operator on their own machine is their own trust zone.
+            if t.get("auth") or (t.get("channel") == "cli" and not t.get("crosses_boundary")):
                 continue
             a, b = st.get(frm, {}), st.get(t["to"], {})
             zones_differ = a.get("trust") and b.get("trust") and a["trust"] != b["trust"]
@@ -803,12 +816,11 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
                     f[k] = old[k]
             if old.get("verdict_severity"):
                 f["severity"] = old["verdict_severity"]
-    ran = {c for c, _cat, _fn in CHECKS if not only or c in only}
     fresh_ids = {f["id"] for f in fresh}
     for fid, old in previous.items():
         if fid in fresh_ids:
             continue
-        if old["check"] not in ran:
+        if only and old["check"] not in only:
             fresh.append(old)  # its check did not run: leave it untouched
         elif old.get("status") in ("confirmed", "fixed", "reopened", "uncertain"):
             fresh.append(dict(old, status="resolved"))
