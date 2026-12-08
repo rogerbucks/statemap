@@ -185,7 +185,9 @@ that changes behaviour is a product decision for the user, never a fixer's call.
    (`missed` in their verdicts); `S verdicts` keeps them as gaps. If any are open, run the
    audit batches `S plan` lists (files with gaps come first), then `S build` and
    `S analyse`. A gap closes when a finding points at the same code. Open gaps stay on
-   the action list, marked as unverified, so a miss never drops out of sight.
+   the action list, marked as unverified, so a miss never drops out of sight. A gap a
+   person judges not real is closed with `S gap dismiss <G-id> --reason "..."` (`S gap list`
+   shows them; `S gap reopen <G-id>` undoes it).
 
 ### 7. Report and action list
 

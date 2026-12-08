@@ -243,7 +243,7 @@ class VerdictsAndFixes(unittest.TestCase):
         self.assertEqual(run(self.out, "reviews"), 0)
         self.assertEqual(self.get(f["id"])["status"], "confirmed")
         self.assertFalse(list((self.out / "reviews").glob("*.json")))
-        run(self.out, "brief", "fix", "1")
+        run(self.out, "brief", "fix", "1", "--workdir", "/tmp/wt")
         self.assertIn("rejected by the reviewer", (self.out / "briefs" / "fix-01.md").read_text())
         run(self.out, "tasks")
         self.assertIn("Fragility (special-case, blocking)", (self.out / "shop.tasks.md").read_text())
@@ -382,7 +382,8 @@ class InventoryTests(unittest.TestCase):
             files = read(out / "inventory.json")["files"]
             status = {f["path"]: f["status"] for f in files}
             self.assertEqual(status["evil$(touch pwned).py"], "unsafe-name")
-            self.assertEqual(sorted(st for p, st in status.items() if p in ("a/b.py", "a__b.py")), ["name-collision", "new"])
+            # Each gets its own fragment name, so neither is dropped.
+            self.assertEqual(sorted(st for p, st in status.items() if p in ("a/b.py", "a__b.py")), ["new", "new"])
             comp = {f["path"]: f.get("component") for f in files}
             self.assertEqual(comp["[id]/page.py"], "_id_")
             # Every path in a validate command is quoted.

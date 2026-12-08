@@ -16,7 +16,16 @@ from pathlib import Path
 from typing import Any
 
 from .inventory import extractable, fragment_state
-from .util import REFERENCES_DIR, SCHEMA_DIR, StatemapError, bundle_paths, fragment_name, read_json, write_json
+from .util import (
+    REFERENCES_DIR,
+    SCHEMA_DIR,
+    StatemapError,
+    bundle_paths,
+    fragment_name,
+    pass_fragment_name,
+    read_json,
+    write_json,
+)
 
 SCRIPT = Path(__file__).resolve().parents[1] / "statemap.py"
 SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
@@ -119,6 +128,29 @@ def safe_path(p: str) -> str:
     return "".join(c if c.isprintable() and c != "`" else "?" for c in p)
 
 
+SAFE_WORD = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+
+
+def safe_word(name: Any, what: str = "component") -> str:
+    """A component name as the fragment schema allows it, or refuse the brief.
+
+    Component names reach briefs and file names unfenced, so one that is not a plain word
+    (from an old inventory, say, or a hand-edited file) stops here.
+    """
+    if not isinstance(name, str) or not SAFE_WORD.fullmatch(name) or name.strip(".") != name:
+        raise StatemapError(f"{what} name {str(name)[:80]!r} is not a plain word (letters, digits, _ . -): "
+                            "re-run `statemap inventory` and `statemap build`")
+    return name
+
+
+def _workdir(workdir: str | None, cfg: dict[str, Any], kind: str) -> str:
+    """The worktree a fixer or reviewer works in. Never the reviewed repo by default."""
+    if not workdir:
+        raise StatemapError(f"brief {kind} needs --workdir: a branch or worktree made for the fixes, "
+                            "so nothing is changed in the reviewed repo by accident")
+    return str(Path(workdir).expanduser().resolve())
+
+
 def _fill(text: str, values: dict[str, str]) -> str:
     """Fill the template's own placeholders in one pass.
 
@@ -205,7 +237,7 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
     if shard is None:
         raise StatemapError(f"no shard {shard_id}; run `statemap shard` and pick an id from shards.json")
     repo = Path(cfg["repo"])
-    comps = {f.get("component", "root") for f in shard["files"]}
+    comps = {safe_word(f.get("component", "root")) for f in shard["files"]}
     file_lines = []
     for f in shard["files"]:
         target = out / "fragments" / fragment_name(f["path"])
@@ -218,7 +250,7 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
     doc = shard.get("kind") == "document"
     text = _fill(_template("extract-doc" if doc else "extract"), {
         "SHARD": shard_id,
-        "COMPONENT": shard["component"],
+        "COMPONENT": ", ".join(sorted(comps)),
         "REPO": str(repo),
         "OUT": str(out),
         "FILES": "\n".join(file_lines),
@@ -291,8 +323,10 @@ def brief_pass(out: Path, cfg: dict[str, Any], kind: str, component: str) -> Pat
     comps = sorted(model.get("components", {}))
     if component not in comps:
         raise StatemapError(f"no component {component!r}; components are: {', '.join(comps)}")
+    safe_word(component)
+    comps = [c for c in comps if SAFE_WORD.fullmatch(c)]
     name = f"_{kind}/{component}"
-    target = out / "fragments" / fragment_name(name)
+    target = out / "fragments" / pass_fragment_name(kind, component)
     files = sorted(model["components"][component].get("files", []))
     hashes = model.get("file_hashes", {})
     covers = {f: hashes[f] for f in files if f in hashes}
@@ -319,12 +353,12 @@ def brief_pass(out: Path, cfg: dict[str, Any], kind: str, component: str) -> Pat
 
 def pass_state(out: Path, model: dict[str, Any], kind: str, component: str) -> str:
     """missing, stale (its files changed or it does not cover them all) or done."""
-    path = out / "fragments" / fragment_name(f"_{kind}/{component}")
+    path = out / "fragments" / pass_fragment_name(kind, component)
     if not path.exists():
         return "missing"
     try:
         covers = read_json(path).get("covers") or {}
-    except ValueError:
+    except (OSError, ValueError, AttributeError):
         return "stale"
     hashes = model.get("file_hashes", {})
     files = {f for f in model["components"].get(component, {}).get("files", []) if f in hashes}
@@ -498,6 +532,7 @@ def review_tier(batch: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
 
 
 def brief_review(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None) -> Path:
+    wd = _workdir(workdir, cfg, "review")
     model = _load_model(out, cfg)
     batches = review_batches(model)
     if not batches:
@@ -520,7 +555,7 @@ def brief_review(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None
         )
     text = _fill(_template("review"), {
         "BATCH": str(batch),
-        "WORKDIR": workdir or str(cfg["repo"]),
+        "WORKDIR": wd,
         "FINDINGS": fence("\n\n".join(items)),
         "SCHEMA": str(SCHEMA_DIR / "review.schema.json"),
         "CHECKS": str(REFERENCES_DIR / "checks.md"),
@@ -531,6 +566,7 @@ def brief_review(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None
 
 
 def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, run_tests: bool = False) -> Path:
+    wd = _workdir(workdir, cfg, "fix")
     model = _load_model(out, cfg)
     batches = fix_batches(model)
     if not batches:
@@ -549,7 +585,7 @@ def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, r
         )
     text = _fill(_template("fix"), {
         "BATCH": str(batch),
-        "WORKDIR": workdir or str(cfg["repo"]),
+        "WORKDIR": wd,
         "FINDINGS": fence("\n\n".join(items)),
         "SCHEMA": str(SCHEMA_DIR / "fix.schema.json"),
         "CHECKS": str(REFERENCES_DIR / "checks.md"),
@@ -592,6 +628,7 @@ def brief_simplify(out: Path, cfg: dict[str, Any], component: str) -> Path:
     comps = sorted(model.get("components", {}))
     if component not in comps:
         raise StatemapError(f"no component {component!r}; components are: {', '.join(comps)}")
+    safe_word(component)
     repo = Path(cfg["repo"])
     files = sorted(model["components"][component].get("files", []))
     tests = [t for t in _tests_for(out, repo, files) if t not in files]

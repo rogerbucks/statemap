@@ -6,13 +6,14 @@ Deterministic and incremental: a file whose hash is unchanged keeps its fragment
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
-from .util import StatemapError, fragment_name, now_iso, read_json, sha256_file, warn, write_json
+from .util import StatemapError, fragment_name, legacy_fragment_name, now_iso, read_json, warn, write_json
 
 LANGUAGES = {
     ".py": "python", ".pyi": "python",
@@ -183,26 +184,52 @@ def risk_tier(entry: dict[str, Any]) -> str:
 _PY_ENUM_BASES = re.compile(r"\b(?:Enum|IntEnum|StrEnum|Flag|IntFlag|TextChoices|IntegerChoices)\b")
 
 
+# Settings that make git run a program, switched off on every call. The repo under review is
+# untrusted, and its .git/config is part of it.
+_GIT_SAFE_CONFIG = (
+    "core.fsmonitor=false", "core.hooksPath=" + os.devnull, "core.untrackedCache=false",
+    "core.pager=cat", "core.sshCommand=false", "protocol.allow=never", "diff.external=",
+    "credential.helper=", "core.askPass=", "core.editor=false",
+)
+
+
+def git_env() -> dict[str, str]:
+    """The environment for git: no system or global config, no inherited GIT_* overrides, no pager or prompt."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
+               GIT_PAGER="cat", PAGER="cat", GIT_OPTIONAL_LOCKS="0", GIT_ASKPASS="", SSH_ASKPASS="")
+    return env
+
+
+def git_command(repo: Path, *args: str) -> list[str]:
+    """A git command line that reads the repo's files but runs nothing the repo names.
+
+    safe.directory is left alone on purpose: when git refuses a repo owned by someone else,
+    the caller walks the folder instead of overriding that check.
+    """
+    cmd = ["git", "--no-pager"]
+    for item in _GIT_SAFE_CONFIG:
+        cmd += ["-c", item]
+    return cmd + ["-C", str(repo), *args]
+
+
 def _list_files(repo: Path) -> list[str]:
     """Repo-relative paths; uses git when present so .gitignore is honoured."""
     if (repo / ".git").exists():
         try:
-            # The repo under review is untrusted, and its .git/config can name programs for git to
-            # run (core.fsmonitor, for one). Switch those off and ignore system and global config.
-            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
-            res = subprocess.run(
-                ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull,
-                 "-c", "core.untrackedCache=false", "-c", "protocol.allow=never",
-                 "-C", str(repo), "ls-files", "-co", "--exclude-standard", "-z"],
-                check=True, capture_output=True, env=env, timeout=120,
-            )
+            res = subprocess.run(git_command(repo, "ls-files", "-co", "--exclude-standard", "-z"),
+                                 check=True, capture_output=True, env=git_env(), timeout=120,
+                                 stdin=subprocess.DEVNULL)
             return sorted(p for p in res.stdout.decode("utf-8", "replace").split("\0") if p)
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             warn(f"git ls-files failed ({exc}); walking the folder instead")
     found = []
     for path in repo.rglob("*"):
-        if path.is_file():
-            found.append(path.relative_to(repo).as_posix())
+        try:
+            if path.is_file():
+                found.append(path.relative_to(repo).as_posix())
+        except OSError:
+            continue
     return sorted(found)
 
 
@@ -234,7 +261,8 @@ def common_root(paths: list[str]) -> str:
 # runs or read as instructions: control characters, quotes, and the shell's own metacharacters.
 # Paths in commands are quoted as well; this is the second lock.
 UNSAFE_PATH = re.compile(r"[\x00-\x1f\x7f`$'\"\\;|&<>*?!{}]")
-PASS_FRAGMENT = re.compile(r"^_(?:lift|security)__")
+# Paths that lift and security pass fragments use as their `file`; a repo file there would be misread as one.
+RESERVED_PREFIXES = ("_lift/", "_security/")
 
 
 def clean_component(name: str) -> str:
@@ -356,9 +384,15 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             files.append(entry)
             continue
         fname = fragment_name(rel)
-        if PASS_FRAGMENT.match(fname) or fname in frag_names:
-            other = frag_names.get(fname, "a lift or security pass")
-            entry.update(status="name-collision", reason=f"its fragment name {fname} is the same as {other}'s")
+        if rel.startswith(RESERVED_PREFIXES):
+            entry.update(status="name-collision", reason="its path is where lift and security pass fragments are recorded")
+            files.append(entry)
+            continue
+        # fragment_name gives each path its own name; this catches what it cannot, such as two
+        # names that differ only in case on a case-insensitive disk.
+        if fname.casefold() in frag_names:
+            entry.update(status="name-collision",
+                         reason=f"its fragment name {fname} is the same as {frag_names[fname.casefold()]}'s on this disk")
             files.append(entry)
             continue
         reason = _ignored(rel, extra)
@@ -381,14 +415,19 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
                                                   "to include it") if convert else "not a source language")
             files.append(entry)
             continue
-        raw = path.read_bytes()
+        try:
+            raw = path.read_bytes()
+        except OSError as exc:
+            entry.update(status="unreadable", reason=f"could not be read: {exc.strerror or exc}")
+            files.append(entry)
+            continue
         if b"\0" in raw[:8192]:
             entry.update(status="ignored", reason="binary")
             files.append(entry)
             continue
         text = raw.decode("utf-8", errors="replace")
         head = "\n".join(text.splitlines()[:5]).lower()
-        entry["sha256"] = sha256_file(path)
+        entry["sha256"] = hashlib.sha256(raw).hexdigest()  # the bytes read above, not a second read
         entry["bytes"] = len(raw)
         entry["lines"] = text.count("\n") + (0 if text.endswith("\n") or not text else 1)
         entry["tokens"] = max(1, len(raw) // 4)
@@ -397,7 +436,8 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             entry.update(status="generated", reason="generated-file marker in header")
             files.append(entry)
             continue
-        frag_names[fname] = rel
+        frag_names[fname.casefold()] = rel
+        _migrate_fragment(out, rel, fname)
         file_syms = doc_sections(text, rel) if entry.get("document") else symbols_for(text, entry["language"], rel)
         symbols.extend(file_syms)
         entry["signals"] = doc_signals(text, file_syms) if entry.get("document") else signals_for(text, file_syms)
@@ -424,7 +464,28 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         frag = out / "fragments" / fragment_name(rel)
         if frag.exists():
             frag.unlink()
+        legacy = out / "fragments" / legacy_fragment_name(rel)
+        try:
+            if legacy != frag and legacy.exists() and read_json(legacy).get("file") == rel:
+                legacy.unlink()
+        except (OSError, ValueError, AttributeError):
+            pass
     return inv
+
+
+def _migrate_fragment(out: Path, rel: str, fname: str) -> None:
+    """Rename a fragment written under the old, ambiguous name, if it is this file's."""
+    legacy = legacy_fragment_name(rel)
+    if legacy == fname:
+        return
+    old, new = out / "fragments" / legacy, out / "fragments" / fname
+    if not old.exists() or new.exists():
+        return
+    try:
+        if read_json(old).get("file") == rel:
+            old.rename(new)
+    except (OSError, ValueError, AttributeError):
+        pass
 
 
 def extractable(inv: dict[str, Any]) -> list[dict[str, Any]]:
@@ -438,6 +499,6 @@ def fragment_state(out: Path, entry: dict[str, Any]) -> str:
         return "missing"
     try:
         data = read_json(path)
-    except ValueError:
+    except (OSError, ValueError):
         return "stale"
     return "done" if data.get("sha256") == entry.get("sha256") else "stale"
