@@ -33,7 +33,7 @@ from .checks import (
     proven_rank,
     states_of,
 )
-from .util import read_json, warn
+from .util import read_json, sha256_file, warn
 
 SIMPLIFY_DIR = "simplify"
 # Transition fields that make up its behaviour; ids, evidence and confidence do not.
@@ -224,10 +224,22 @@ def attach(model: dict[str, Any], out: Path) -> None:
     model["simplify_unusable"] = sorted(unusable)
 
 
+def file_hash(model: dict[str, Any], rel: str) -> str | None:
+    """A file's hash from the inventory or, for one it does not hold (tests the config
+    ignores, say), from the repo itself. None when it is gone or outside the repo."""
+    h = model.get("file_hashes", {}).get(rel)
+    if h or not model.get("repo"):
+        return h
+    root = Path(model["repo"]).resolve()
+    p = (root / rel).resolve()
+    if not p.is_relative_to(root) or not p.is_file():
+        return None
+    return sha256_file(p)
+
+
 def stale_files(model: dict[str, Any], covers: dict[str, str]) -> list[str]:
     """Files a pass read that have changed or gone since."""
-    hashes = model.get("file_hashes", {})
-    return [f for f, h in covers.items() if hashes.get(f) != h]
+    return [f for f, h in covers.items() if file_hash(model, f) != h]
 
 
 SAVING_SEVERITY = [(200, "medium"), (30, "low")]

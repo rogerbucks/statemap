@@ -90,6 +90,21 @@ RECORD = {
 }
 
 
+class Hashes(unittest.TestCase):
+    def test_files_outside_the_inventory_hash_from_the_repo(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        repo = Path(tempfile.mkdtemp())
+        (repo / "tests").mkdir()
+        (repo / "tests" / "test_x.py").write_text("assert True\n")
+        h = hashlib.sha256(b"assert True\n").hexdigest()
+        m = {"repo": str(repo), "file_hashes": {}}
+        self.assertEqual(simplify.stale_files(m, {"tests/test_x.py": h}), [])
+        self.assertEqual(simplify.stale_files(m, {"tests/gone.py": h}), ["tests/gone.py"])
+        self.assertEqual(simplify.stale_files(m, {"../outside.py": h}), ["../outside.py"])
+
+
 class Proposals(unittest.TestCase):
     def setUp(self):
         self.out = gold_out()
