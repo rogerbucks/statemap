@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import re
 import sys
 from collections import Counter
@@ -58,7 +59,7 @@ def cmd_init(args, out: Path) -> int:
         if args.name:
             cfg["name"] = args.name
     else:
-        cfg = dict(DEFAULT_CONFIG)
+        cfg = copy.deepcopy(DEFAULT_CONFIG)
         cfg.update(repo=str(repo), name=args.name or repo.name)
     if getattr(args, "documents", None):
         cfg["documents"] = args.documents
@@ -113,7 +114,7 @@ def cmd_brief(args, out: Path) -> int:
         path = brief_pass(out, cfg, args.kind, args.target)
     elif args.kind == "simplify":
         path = brief_simplify(out, cfg, args.target)
-    elif not args.target.isdigit():
+    elif not re.fullmatch(r"[0-9]{1,6}", args.target):
         raise StatemapError(f"brief {args.kind} takes a batch number, not {args.target!r}")
     elif args.kind == "audit":
         path = brief_audit(out, cfg, int(args.target))
@@ -149,10 +150,8 @@ def cmd_validate(args, out: Path) -> int:
                            else ("verdicts", check_verdict))
         bad = 0
         for path in sorted((out / folder).glob("*.json")):
-            try:
-                errors = checker(read_json(path), ids)
-            except ValueError as exc:
-                errors = [f"cannot read JSON: {exc}"]
+            rec, err = _read_record(path)
+            errors = [err] if err else checker(rec, ids)
             bad += len(errors)
             print(("FAIL " if errors else "ok ") + str(path))
             for e in errors:
@@ -211,19 +210,41 @@ def cmd_analyse(args, out: Path) -> int:
     return 0
 
 
+def _read_record(path: Path) -> tuple[Any, str | None]:
+    """A verdict, fix or review record, or the reason it cannot be read. Never raises."""
+    try:
+        return read_json(path), None
+    except (OSError, ValueError) as exc:
+        return None, f"cannot read JSON: {exc}"
+
+
 def _archive(path: Path) -> None:
     """Move an applied record into applied/ so a later run does not apply it again."""
     dest_dir = path.parent / "applied"
-    dest_dir.mkdir(exist_ok=True)
-    dest = dest_dir / path.name
-    n = 1
-    while dest.exists():
-        dest = dest_dir / f"{path.stem}.{n}{path.suffix}"
-        n += 1
-    path.rename(dest)
+    try:
+        dest_dir.mkdir(exist_ok=True)
+        dest = dest_dir / path.name
+        n = 1
+        while dest.exists():
+            dest = dest_dir / f"{path.stem}.{n}{path.suffix}"
+            n += 1
+        path.rename(dest)
+    except OSError as exc:
+        # The model already holds the record, so this is not lost; it may be offered again next run.
+        warn(f"{path.name}: applied but not moved to applied/ ({exc}); move it by hand")
+
+
+def _save_then_archive(out: Path, cfg: dict[str, Any], model: dict[str, Any], done: list[Path]) -> None:
+    """Save the model first, then move the records it now holds, so a crash between them loses nothing."""
+    _save(out, cfg, model)
+    for p in done:
+        _archive(p)
 
 
 LOCKED_STATUSES = ("fixed", "reopened", "resolved")
+# A fix review applies only while the fix loop is open: a fixed finding, or a partial fix on a
+# confirmed or reopened one. Never to a resolved finding, which a rejection would reopen.
+REVIEWABLE_STATUSES = ("fixed", "confirmed", "reopened")
 
 
 def _finding_files(f: dict[str, Any]) -> set[str]:
@@ -264,10 +285,9 @@ def cmd_verdicts(args, out: Path) -> int:
     refused = skipped = gaps_added = 0
     vdir = out / "verdicts"
     for path in sorted(vdir.glob("*.json")) if vdir.exists() else []:
-        try:
-            v = read_json(path)
-        except ValueError as exc:
-            warn(f"{path.name}: unreadable ({exc})")
+        v, err = _read_record(path)
+        if err:
+            warn(f"{path.name}: unreadable ({err})")
             refused += 1
             continue
         errors = check_verdict(v, set(index))
@@ -311,9 +331,7 @@ def cmd_verdicts(args, out: Path) -> int:
             f["severity"] = f["verdict_severity"]
         f["verdict_hashes"] = {p: hashes[p] for p in sorted(_finding_files(f)) if p in hashes}
     match_gaps(model)
-    _save(out, cfg, model)
-    for p in done:  # only once the model holding them is saved
-        _archive(p)
+    _save_then_archive(out, cfg, model, done)
     print(f"applied verdicts to {len(new)} finding(s), {disagreements} disagreement(s) marked uncertain, "
           f"{skipped} skipped (finding in the fix loop), refused {refused}")
     open_gaps = [g for g in model.get("gaps", []) if g["status"] == "open"]
@@ -331,10 +349,9 @@ def cmd_fixes(args, out: Path) -> int:
     applied = refused = 0
     fdir = out / "fixes"
     for path in sorted(fdir.glob("*.json")) if fdir.exists() else []:
-        try:
-            rec = read_json(path)
-        except ValueError as exc:
-            warn(f"{path.name}: unreadable ({exc})")
+        rec, err = _read_record(path)
+        if err:
+            warn(f"{path.name}: unreadable ({err})")
             refused += 1
             continue
         errors = check_fix(rec, set(index))
@@ -352,9 +369,7 @@ def cmd_fixes(args, out: Path) -> int:
             f["status"] = "fixed"
         applied += 1
         done.append(path)
-    _save(out, cfg, model)
-    for p in done:  # only once the model holding them is saved
-        _archive(p)
+    _save_then_archive(out, cfg, model, done)
     print(f"applied {applied} fix record(s), refused {refused}. Next: the adversarial fix review "
           "(`statemap plan`), then re-run inventory, extraction of changed files, build and analyse.")
     return 1 if refused else 0
@@ -369,16 +384,19 @@ def cmd_reviews(args, out: Path) -> int:
     accepted = rejected = refused = 0
     rdir = out / "reviews"
     for path in sorted(rdir.glob("*.json")) if rdir.exists() else []:
-        try:
-            rec = read_json(path)
-        except ValueError as exc:
-            warn(f"{path.name}: unreadable ({exc})")
+        rec, err = _read_record(path)
+        if err:
+            warn(f"{path.name}: unreadable ({err})")
             refused += 1
             continue
         errors = check_review(rec, set(index))
-        f = index.get(rec.get("finding", ""), {}) if isinstance(rec, dict) else {}
-        if not errors and not f.get("fix"):
-            errors = [f"{rec['finding']} has no fix record to review"]
+        if not errors:  # only a valid record's fields are read
+            f = index[rec["finding"]]
+            if not f.get("fix"):
+                errors = [f"{rec['finding']} has no fix record to review"]
+            elif f["fix"].get("review") != "pending" or f.get("status") not in REVIEWABLE_STATUSES:
+                errors = [f"{rec['finding']} is {f.get('status', 'candidate')} and its fix is not waiting for review; "
+                          "review not applied"]
         if errors:
             warn(f"{path.name}: {errors[0]}")
             refused += 1
@@ -390,11 +408,43 @@ def cmd_reviews(args, out: Path) -> int:
         else:
             accepted += 1
         done.append(path)
-    _save(out, cfg, model)
-    for p in done:  # only once the model holding them is saved
-        _archive(p)
+    _save_then_archive(out, cfg, model, done)
     print(f"fix reviews: {accepted} accepted, {rejected} rejected (back to fix), refused {refused}")
     return 1 if refused else 0
+
+
+def cmd_gap(args, out: Path) -> int:
+    """List gaps, or dismiss one with a reason (and reopen it), so a false report can be closed."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    gaps = model.get("gaps", [])
+    if args.action == "list":
+        for g in gaps:
+            e = g["evidence"][0]
+            why = f" ({g['dismissed_reason']})" if g.get("dismissed_reason") else ""
+            print(f"{g['id']}  {g['status']:<9} {e['file']}:{e['line']}  {g['summary']}{why}")
+        if not gaps:
+            print("no gaps reported")
+        return 0
+    if not args.id:
+        raise StatemapError(f"gap {args.action} needs a gap id (`statemap gap list`)")
+    g = next((x for x in gaps if x["id"] == args.id), None)
+    if g is None:
+        raise StatemapError(f"no gap {args.id}; `statemap gap list` shows them")
+    if args.action == "dismiss":
+        reason = (args.reason or "").strip()
+        if not reason:
+            raise StatemapError("dismissing a gap needs --reason: say why it is not a real miss")
+        g.update(status="dismissed", dismissed_reason=reason[:500], dismissed_at=now_iso())
+        g.pop("covered_by", None)
+    else:
+        g.pop("dismissed_reason", None)
+        g.pop("dismissed_at", None)
+        g["status"] = "open"
+    match_gaps(model)
+    _save(out, cfg, model)
+    print(f"{g['id']} is {g['status']}")
+    return 0
 
 
 def cmd_tasks(args, out: Path) -> int:
@@ -690,6 +740,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("plan", help="every subagent job still to run, with its model tier")
     sub.add_parser("fixes", help="stage 8: apply fix records to findings")
     sub.add_parser("reviews", help="stage 8: apply adversarial fix reviews (a rejected fix goes back to the fixers)")
+    s = sub.add_parser("gap", help="list the gaps verifiers reported, or dismiss one with a reason")
+    s.add_argument("action", choices=["list", "dismiss", "reopen"])
+    s.add_argument("id", nargs="?", help="gap id, G-...")
+    s.add_argument("--reason", help="dismiss: why this is not a real miss")
     sub.add_parser("tasks", help="write the action list of confirmed findings")
     s = sub.add_parser("mission", help="the mission: derive or write it, bind it to the model, see what is met")
     s.add_argument("action", choices=["derive", "check", "accept", "bind", "accept-bindings", "status"])

@@ -30,11 +30,23 @@ EOF
 chmod -R a-w "$STAGE"
 chmod u+w "$STAGE"
 
+# Move the old copy aside, put the new one in place, and only then delete the old one, so a
+# failed move leaves the previous install working rather than nothing.
+OLD=""
 if [ -e "$DEST" ]; then
-  chmod -R u+w "$DEST"
-  rm -r "$DEST"
+  OLD=$(mktemp -d "$DEST_DIR/.statemap-old.XXXXXX")
+  chmod u+w "$DEST"
+  mv "$DEST" "$OLD/statemap"
 fi
-mv "$STAGE" "$DEST"
+if ! mv "$STAGE" "$DEST"; then
+  [ -n "$OLD" ] && mv "$OLD/statemap" "$DEST" && rmdir "$OLD"
+  echo "install: could not move the new copy into place; the previous install is unchanged" >&2
+  exit 1
+fi
 trap - EXIT
 chmod a-w "$DEST"
+if [ -n "$OLD" ]; then
+  chmod -R u+w "$OLD"
+  rm -rf "$OLD"
+fi
 echo "installed statemap ($COMMIT) to $DEST"

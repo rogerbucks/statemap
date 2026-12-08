@@ -345,7 +345,7 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     arch = lift_architecture(stitched["machines"], events, stitched["components"])
     machines = stitched["machines"] + ([arch] if len(arch["states"]) > 1 else [])
     inv_path = out / "inventory.json"
-    coverage = {"files": 0, "fragments": len([f for f in frags if not f["file"].startswith("_")])}
+    coverage = {"files": 0, "fragments": len([f for f in frags if not f["file"].startswith(PASS_PREFIXES)])}
     if inv_path.exists():
         inv = read_json(inv_path)
         coverage["files"] = len([f for f in inv["files"] if f["status"] in ("new", "changed", "unchanged")])

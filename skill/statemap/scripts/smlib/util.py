@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 import hashlib
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 SKILL_DIR = Path(__file__).resolve().parents[2]
 SCHEMA_DIR = SKILL_DIR / "schema"
@@ -70,11 +73,19 @@ def read_json(path: Path) -> Any:
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2, sort_keys=False, ensure_ascii=False)
-        fh.write("\n")
-    os.replace(tmp, path)
+    # A temp file of its own, so two writers of the same path never share one half-written file.
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=False, ensure_ascii=False)
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def sha256_file(path: Path) -> str:
@@ -99,18 +110,92 @@ def load_config(out: Path) -> dict[str, Any]:
     path = out / "config.json"
     if not path.exists():
         raise StatemapError(f"no config at {path}: run `statemap init REPO --out {out}` first")
-    cfg = dict(DEFAULT_CONFIG)
-    user = read_json(path)
-    cfg.update(user)
-    cfg["models"] = {**DEFAULT_CONFIG["models"], **user.get("models", {})}
+    try:
+        user = read_json(path)
+    except (OSError, ValueError) as exc:
+        raise StatemapError(f"cannot read {path}: {exc}") from None
+    if not isinstance(user, dict):
+        raise StatemapError(f"{path} must hold a JSON object")
+    # A deep copy, so a change to one review's lists or maps never leaks into the defaults.
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg.update(copy.deepcopy(user))
+    models = user.get("models", {})
+    if not isinstance(models, dict):
+        raise StatemapError(f"{path}: models must be an object")
+    cfg["models"] = {**DEFAULT_CONFIG["models"], **models}
     if not cfg.get("repo"):
         raise StatemapError(f"{path} has no repo")
+    problems = config_errors(cfg)
+    if problems:
+        raise StatemapError(f"{path}: " + "; ".join(problems))
     return cfg
 
 
+_CONFIG_TYPES: dict[str, tuple[type, ...]] = {
+    "repo": (str,), "name": (str,), "privilege_order": (list,), "link_template": (str,),
+    "shard_tokens": (int,), "max_parallel": (int,), "large_file_lines": (int,), "chunk_lines": (int,),
+    "documents": (str,), "ignore": (list,), "components": (dict,), "models": (dict,),
+}
+
+
+def config_errors(cfg: dict[str, Any]) -> list[str]:
+    """Type problems in a loaded config, each named, so a bad edit fails here and not deep in a stage."""
+    errors = []
+    for key, types in _CONFIG_TYPES.items():
+        val = cfg.get(key)
+        if val is None and key == "name":
+            continue
+        if not isinstance(val, types) or (int in types and isinstance(val, bool)):
+            errors.append(f"{key} must be {' or '.join(t.__name__ for t in types)}, not {type(val).__name__}")
+    for key in ("shard_tokens", "max_parallel", "large_file_lines", "chunk_lines"):
+        if isinstance(cfg.get(key), int) and cfg[key] < 1:
+            errors.append(f"{key} must be at least 1")
+    for key in ("privilege_order", "ignore"):
+        if isinstance(cfg.get(key), list) and not all(isinstance(x, str) for x in cfg[key]):
+            errors.append(f"{key} must be a list of strings")
+    for key in ("components", "models"):
+        if isinstance(cfg.get(key), dict) and not all(isinstance(k, str) and isinstance(v, str)
+                                                       for k, v in cfg[key].items()):
+            errors.append(f"{key} must map strings to strings")
+    return errors
+
+
+def _plain_ok(path: str) -> bool:
+    """True when joining the path's parts with `__` can be read back one way only.
+
+    Folders may not hold `__` or start or end with `_`; the file name may hold `__` only when
+    it starts with `_` (as `__init__.py` does); the path may not start with `_` (pass fragments
+    do) or hold `%` (escaped names do). Every other path gets an escaped name.
+    """
+    if not path or "%" in path or path.startswith("_"):
+        return False
+    *dirs, last = path.split("/")
+    if any(not d or "__" in d or d.startswith("_") or d.endswith("_") for d in dirs):
+        return False
+    return bool(last) and ("__" not in last or last.startswith("_"))
+
+
 def fragment_name(file: str) -> str:
-    """Fragment file name for a repo path or pass name: a/b.py -> a__b.py.json."""
+    """Fragment file name for a repo path: a/b.py -> a__b.py.json, one name per path.
+
+    Most paths keep the readable form. A path that form could confuse with another (`a__b.py`
+    against `a/b.py`) gets `%` and its percent-encoded path instead, which no readable name or
+    pass fragment name can equal.
+    """
+    path = file.replace("\\", "/").strip("/")
+    if _plain_ok(path):
+        return path.replace("/", "__") + ".json"
+    return "%" + quote(path, safe="") + ".json"
+
+
+def legacy_fragment_name(file: str) -> str:
+    """The name earlier versions used, which could give two paths the same name."""
     return file.replace("\\", "/").strip("/").replace("/", "__") + ".json"
+
+
+def pass_fragment_name(kind: str, component: str) -> str:
+    """Fragment file name for a lift or security pass over one component: _lift__billing.json."""
+    return f"_{kind}__{component}.json"
 
 
 def bundle_paths(out: Path, name: str) -> dict[str, Path]:
