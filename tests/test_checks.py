@@ -142,20 +142,43 @@ class LinkAndErrorChecks(unittest.TestCase):
 
     def test_unhandled_failure_and_handled(self):
         m = machine("m", [{"id": "a", "kind": "initial"}, {"id": "b", "kind": "terminal"}, {"id": "e", "kind": "error"}],
-                    [{"id": "go", "from": "a", "event": "go", "to": "b", "can_fail": True}])
+                    [{"id": "go", "from": "a", "event": "go", "to": "b", "can_fail": True}], kind="job")
         self.assertEqual(len(ids(run_checks(model(m)), "unhandled-failure")), 1)
         m["transitions"][0]["failure_to"] = "e"
         self.assertEqual(ids(run_checks(model(m)), "unhandled-failure"), [])
+
+    def test_propagated_failures_and_plain_functions_are_quiet(self):
+        def one(kind, **t):
+            return machine("m", [{"id": "a", "kind": "initial"}, {"id": "b", "kind": "terminal"}],
+                           [dict({"id": "go", "from": "a", "event": "go", "to": "b", "can_fail": True}, **t)], kind=kind)
+        self.assertEqual(ids(run_checks(model(one("job", propagates=True))), "unhandled-failure"), [])
+        self.assertEqual(ids(run_checks(model(one("function"))), "unhandled-failure"), [])
+        # An entry point has no caller to raise to.
+        self.assertEqual(len(ids(run_checks(model(one("function", entry=True))), "unhandled-failure")), 1)
 
     def test_failure_exit_must_leave_the_from_state(self):
         m = machine("m", [{"id": "a", "kind": "initial"}, "b", {"id": "c", "kind": "terminal"}, {"id": "e", "kind": "error"}],
                     [{"id": "go", "from": "a", "event": "go", "to": "b", "can_fail": True},
                      {"id": "next", "from": "b", "event": "next", "to": "c"},
-                     {"id": "later_fail", "from": "b", "event": "failed", "to": "e"}])
+                     {"id": "later_fail", "from": "b", "event": "failed", "to": "e"}], kind="job")
         # A failure exit from b does not handle go failing while still in a.
         self.assertEqual(len(ids(run_checks(model(m)), "unhandled-failure")), 1)
         m["transitions"].append({"id": "go_fail", "from": "a", "event": "go_failed", "to": "e", "sources": ["observed"], "evidence": []})
         self.assertEqual(ids(run_checks(model(m)), "unhandled-failure"), [])
+
+    def test_quiet_rules_for_calls_cli_and_unguarded_branches(self):
+        a = machine("a", [{"id": "s", "kind": "initial"}, {"id": "t", "kind": "terminal"}],
+                    [{"id": "go", "from": "s", "event": "go", "to": "t", "emits": [{"event": "helper.f", "channel": "call"}]}])
+        mdl = model(a)
+        mdl["events"] = build_events(mdl["machines"])
+        self.assertEqual(ids(run_checks(mdl), "orphan-emit"), [])
+        b = machine("b", [{"id": "s", "kind": "initial", "trust": "op"}, {"id": "t", "kind": "terminal", "trust": "tool"}],
+                    [{"id": "run", "from": "s", "event": "run", "channel": "cli", "to": "t", "entry": True}])
+        self.assertEqual(ids(run_checks(model(b)), "unguarded-boundary"), [])
+        c = machine("c", [{"id": "s", "kind": "initial"}, {"id": "x", "kind": "terminal"}, {"id": "y", "kind": "terminal"}],
+                    [{"id": "p", "from": "s", "event": "v", "to": "x"}, {"id": "q", "from": "s", "event": "v", "to": "y"}])
+        f = ids(run_checks(model(c)), "nondeterministic-transition")
+        self.assertEqual([x["severity"] for x in f], ["low"])
 
     def test_retry_idempotency(self):
         m = machine("m", [{"id": "a", "kind": "initial"}, {"id": "b", "kind": "terminal"}],

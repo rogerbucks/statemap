@@ -422,6 +422,10 @@
         },
         "evidence": {
           "$ref": "#/$defs/evidence_list"
+        },
+        "propagates": {
+          "type": "boolean",
+          "description": "A failure here is raised to the caller on purpose (an exception left to propagate, set -e), so the caller handles it"
         }
       }
     },

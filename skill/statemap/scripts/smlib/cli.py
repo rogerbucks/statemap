@@ -57,6 +57,8 @@ def cmd_init(args, out: Path) -> int:
     else:
         cfg = dict(DEFAULT_CONFIG)
         cfg.update(repo=str(repo), name=args.name or repo.name)
+    # The bundle name becomes file names: keep it to a plain word.
+    cfg["name"] = re.sub(r"[^A-Za-z0-9_.-]", "_", cfg["name"]).strip(".") or "review"
     write_json(cfg_path, cfg)
     try:
         out.relative_to(repo)
@@ -104,6 +106,8 @@ def cmd_brief(args, out: Path) -> int:
         path = brief_extract(out, cfg, args.target)
     elif args.kind in ("lift", "security"):
         path = brief_pass(out, cfg, args.kind, args.target)
+    elif not args.target.isdigit():
+        raise StatemapError(f"brief {args.kind} takes a batch number, not {args.target!r}")
     elif args.kind == "audit":
         path = brief_audit(out, cfg, int(args.target))
     elif args.kind == "review":
@@ -230,6 +234,7 @@ def cmd_verdicts(args, out: Path) -> int:
     model = _load(out, cfg)
     hashes = model.get("file_hashes", {})
     index = {f["id"]: f for f in model.get("findings", [])}
+    done: list[Path] = []
     new: dict[str, dict[str, dict[str, Any]]] = {}
     refused = skipped = gaps_added = 0
     vdir = out / "verdicts"
@@ -248,11 +253,11 @@ def cmd_verdicts(args, out: Path) -> int:
         if index[v["finding"]].get("status") in LOCKED_STATUSES:
             warn(f"{path.name}: {v['finding']} is {index[v['finding']]['status']}; verdict not applied")
             skipped += 1
-            _archive(path)
+            done.append(path)
             continue
         new.setdefault(v["finding"], {})[path.stem] = v
         gaps_added += _add_gaps(model, v)
-        _archive(path)
+        done.append(path)
     disagreements = 0
     order = ["critical", "high", "medium", "low", "info"]
     for fid, fresh in new.items():
@@ -282,6 +287,8 @@ def cmd_verdicts(args, out: Path) -> int:
         f["verdict_hashes"] = {p: hashes[p] for p in sorted(_finding_files(f)) if p in hashes}
     match_gaps(model)
     _save(out, cfg, model)
+    for p in done:  # only once the model holding them is saved
+        _archive(p)
     print(f"applied verdicts to {len(new)} finding(s), {disagreements} disagreement(s) marked uncertain, "
           f"{skipped} skipped (finding in the fix loop), refused {refused}")
     open_gaps = [g for g in model.get("gaps", []) if g["status"] == "open"]
@@ -295,6 +302,7 @@ def cmd_fixes(args, out: Path) -> int:
     cfg = load_config(out)
     model = _load(out, cfg)
     index = {f["id"]: f for f in model.get("findings", [])}
+    done: list[Path] = []
     applied = refused = 0
     fdir = out / "fixes"
     for path in sorted(fdir.glob("*.json")) if fdir.exists() else []:
@@ -310,12 +318,18 @@ def cmd_fixes(args, out: Path) -> int:
             refused += 1
             continue
         f = index[rec["finding"]]
+        if f.get("status") not in ("confirmed", "reopened", "fixed"):
+            warn(f"{path.name}: {rec['finding']} is {f.get('status', 'candidate')}, not confirmed; fix record not applied")
+            refused += 1
+            continue
         f["fix"] = dict(rec, review="pending") if rec["status"] in ("fixed", "partial") else rec
         if rec["status"] == "fixed":
             f["status"] = "fixed"
         applied += 1
-        _archive(path)
+        done.append(path)
     _save(out, cfg, model)
+    for p in done:  # only once the model holding them is saved
+        _archive(p)
     print(f"applied {applied} fix record(s), refused {refused}. Next: the adversarial fix review "
           "(`statemap plan`), then re-run inventory, extraction of changed files, build and analyse.")
     return 1 if refused else 0
@@ -326,6 +340,7 @@ def cmd_reviews(args, out: Path) -> int:
     cfg = load_config(out)
     model = _load(out, cfg)
     index = {f["id"]: f for f in model.get("findings", [])}
+    done: list[Path] = []
     accepted = rejected = refused = 0
     rdir = out / "reviews"
     for path in sorted(rdir.glob("*.json")) if rdir.exists() else []:
@@ -336,7 +351,7 @@ def cmd_reviews(args, out: Path) -> int:
             refused += 1
             continue
         errors = check_review(rec, set(index))
-        f = index.get(rec.get("finding", ""), {})
+        f = index.get(rec.get("finding", ""), {}) if isinstance(rec, dict) else {}
         if not errors and not f.get("fix"):
             errors = [f"{rec['finding']} has no fix record to review"]
         if errors:
@@ -349,8 +364,10 @@ def cmd_reviews(args, out: Path) -> int:
             rejected += 1
         else:
             accepted += 1
-        _archive(path)
+        done.append(path)
     _save(out, cfg, model)
+    for p in done:  # only once the model holding them is saved
+        _archive(p)
     print(f"fix reviews: {accepted} accepted, {rejected} rejected (back to fix), refused {refused}")
     return 1 if refused else 0
 
@@ -424,16 +441,15 @@ def cmd_render(args, out: Path) -> int:
 
 
 def cmd_finish(args, out: Path) -> int:
-    for fn in (cmd_build, cmd_analyse):
-        fn(args, out)
-    if (out / "verdicts").exists():
-        cmd_verdicts(args, out)
-    if (out / "fixes").exists():
-        cmd_fixes(args, out)
-    if (out / "reviews").exists():
-        cmd_reviews(args, out)
-    cmd_tasks(args, out)
-    return cmd_render(args, out)
+    """Run every closing step, then exit non-zero if any of them did (a refused record, say)."""
+    steps = [cmd_build, cmd_analyse]
+    steps += [fn for fn, d in ((cmd_verdicts, "verdicts"), (cmd_fixes, "fixes"), (cmd_reviews, "reviews")) if (out / d).exists()]
+    steps += [cmd_tasks, cmd_render]
+    codes = [fn(args, out) for fn in steps]
+    failed = [fn.__name__[4:] for fn, c in zip(steps, codes) if c]
+    if failed:
+        warn("finish: these steps reported problems: " + ", ".join(failed))
+    return 1 if failed else 0
 
 
 def cmd_status(args, out: Path) -> int:

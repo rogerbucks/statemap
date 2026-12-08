@@ -6,6 +6,7 @@ Deterministic and incremental: a file whose hash is unchanged keeps its fragment
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -147,12 +148,17 @@ def _list_files(repo: Path) -> list[str]:
     """Repo-relative paths; uses git when present so .gitignore is honoured."""
     if (repo / ".git").exists():
         try:
+            # The repo under review is untrusted, and its .git/config can name programs for git to
+            # run (core.fsmonitor, for one). Switch those off and ignore system and global config.
+            env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
             res = subprocess.run(
-                ["git", "-C", str(repo), "ls-files", "-co", "--exclude-standard", "-z"],
-                check=True, capture_output=True,
+                ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull,
+                 "-c", "core.untrackedCache=false", "-c", "protocol.allow=never",
+                 "-C", str(repo), "ls-files", "-co", "--exclude-standard", "-z"],
+                check=True, capture_output=True, env=env, timeout=120,
             )
             return sorted(p for p in res.stdout.decode("utf-8", "replace").split("\0") if p)
-        except (OSError, subprocess.CalledProcessError) as exc:
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             warn(f"git ls-files failed ({exc}); walking the folder instead")
     found = []
     for path in repo.rglob("*"):
@@ -185,7 +191,24 @@ def common_root(paths: list[str]) -> str:
     return ""
 
 
+# Characters refused in a repo path, so a crafted file name can never reach a command an agent
+# runs or read as instructions: control characters, quotes, and the shell's own metacharacters.
+# Paths in commands are quoted as well; this is the second lock.
+UNSAFE_PATH = re.compile(r"[\x00-\x1f\x7f`$'\"\\;|&<>*?!{}]")
+PASS_FRAGMENT = re.compile(r"^_(?:lift|security)__")
+
+
+def clean_component(name: str) -> str:
+    """A component name as the schema allows it: letters, digits, _ . - only."""
+    out = re.sub(r"[^A-Za-z0-9_.-]", "_", name).strip(".") or "root"
+    return out[:64]
+
+
 def component_of(rel: str, mapping: dict[str, str], root: str = "") -> str:
+    return clean_component(_component_of(rel, mapping, root))
+
+
+def _component_of(rel: str, mapping: dict[str, str], root: str = "") -> str:
     for pattern, name in mapping.items():
         if fnmatch.fnmatch(rel, pattern):
             return name
@@ -258,6 +281,7 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     symbols: list[dict[str, Any]] = []
     listed = _list_files(repo)
     root = common_root([r for r in listed if LANGUAGES.get(Path(r).suffix.lower()) and not _ignored(r, extra)])
+    frag_names: dict[str, str] = {}
     for rel in listed:
         if out_rel and (rel == out_rel or rel.startswith(out_rel + "/")):
             continue
@@ -265,6 +289,18 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         if not path.is_file() or path.is_symlink():
             continue
         entry: dict[str, Any] = {"path": rel, "language": LANGUAGES.get(path.suffix.lower(), "other")}
+        if UNSAFE_PATH.search(rel) or rel.startswith("-") or ".." in rel.split("/"):
+            # Shown with repr so control characters stay visible and inert.
+            entry.update(path=repr(rel)[1:-1], status="unsafe-name",
+                         reason="file name has characters that are unsafe in a brief or a shell command")
+            files.append(entry)
+            continue
+        fname = fragment_name(rel)
+        if PASS_FRAGMENT.match(fname) or fname in frag_names:
+            other = frag_names.get(fname, "a lift or security pass")
+            entry.update(status="name-collision", reason=f"its fragment name {fname} is the same as {other}'s")
+            files.append(entry)
+            continue
         reason = _ignored(rel, extra)
         if reason:
             entry.update(status="ignored", reason=reason)
@@ -290,6 +326,7 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             entry.update(status="generated", reason="generated-file marker in header")
             files.append(entry)
             continue
+        frag_names[fname] = rel
         file_syms = symbols_for(text, entry["language"], rel)
         symbols.extend(file_syms)
         entry["signals"] = signals_for(text, file_syms)

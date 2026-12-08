@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,12 @@ VERIFY_BATCH = 12
 
 
 def _cmd(out: Path) -> str:
-    return f"python3 {SCRIPT} --out {out}"
+    return f"python3 {shlex.quote(str(SCRIPT))} --out {shlex.quote(str(out))}"
+
+
+def _q(path: Any) -> str:
+    """One shell word, whatever the path holds."""
+    return shlex.quote(str(path))
 
 
 def run_shard(out: Path, cfg: dict[str, Any], redo_all: bool = False) -> dict[str, Any]:
@@ -111,12 +117,15 @@ def safe_path(p: str) -> str:
 
 
 def _fill(text: str, values: dict[str, str]) -> str:
-    for key, value in values.items():
-        text = text.replace("{{" + key + "}}", value)
-    missing = re.findall(r"\{\{[A-Z_]+\}\}", text)
+    """Fill the template's own placeholders in one pass.
+
+    Only placeholders in the template are checked and replaced. Text inserted from the code
+    under review is never scanned again, so `{{VALIDATE}}` in a finding message stays as it is.
+    """
+    missing = sorted({k for k in re.findall(r"\{\{([A-Z_]+)\}\}", text) if k not in values})
     if missing:
-        raise StatemapError(f"brief template has unfilled placeholders: {sorted(set(missing))}")
-    return text
+        raise StatemapError(f"brief template has unfilled placeholders: {missing}")
+    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values[m.group(1)], text)
 
 
 def _known_machines(out: Path, limit: int = 120, components: set[str] | None = None) -> str:
@@ -214,7 +223,7 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
         "SCHEMA": str(SCHEMA_DIR / "fragment.schema.json"),
         "GUIDE": str(REFERENCES_DIR / "extraction-guide.md"),
         "VALIDATE": _cmd(out) + " validate " + " ".join(
-            str(out / "fragments" / fragment_name(f["path"])) for f in shard["files"]),
+            _q(out / "fragments" / fragment_name(f["path"])) for f in shard["files"]),
     })
     path = out / "briefs" / f"extract-{shard_id}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -294,7 +303,7 @@ def brief_pass(out: Path, cfg: dict[str, Any], kind: str, component: str) -> Pat
         "PRIVILEGES": " < ".join(cfg["privilege_order"]),
         "SCHEMA": str(SCHEMA_DIR / "fragment.schema.json"),
         "GUIDE": str(REFERENCES_DIR / "extraction-guide.md"),
-        "VALIDATE": _cmd(out) + f" validate {target}",
+        "VALIDATE": _cmd(out) + f" validate {_q(target)}",
     })
     path = out / "briefs" / f"{kind}-{component}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -427,7 +436,7 @@ def brief_audit(out: Path, cfg: dict[str, Any], batch: int) -> Path:
         "SCHEMA": str(SCHEMA_DIR / "fragment.schema.json"),
         "GUIDE": str(REFERENCES_DIR / "extraction-guide.md"),
         "VALIDATE": _cmd(out) + " validate " + " ".join(
-            str(out / "fragments" / fragment_name(f["path"])) for f in batches[batch - 1]),
+            _q(out / "fragments" / fragment_name(f["path"])) for f in batches[batch - 1]),
     })
     return _write_brief(out, f"audit-{batch:02d}.md", text)
 

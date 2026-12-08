@@ -95,6 +95,10 @@ Every transition has an `event` (what triggers it) and a `channel`:
   `emits: [{"event": "...", "channel": "..."}]`, using exactly the name the consumer will
   use. Event names are how the machines in different files are joined up; get them right.
 - If the producer is outside the system, make the emit channel `external`.
+- **Name `call` events after the callee, as `module.function`** (for `smlib/model.py`'s
+  `build`, write `model.build`), and use the same name for the callee's own entry
+  transition. Both sides then join up without either file seeing the other. Calls into a
+  plain helper with no states of its own need no emit at all.
 
 ## Guards
 
@@ -114,6 +118,20 @@ out for anything with OR, function calls or side effects. When branches are an `
 chain, each later branch's guard includes the negation of the earlier ones (that is what
 makes them exclusive); write it that way.
 
+**Never leave the guard off a branch.** Two transitions from one state on one event with
+no guard on either look like a contradiction to the checks. If the code picks one with
+`if/else`, `continue`, an early `return` or a `match`, write that condition as the guard on
+each, even as plain text (`"verdict == 'rejected'"` and `"verdict != 'rejected'"`).
+
+## Failures
+
+- `can_fail: true` on a step that can fail (I/O, a call that raises, parsing, a network
+  request).
+- `failure_to: <state>` when the code catches the failure and moves somewhere.
+- `propagates: true` when the failure is left to the caller on purpose: an exception
+  raised to a caller that handles it, `set -e` in a shell script, a `?` in Rust. The checks
+  then do not ask for a failure state here. Leave it out when nothing above handles it.
+
 ## Untrusted data
 
 - `untrusted_input: true` on the transition that receives data from outside (request body,
@@ -123,6 +141,12 @@ makes them exclusive); write it that way.
 - `sink: "sql|shell|html|file|deserialise|redirect|eval|log|network|other"` on the transition
   that uses data in a dangerous place; `sanitised: true` when that particular use is safe
   (parameterised query, `subprocess` with a list and no shell, auto-escaping template).
+- `deserialise` means a format that can run code or build arbitrary objects (pickle,
+  `yaml.load` without a safe loader, Java or .NET object streams, PHP `unserialize`).
+  Plain JSON, CSV or TOML parsing is not a sink.
+- A command line run by the operator on their own machine is the operator's own trust
+  zone. Its arguments are not untrusted input, and it does not cross a boundary, unless
+  the program runs with more privilege than its caller (setuid, a service taking jobs).
 - `crosses_boundary: true` when control passes between trust zones (public to internal
   network, user space to admin, tenant A to tenant B). States may carry a `trust` zone name.
 

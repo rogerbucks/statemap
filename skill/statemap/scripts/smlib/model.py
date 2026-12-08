@@ -24,7 +24,7 @@ STATE_FIELDS = {"label", "declared", "trust", "privilege", "requires", "has_time
 TRANSITION_FIELDS = {
     "guard", "guard_expr", "auth", "action", "emits", "entry", "can_fail", "failure_to", "retries",
     "idempotent", "writes", "locked", "concurrent", "untrusted_input", "sink", "sanitised",
-    "sanitises", "crosses_boundary", "channel", "confidence",
+    "sanitises", "crosses_boundary", "channel", "confidence", "propagates",
 }
 
 
@@ -82,7 +82,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
     components: dict[str, dict[str, Any]] = defaultdict(lambda: {"files": [], "machines": []})
 
     for frag in frags:
-        is_pass = frag["file"].startswith("_")
+        is_pass = frag["file"].startswith(PASS_PREFIXES)
         comp = frag.get("component") or (frag["file"].split("/", 1)[1] if is_pass else component_of(frag["file"], comp_map, root))
         if not is_pass:
             components[comp]["files"].append(frag["file"])
@@ -180,7 +180,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
 # When two files describe one transition differently, keep the riskier reading so a check
 # is never silenced by whichever file happened to be merged last.
 RISK_TRUE_WINS = ("can_fail", "retries", "concurrent", "untrusted_input", "crosses_boundary", "entry")
-SAFE_FALSE_WINS = ("idempotent", "locked", "sanitised", "sanitises")
+SAFE_FALSE_WINS = ("idempotent", "locked", "sanitised", "sanitises", "propagates")
 UNION_FIELDS = ("writes",)
 
 
