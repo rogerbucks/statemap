@@ -53,7 +53,7 @@
           "id": "checkout",
           "from": "draft",
           "to": "pending_payment",
-          "event": "shop.orders.service.checkout",
+          "event": "service.checkout",
           "source": "observed",
           "confidence": "high",
           "evidence": [

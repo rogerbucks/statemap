@@ -1,8 +1,8 @@
 # Extraction guide: how to turn one file into a fragment
 
 A fragment is a JSON file that records the state machines one source file contributes.
-The schema is `schema/fragment.schema.json`; this guide is how to fill it well. Read
-`layers.md` first if you have not.
+The schema is `schema/fragment.schema.json`; this guide is how to fill it well. It holds
+all you need: read nothing beyond the files your brief lists.
 
 ## The rules that matter most
 
@@ -20,9 +20,12 @@ The schema is `schema/fragment.schema.json`; this guide is how to fill it well. 
    branching and no side effects is not a machine.
 5. **A file with nothing to model** gets `"machines": []` and `"skipped": "<reason>"`
    (constants only, type declarations, tests of trivial helpers, empty `__init__`).
-6. **Reuse machine ids.** If the brief lists a known machine (e.g. `shop.orders:Order`) and
-   this file moves the same entity, add to that machine id. Declare in your fragment every
-   state your transitions use (validation checks this per fragment); merging happens later.
+6. **One entity, one machine id.** If the brief lists a known machine (e.g.
+   `shop.orders:Order`) and this file moves the same entity, add to that machine id, even
+   when your file is in another folder or sees only one or two of its moves. A second
+   machine for the same status field makes states look unreachable and endings look wrong.
+   Declare in your fragment every state your transitions use (validation checks this per
+   fragment); merging happens later.
 
 ## Machine ids
 
@@ -30,6 +33,21 @@ The schema is `schema/fragment.schema.json`; this guide is how to fill it well. 
 `api.routes:login_flow`, `worker.sync:sync_job`. Lowercase module, the entity or function
 name as written. One machine per entity lifecycle, per non-trivial function, per job or
 per session/auth flow.
+
+An entity's lifecycle belongs to the entity, not to the file you are reading. Name it after
+the module or package that declares the entity; if nothing declares it, after the package
+the files share (`billing:Invoice`, not `billing.reminders:Invoice`), so that other files,
+including ones extracted at the same time as yours, arrive at the same id.
+
+## What `terminal` means
+
+`terminal` means final for good: nothing anywhere moves the entity on. `build` keeps the
+strongest kind any file gives a state, so one wrong `terminal` wins.
+
+- A state that can be reopened, re-run, retried or replaced later is `normal`, even if your
+  file stops there (`confirmed`, `fixed` and `rejected` are often such states).
+- A file that only reads or sets a status declares it `normal`, unless the code in front of
+  you shows it is final (the declaration says so, or code refuses to move it on).
 
 ## What to look for, by layer
 
@@ -56,7 +74,8 @@ per session/auth flow.
   compare-and-swap or version check guards the write; `concurrent: true` when the handler
   can run in parallel with itself (web handlers, queue consumers with >1 worker).
 - A loop that waits (sleep, poll, await an event) is a state of `kind: wait`; set
-  `has_timeout: true` if it gives up after a deadline.
+  `has_timeout: true` if it gives up after a deadline. Asking the person running the
+  program is not such a wait (see "Asking a person").
 
 **Architecture** (`layer: architecture`, `kind: component`)
 - Process or service lifecycles: boot, ready, degraded, draining, stopped. Only when the
@@ -72,7 +91,25 @@ per session/auth flow.
   The checks treat a proof of identity as the lowest signed-in privilege only, never as
   admin. Record `csrf`, `rate_limit` or `captcha` too if you see them, but know they prove
   nothing about who the caller is: a route guarded only by them counts as unauthenticated.
-  A decorator or middleware counts if it applies to that route.
+  A decorator or middleware counts if it applies to that route. `auth` is the system
+  checking who is asking. A person saying yes is not a check (see "Asking a person").
+
+## Asking a person
+
+A step where the program, script or procedure asks the person using it to agree, confirm
+or answer (a `[y/N]` prompt, "show the user and get their yes", a question in a
+conversation) is a choice, not a privilege check and not a stalled wait.
+
+- The state that holds the question is `kind: normal`, not `wait`. The person is there, so
+  it needs no timeout.
+- Give it every way out: the yes, and the **no** ("user declines" or "user skips"), each
+  with its answer as the `guard`. If the code or text has no way out for a no, leave it
+  out: that gap is a real finding.
+- No `auth` on these transitions, even if the privilege order has a name such as
+  `operator` or `user`. Use `auth` only where something verifies who is answering or
+  limits the step to a role.
+- A request that sits until somebody else gets to it (an approval queue, an email awaiting
+  a reply) is a real wait: `kind: wait`.
 
 ## Events and channels
 
@@ -95,10 +132,50 @@ Every transition has an `event` (what triggers it) and a `channel`:
   `emits: [{"event": "...", "channel": "..."}]`, using exactly the name the consumer will
   use. Event names are how the machines in different files are joined up; get them right.
 - If the producer is outside the system, make the emit channel `external`.
-- **Name `call` events after the callee, as `module.function`** (for `smlib/model.py`'s
-  `build`, write `model.build`), and use the same name for the callee's own entry
-  transition. Both sides then join up without either file seeing the other. Calls into a
-  plain helper with no states of its own need no emit at all.
+
+## Calls
+
+Most false "nothing calls this" findings are calls the extractor read past.
+
+- **Name `call` events after the callee, as `module.function`**, where `module` is the file
+  name without its extension (for `smlib/model.py`'s `build`, write `model.build`; a
+  method is `module.Class.method`). Use the same name on the callee's own transition, which
+  has `channel: "call"`. Both sides then join up without either file seeing the other.
+- **The caller lists the call in `emits`**: `{"event": "model.build", "channel": "call"}`.
+  Follow every way the code can name the callee:
+  - the module attribute: `from smlib import render` then `render.render(x)` is
+    `render.render`
+  - a bare name: `from smlib.shard import run_shard` then `run_shard(x)` is
+    `shard.run_shard`
+  - an alias: `import smlib.shard as sh` then `sh.run_shard(x)` is `shard.run_shard`, never
+    `sh.run_shard`
+  - a dispatch table, callback or `set_defaults(func=...)`: emit it from the step that
+    dispatches
+
+  The brief lists the imports in your files that point at other files in the repo.
+- **Calls inside one file count too.** If a function has its own machine or `call`
+  transition and another function in the same file calls it, the calling transition emits
+  it. If you folded it into the caller's machine, there is nothing to emit.
+- **When unsure whether the callee has states, emit.** A call nobody consumes raises no
+  finding; a missing one does. Standard library and third-party calls need no emit.
+- Before you finish a file, take each `call` transition you wrote and search the file for
+  the function's name: every caller there must emit it.
+
+## Handing work outside the program
+
+A step may write something that a person, an AI subagent or another program acts on, with a
+later step reading what comes back: a brief and its verdict file, a request in a drop
+folder, a report someone fills in. The worker in the middle is not code in this repo.
+
+- The writing transition emits `{"event": "<what is written>", "channel": "external"}`
+  (for example `briefs/verify`).
+- The reading transition has `channel: "external"`, an event naming what it reads
+  (`verdicts/*.json`) and `entry: true`. Mark `untrusted_input` if the content is not
+  checked before use.
+- Do not use `queue`, `signal` or `call` for either end: nothing in the code sends or
+  receives it, so both ends would be reported as orphans.
+- When this program both writes a file and reads it back with nobody in between, it is
+  just a `writes: ["file:..."]`, not an event.
 
 ## Guards
 
@@ -131,6 +208,11 @@ each, even as plain text (`"verdict == 'rejected'"` and `"verdict != 'rejected'"
 - `propagates: true` when the failure is left to the caller on purpose: an exception
   raised to a caller that handles it, `set -e` in a shell script, a `?` in Rust. The checks
   then do not ask for a failure state here. Leave it out when nothing above handles it.
+- **Shell scripts:** look for `set -e` first (also `set -eu`, `set -euo pipefail`,
+  `#!/bin/sh -e`). With it, a failing command stops the script with an error, so every
+  `can_fail` step gets `propagates: true`. It does not cover a command in an `if` or
+  `while` test, before `||` or `&&`, after `set +e`, or any but the last command of a pipe
+  without `pipefail`: model those as the code handles them (or does not).
 
 ## Untrusted data
 

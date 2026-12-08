@@ -42,6 +42,10 @@ WK = "shop/payments/worker.py"
 TR = "shop/shipping/tracker.py"
 RT = "shop/api/routes.py"
 CF = "shop/config.py"
+CL = "shop/reports/cli.py"
+RQ = "shop/reports/request.py"
+CO = "shop/reports/collect.py"
+NS = "shop/reports/nightly.sh"
 ORDER = "shop.orders:Order"
 WRITES = ["db:orders"]
 
@@ -81,7 +85,7 @@ FRAGMENTS = {
                 S("cancelled", "terminal"), S("on_hold"),
             ],
             "transitions": [
-                T("checkout", "draft", "pending_payment", "shop.orders.service.checkout", E(SV, 14, 16), channel="call",
+                T("checkout", "draft", "pending_payment", "service.checkout", E(SV, 14, 16), channel="call",
                   writes=WRITES,
                   emits=[{"event": "payment.requested", "channel": "queue"}]),
                 T("payment_succeeded", "pending_payment", "paid", "payment.succeeded", E(SV, 19, 22),
@@ -221,7 +225,7 @@ FRAGMENTS = {
                       entry=True, auth=["user"], untrusted_input=True, sanitises=True),
                     T("create_order_insert", "validated", "created", "insert", E(RT, 11, 12), sink="sql",
                       sanitised=True, writes=WRITES,
-                      emits=[{"event": "shop.orders.service.checkout", "channel": "call"}]),
+                      emits=[{"event": "service.checkout", "channel": "call"}]),
                 ],
             },
         ],
@@ -232,6 +236,78 @@ FRAGMENTS = {
         "skipped": "settings only; no behaviour",
         "secrets_seen": [{"kind": "API key", "evidence": E(CF, 5)}],
     },
+    # The patterns that once made false findings: calls through an alias, a bare import and
+    # within one file; work handed to a tool outside the repo; a yes/no question; `set -e`.
+    CL: {
+        "component": "reports",
+        "machines": [
+            {
+                "id": "shop.reports.cli:main", "layer": "code", "kind": "function",
+                "initial": ["started"],
+                "states": [S("started", "initial", E(CL, 10)), S("asking", "normal", E(CL, 14)),
+                           S("fetched", "terminal", E(CL, 13)), S("requested", "terminal", E(CL, 15)),
+                           S("declined", "terminal", E(CL, 16))],
+                "transitions": [
+                    T("fetch", "started", "fetched", "fetch", E(CL, 12, 13), channel="cli", entry=True,
+                      guard='command == "fetch"', emits=[{"event": "collect.collect", "channel": "call"}]),
+                    T("ask", "started", "asking", "request", E(CL, 14), channel="cli", entry=True,
+                      guard='command != "fetch"', emits=[{"event": "cli.confirm", "channel": "call"}]),
+                    T("accept", "asking", "requested", "user_accepts", E(CL, 14, 15), guard="answer is y",
+                      emits=[{"event": "request.write_request", "channel": "call"}]),
+                    T("decline", "asking", "declined", "user_declines", E(CL, 14, 16), guard="answer is not y"),
+                ],
+            },
+            {
+                "id": "shop.reports.cli:confirm", "layer": "code", "kind": "function",
+                "initial": ["called"],
+                "states": [S("called", "initial", E(CL, 6)), S("answered", "terminal", E(CL, 7))],
+                "transitions": [
+                    T("confirm", "called", "answered", "cli.confirm", E(CL, 6, 7), channel="call"),
+                ],
+            },
+        ],
+    },
+    RQ: {
+        "component": "reports",
+        "machines": [{
+            "id": "shop.reports.request:write_request", "layer": "code", "kind": "function",
+            "initial": ["called"],
+            "states": [S("called", "initial", E(RQ, 7)), S("handed_over", "terminal", E(RQ, 9))],
+            "transitions": [
+                T("write", "called", "handed_over", "request.write_request", E(RQ, 7, 9), channel="call",
+                  can_fail=True, propagates=True, emits=[{"event": "spool/*.request", "channel": "external"}]),
+            ],
+        }],
+    },
+    CO: {
+        "component": "reports",
+        "machines": [{
+            "id": "shop.reports.collect:collect", "layer": "code", "kind": "function",
+            "initial": ["called"],
+            "states": [S("called", "initial", E(CO, 5)), S("looking", "normal", E(CO, 6)),
+                       S("read", "terminal", E(CO, 9)), S("not_ready", "terminal", E(CO, 8))],
+            "transitions": [
+                T("start", "called", "looking", "collect.collect", E(CO, 5, 6), channel="call"),
+                T("read_sheet", "looking", "read", "spool/*.csv", E(CO, 9), channel="external", entry=True,
+                  guard="sheet exists"),
+                T("nothing_yet", "looking", "not_ready", "no_sheet", E(CO, 7, 8), guard="sheet does not exist"),
+            ],
+        }],
+    },
+    NS: {
+        "component": "reports",
+        "machines": [{
+            "id": "shop.reports:nightly", "layer": "code", "kind": "job",
+            "initial": ["started"],
+            "states": [S("started", "initial", E(NS, 3)), S("fetched", "normal", E(NS, 4)),
+                       S("archived", "terminal", E(NS, 5))],
+            "transitions": [
+                T("fetch", "started", "fetched", "nightly", E(NS, 4), channel="cron", entry=True,
+                  can_fail=True, propagates=True),
+                T("archive", "fetched", "archived", "copy_sheet", E(NS, 5), can_fail=True, propagates=True),
+            ],
+        }],
+    },
 }
 
 
@@ -239,12 +315,12 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.json"):
         old.unlink()
-    for path in sorted(REPO.rglob("*.py")):
+    for path in sorted(p for p in REPO.rglob("*") if p.suffix in (".py", ".sh")):
         rel = path.relative_to(REPO).as_posix()
         body = FRAGMENTS.get(rel, {"machines": [], "skipped": "empty package marker"})
         frag = {"schema": "statemap.fragment/1", "file": rel,
                 "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                "language": "python", "extractor": "gold (hand-written)"}
+                "language": "shell" if path.suffix == ".sh" else "python", "extractor": "gold (hand-written)"}
         frag.update(body)
         name = rel.replace("/", "__") + ".json"
         (OUT / name).write_text(json.dumps(frag, indent=2) + "\n", encoding="utf-8")

@@ -1,0 +1,205 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/reports/cli.py",
+  "sha256": "28ee5cf6ea3dd9838eb005a9297b10b865941c0cdcf4b1349bb6741117940d16",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "reports",
+  "machines": [
+    {
+      "id": "shop.reports.cli:main",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "started"
+      ],
+      "states": [
+        {
+          "id": "started",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 10
+            }
+          ]
+        },
+        {
+          "id": "asking",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 14
+            }
+          ]
+        },
+        {
+          "id": "fetched",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 13
+            }
+          ]
+        },
+        {
+          "id": "requested",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 15
+            }
+          ]
+        },
+        {
+          "id": "declined",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 16
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "fetch",
+          "from": "started",
+          "to": "fetched",
+          "event": "fetch",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 12,
+              "end_line": 13
+            }
+          ],
+          "channel": "cli",
+          "entry": true,
+          "guard": "command == \"fetch\"",
+          "emits": [
+            {
+              "event": "collect.collect",
+              "channel": "call"
+            }
+          ]
+        },
+        {
+          "id": "ask",
+          "from": "started",
+          "to": "asking",
+          "event": "request",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 14
+            }
+          ],
+          "channel": "cli",
+          "entry": true,
+          "guard": "command != \"fetch\"",
+          "emits": [
+            {
+              "event": "cli.confirm",
+              "channel": "call"
+            }
+          ]
+        },
+        {
+          "id": "accept",
+          "from": "asking",
+          "to": "requested",
+          "event": "user_accepts",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 14,
+              "end_line": 15
+            }
+          ],
+          "guard": "answer is y",
+          "emits": [
+            {
+              "event": "request.write_request",
+              "channel": "call"
+            }
+          ]
+        },
+        {
+          "id": "decline",
+          "from": "asking",
+          "to": "declined",
+          "event": "user_declines",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 14,
+              "end_line": 16
+            }
+          ],
+          "guard": "answer is not y"
+        }
+      ]
+    },
+    {
+      "id": "shop.reports.cli:confirm",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "called"
+      ],
+      "states": [
+        {
+          "id": "called",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 6
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 7
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "confirm",
+          "from": "called",
+          "to": "answered",
+          "event": "cli.confirm",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/cli.py",
+              "line": 6,
+              "end_line": 7
+            }
+          ],
+          "channel": "call"
+        }
+      ]
+    }
+  ]
+}

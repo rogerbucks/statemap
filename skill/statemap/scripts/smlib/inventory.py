@@ -5,10 +5,12 @@ Deterministic and incremental: a file whose hash is unchanged keeps its fragment
 
 from __future__ import annotations
 
+import ast
 import fnmatch
 import os
 import re
 import subprocess
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -293,6 +295,67 @@ def symbols_for(text: str, lang: str, rel: str) -> list[dict[str, Any]]:
     return out
 
 
+def _raw_imports(text: str) -> list[tuple[int, int, str, str, str]]:
+    """(line, level, module, name, alias) for each Python import. Parses, never runs, the code."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text)
+        nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    out = []
+    for n in sorted(nodes, key=lambda n: n.lineno):
+        for a in n.names:
+            if isinstance(n, ast.Import):
+                out.append((n.lineno, 0, a.name, "", a.asname or a.name))
+            elif a.name != "*":
+                out.append((n.lineno, n.level, n.module or "", a.name, a.asname or a.name))
+    return out
+
+
+def import_aliases(raw: dict[str, list[tuple[int, int, str, str, str]]]) -> list[dict[str, Any]]:
+    """Imports that point at another file of the repo, with the name a `call` event should use.
+
+    `call` is the module's file name (plus the function for `from m import f`), whatever alias
+    the importer gave it.
+    """
+    full: dict[str, str] = {}
+    suffixes: dict[str, list[str]] = {}
+    for path in raw:
+        parts = path.rsplit(".", 1)[0].split("/")
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        full[".".join(parts)] = path
+        for i in range(len(parts)):
+            suffixes.setdefault(".".join(parts[i:]), []).append(path)
+
+    def find(importer: str, level: int, module: str) -> str | None:
+        if level:
+            base = importer.split("/")[:-1]
+            base = base[:len(base) - (level - 1)]
+            return full.get(".".join(base + ([module] if module else [])))
+        # An absolute import: the match closest to the importer, if only one is closest.
+        near = sorted(((len(os.path.commonpath([importer, p])), p) for p in suffixes.get(module, [])), reverse=True)
+        return near[0][1] if near and (len(near) == 1 or near[0][0] > near[1][0]) else None
+
+    def stem(path: str) -> str:
+        p = Path(path)
+        return p.parent.name if p.stem == "__init__" else p.stem
+
+    out = []
+    for importer, imports in raw.items():
+        for line, level, module, name, alias in imports:
+            sub = find(importer, level, f"{module}.{name}".strip(".")) if name else None
+            target = sub or find(importer, level, module)
+            if not target or target == importer:
+                continue
+            is_module = bool(sub) or not name
+            out.append({"file": importer, "line": line, "alias": alias, "target": target, "module": is_module,
+                        "call": stem(target) if is_module else f"{stem(target)}.{name}"})
+    return out
+
+
 def _chunks(symbols: list[dict[str, Any]], lines: int, chunk_lines: int) -> list[list[int]]:
     """Split a large file into line ranges that start at top-level symbols where possible."""
     starts = sorted({s["line"] for s in symbols if s["kind"] in ("class", "function", "enum")})
@@ -335,6 +398,7 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     known = dict(LANGUAGES, **(DOC_LANGUAGES if docs_mode != "off" else {}))
     root = common_root([r for r in listed if known.get(Path(r).suffix.lower()) and not _ignored(r, extra)])
     frag_names: dict[str, str] = {}
+    raw_imports: dict[str, list[tuple[int, int, str, str, str]]] = {}
     for rel in listed:
         if out_rel and (rel == out_rel or rel.startswith(out_rel + "/")):
             continue
@@ -400,6 +464,8 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         frag_names[fname] = rel
         file_syms = doc_sections(text, rel) if entry.get("document") else symbols_for(text, entry["language"], rel)
         symbols.extend(file_syms)
+        if entry["language"] == "python":
+            raw_imports[rel] = _raw_imports(text)
         entry["signals"] = doc_signals(text, file_syms) if entry.get("document") else signals_for(text, file_syms)
         entry["risk"] = risk_tier(entry)
         if entry["lines"] > cfg["large_file_lines"]:
@@ -419,7 +485,8 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         "deleted": deleted,
     }
     write_json(inv_path, inv)
-    write_json(out / "symbols.json", {"schema": "statemap.symbols/1", "symbols": symbols})
+    write_json(out / "symbols.json", {"schema": "statemap.symbols/1", "symbols": symbols,
+                                      "imports": import_aliases(raw_imports)})
     for rel in deleted:
         frag = out / "fragments" / fragment_name(rel)
         if frag.exists():

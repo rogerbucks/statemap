@@ -9,7 +9,7 @@ findings become an action list and, on request, fixes.
 ```
 inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
    ─▶ build (stitch + architecture) ─▶ lift ─▶ security overlay
-   ─▶ analyse (23 checks) ─▶ verify (+ second opinion, + gaps to audit) ─▶ report + tasks
+   ─▶ analyse (scripted checks) ─▶ verify (+ second opinion, + gaps to audit) ─▶ report + tasks
    ─▶ fix (on request) ─▶ adversarial fix review (defect gone? code more fragile?)
 ```
 
@@ -30,7 +30,7 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
   - `schema/`: fragment, verdict, fix record, fix review, simplify, mission and expectation schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
-- `evals/fixtures/shop/`: a small app with 23 planted defects and 8 negative controls,
+- `evals/fixtures/shop/`: a small app with 23 planted defects and 16 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
 - `tests/`: unit and end-to-end tests
 
@@ -89,6 +89,10 @@ No cloud CI: `main` takes only changes whose `make check` passes locally.
 
 ## Status
 
-The deterministic pipeline is tested end to end on the fixture's gold fragments. The
-model stages (extract, audit, lift, security, verify, fix, review) are specified by their briefs
-but have **not yet had a live run on a real repo**.
+The deterministic pipeline is tested end to end on the fixtures' gold fragments.
+
+The model stages had their **first live run on 9 December 2026, on statemap itself**. It
+raised 97 findings: verifiers confirmed 28 and rejected 69 as mistakes made in extraction,
+such as missed calls, work handed to subagents, consent read as a privilege check, `set -e`
+and one entity split over two machines. The extraction guide has since been tightened for
+those. A second live run has not yet measured the effect.

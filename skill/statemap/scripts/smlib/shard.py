@@ -163,7 +163,8 @@ def _symbol_slice(out: Path, repo: Path, files: list[str], limit: int = 150, com
     sym_path = out / "symbols.json"
     if not sym_path.exists():
         return "(no symbol index)"
-    symbols = read_json(sym_path)["symbols"]
+    index = read_json(sym_path)
+    symbols = index["symbols"]
     words: set[str] = set()
     for rel in files:
         try:
@@ -183,6 +184,15 @@ def _symbol_slice(out: Path, repo: Path, files: list[str], limit: int = 150, com
     lines = [f"- `{s['name']}` ({s['kind']}) {s['file']}:{s['line']}" for s in hits[:limit]]
     if len(hits) > limit:
         lines.append(f"- ... {len(hits) - limit} more not shown")
+    imports = [i for i in index.get("imports", []) if i["file"] in own]
+    if imports:
+        lines.append("")
+        lines.append("Imports in your files that point at other files here (as written -> name for the `call` event):")
+        for i in imports[:limit]:
+            tail = ".<function>" if i["module"] else ""
+            lines.append(f"- {i['file']}:{i['line']} `{i['alias']}{tail}` -> `{i['call']}{tail}` ({i['target']})")
+        if len(imports) > limit:
+            lines.append(f"- ... {len(imports) - limit} more not shown")
     if routes:
         lines.append("")
         lines.append("Routes found anywhere in the repo (for naming http events):")

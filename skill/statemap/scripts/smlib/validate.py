@@ -304,7 +304,7 @@ def check_simplify(rec: Any) -> list[str]:
                 errors.append(f"proposal {i}: a change that alters behaviour is a product decision: mark it risk high")
             for e in p["evidence"]:
                 if e["file"] not in rec["covers"]:
-                    errors.append(f"proposal {i}: evidence file {e['file']} is not in covers (read it, then list it)")
+                    errors.append(f"proposal {i}: evidence file {e['file']} is not in covers (add it with its sha256)")
     if secret_hits(rec):
         errors.append("simplify record contains what looks like a secret value")
     return errors

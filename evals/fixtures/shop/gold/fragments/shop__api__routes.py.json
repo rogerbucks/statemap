@@ -380,7 +380,7 @@
           ],
           "emits": [
             {
-              "event": "shop.orders.service.checkout",
+              "event": "service.checkout",
               "channel": "call"
             }
           ]
