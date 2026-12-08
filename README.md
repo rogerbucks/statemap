@@ -28,7 +28,7 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
 - `skill/statemap/`: the skill itself (what gets installed)
   - `SKILL.md`: the workflow Claude follows
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
-  - `schema/`: fragment, verdict, fix record and fix review schemas
+  - `schema/`: fragment, verdict, fix record, fix review, mission and expectation schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
 - `evals/fixtures/shop/`: a small app with 23 planted defects and 8 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
@@ -46,6 +46,21 @@ Then ask Claude Code to "review <repo> as a state machine". To drive it by hand:
 S="python3 skill/statemap/scripts/statemap.py --out /tmp/review"
 $S init ~/code/some-repo
 $S inventory && $S shard && $S plan
+```
+
+### Mission: does it do what it is for?
+
+A mission states the outcome, intent, limitations, decision order, actors, capabilities,
+invariants, non-goals and context. Write one, or let a subagent derive the likely mission
+from the code and accept it. Bind it to the model, and each capability comes back as met,
+partly there, missing or not bound, with its reasons and the open findings on its path:
+
+```
+$S mission derive          # brief for a subagent: drafts mission.proposed.json
+$S mission accept          # after a person has read and edited it
+$S mission bind            # brief: binds capabilities and invariants to model ids
+$S mission accept-bindings
+$S finish && $S mission status
 ```
 
 ## Develop

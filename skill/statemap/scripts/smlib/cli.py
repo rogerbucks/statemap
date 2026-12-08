@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, mission
 from .checks import CHECKS, analyse, match_gaps
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
@@ -18,6 +18,7 @@ from .shard import (
     brief_audit,
     brief_extract,
     brief_fix,
+    brief_mission,
     brief_pass,
     brief_review,
     brief_verify,
@@ -33,6 +34,7 @@ from .util import (
     bundle_paths,
     fingerprint,
     load_config,
+    now_iso,
     out_dir,
     read_json,
     warn,
@@ -158,12 +160,15 @@ def _load(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     path = bundle_paths(out, cfg["name"])["source"]
     if not path.exists():
         raise StatemapError("no model: run `statemap build` first")
-    return read_json(path)
+    model = read_json(path)
+    mission.attach(model, out)
+    return model
 
 
 def cmd_build(args, out: Path) -> int:
     cfg = load_config(out)
     model = build(out, cfg)
+    mission.attach(model, out)
     path = _save(out, cfg, model)
     layers = Counter(m["layer"] for m in model["machines"])
     print(f"built {path.name}: {len(model['machines'])} machines (" + ", ".join(f"{k} {v}" for k, v in sorted(layers.items()))
@@ -410,6 +415,18 @@ def cmd_tasks(args, out: Path) -> int:
                 lines.append(f"  - Decision needed: {f['fix']['decision_needed']}")
             if f["fix"].get("follow_up"):
                 lines.append(f"  - Follow-up: {f['fix']['follow_up']}")
+    rows_m = model.get("mission_status", [])
+    if rows_m:
+        mark = {"met": "x", "held": "x"}
+        lines += ["", "## Mission: is each capability there and working?", "",
+                  "Checked over the model's paths. A met capability has a path with the privilege it should need and its "
+                  "evidence of done; that is not proof the code is right.", ""]
+        for r in rows_m:
+            tag = r.get("priority") or r.get("severity", "")
+            lines.append(f"- [{mark.get(r['status'], ' ')}] **{r['status']} · {r['kind']} {r['id']}** ({tag}): {r['text']}")
+            lines += [f"  - {why}" for why in r["reasons"]]
+            if r.get("findings_on_path"):
+                lines.append(f"  - Open findings on its path: {', '.join(r['findings_on_path'])}")
     open_gaps = [g for g in model.get("gaps", []) if g["status"] == "open"]
     if open_gaps:
         lines += ["", "## Reported as missed by verifiers", "",
@@ -476,6 +493,74 @@ def cmd_status(args, out: Path) -> int:
         print("next: statemap shard, then extraction briefs")
     elif not src.exists():
         print("next: statemap build")
+    return 0
+
+
+def _mission_check(out: Path, model: dict[str, Any] | None) -> list[str]:
+    """Validate whichever mission files exist; proposed bindings must name ids in the model."""
+    from .validate import check_expectations, check_mission
+    report: list[str] = []
+    order = model.get("privilege_order") if model else None
+    accepted = read_json(out / mission.MISSION_FILE) if (out / mission.MISSION_FILE).exists() else None
+    for name in (mission.MISSION_PROPOSED, mission.MISSION_FILE):
+        if (out / name).exists():
+            report += [f"{name}: {e}" for e in check_mission(read_json(out / name), order)]
+    for name in (mission.EXPECT_PROPOSED, mission.EXPECT_FILE):
+        if not (out / name).exists():
+            continue
+        doc = read_json(out / name)
+        errors = check_expectations(doc, accepted)
+        if not errors and model is not None and name == mission.EXPECT_PROPOSED:
+            for e in doc["expectations"]:
+                for ref in ([e["to"]] if e.get("to") else []) + e.get("from", []):
+                    if not mission.ref_exists(model, ref):
+                        errors.append(f"expectation {e['id']}: {ref} is not in the model (see `statemap machines`)")
+        report += [f"{name}: {e}" for e in errors]
+    return report
+
+
+def cmd_mission(args, out: Path) -> int:
+    """The mission stage: derive, check, accept, bind, accept-bindings, status."""
+    cfg = load_config(out)
+    act = args.action
+    if act in ("derive", "bind"):
+        print(brief_mission(out, cfg, act))
+        print(f"run it on the {cfg['models'].get('mission', 'strong')} tier; then `statemap mission check`", file=sys.stderr)
+        return 0
+    src = bundle_paths(out, cfg["name"])["source"]
+    model = _load(out, cfg) if src.exists() else None
+    if act == "check":
+        report = _mission_check(out, model)
+        print("\n".join(report) if report else "mission files ok")
+        return 1 if report else 0
+    if act in ("accept", "accept-bindings"):
+        src_name, dest_name = ((mission.MISSION_PROPOSED, mission.MISSION_FILE) if act == "accept"
+                               else (mission.EXPECT_PROPOSED, mission.EXPECT_FILE))
+        if not (out / src_name).exists():
+            raise StatemapError(f"no {src_name} to accept")
+        report = [r for r in _mission_check(out, model) if r.startswith(src_name)]
+        if report:
+            print("\n".join(report))
+            raise StatemapError(f"{src_name} has errors: fix them before accepting")
+        doc = read_json(out / src_name)
+        doc["accepted"] = now_iso()
+        if act == "accept" and (out / mission.EXPECT_FILE).exists():
+            warn("the mission changed: bind again (`statemap mission bind`) so the expectations match it")
+        write_json(out / dest_name, doc)
+        print(f"accepted {dest_name}; run `statemap finish` (or analyse) to check the code against it")
+        return 0
+    # status
+    if model is None or not model.get("mission"):
+        print("no accepted mission: `statemap mission derive` (a subagent drafts it), or write mission.json")
+        return 0
+    rows = mission.trace(model)
+    for r in rows:
+        tag = r.get("priority") or r.get("severity", "")
+        print(f"{r['status']:<9} {r['kind']:<10} {r['id']:<28} {tag:<8} {r['text']}")
+        for why in r["reasons"]:
+            print(f"{'':<20}- {why}")
+        if r.get("findings_on_path"):
+            print(f"{'':<20}- open findings on its path: {', '.join(r['findings_on_path'])}")
     return 0
 
 
@@ -576,6 +661,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("fixes", help="stage 8: apply fix records to findings")
     sub.add_parser("reviews", help="stage 8: apply adversarial fix reviews (a rejected fix goes back to the fixers)")
     sub.add_parser("tasks", help="write the action list of confirmed findings")
+    s = sub.add_parser("mission", help="the mission: derive or write it, bind it to the model, see what is met")
+    s.add_argument("action", choices=["derive", "check", "accept", "bind", "accept-bindings", "status"])
     sub.add_parser("machines", help="list machines in the model")
     sub.add_parser("checks", help="list the checks")
     s = sub.add_parser("eval", help="score findings against an expected.json")

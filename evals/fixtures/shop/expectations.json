@@ -1,0 +1,17 @@
+{
+  "schema": "statemap.expectation/1",
+  "expectations": [
+    {"id": "place-order-reach", "for": "place-order", "kind": "reach", "to": "shop.api:create_order@created",
+     "require_privilege": "user", "reason": "POST /orders creates the order"},
+    {"id": "take-payment-reach", "for": "take-payment", "kind": "reach", "to": "shop.orders:Order@paid"},
+    {"id": "export-reach", "for": "export-orders", "kind": "reach", "to": "shop.api:admin@exporting",
+     "require_privilege": "admin"},
+    {"id": "refund-absent", "for": "refund", "kind": "absent",
+     "reason": "No transition refunds a cancelled order; on_reserved refunds on a stock event, not a cancellation"},
+    {"id": "track-exists", "for": "track-delivery", "kind": "exists", "to": "shop.shipping:tracker@delivered"},
+    {"id": "ship-paid-only", "for": "never-ship-unpaid", "kind": "never", "to": "shop.orders:Order@shipped",
+     "unless_from": ["paid"]},
+    {"id": "no-cancel-shipped", "for": "never-cancel-shipped", "kind": "never", "to": "shop.orders:Order@cancelled",
+     "unless_from": ["pending_payment"]}
+  ]
+}

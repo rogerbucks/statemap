@@ -754,6 +754,7 @@ def run_checks(model: dict[str, Any], only: set[str] | None = None) -> list[Find
         for f in fn(model):
             found.setdefault(f["id"], f)
     model.pop("_transition_index", None)
+    model.pop("_mission_eval", None)
     return sorted(found.values(), key=lambda f: (["critical", "high", "medium", "low", "info"].index(f["severity"]), f["check"], f["id"]))
 
 
@@ -796,6 +797,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
     verdict on code that has changed since is dropped and the finding goes back to
     candidate, so it is verified again.
     """
+    from . import mission  # registers the mission checks (it imports this module)
     previous = {f["id"]: f for f in model.get("findings", [])}
     fresh = run_checks(model, only)
     for f in fresh:
@@ -825,7 +827,10 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
         elif old.get("status") in ("confirmed", "fixed", "reopened", "uncertain"):
             fresh.append(dict(old, status="resolved"))
     model["findings"] = fresh
+    mission.adjust_findings(model)
+    fresh = model["findings"]
     match_gaps(model)
+    mission.trace(model)
     counts: dict[str, int] = defaultdict(int)
     for f in fresh:
         counts[f["status"]] += 1

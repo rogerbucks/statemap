@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.expectation/1",
+  "title": "statemap expectations: mission capabilities and invariants bound to model ids",
+  "type": "object",
+  "required": [
+    "schema",
+    "expectations"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    }
+  },
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "statemap.expectation/1"
+      ]
+    },
+    "accepted": {
+      "type": "string"
+    },
+    "expectations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "for",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+          },
+          "for": {
+            "type": "string",
+            "description": "The capability or invariant id this checks"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "reach",
+              "never",
+              "exists",
+              "absent"
+            ],
+            "description": "reach: a path from an entry point gets there; never: no move into the state except as allowed; exists: the id is in the model; absent: the binder looked and found nothing that does it"
+          },
+          "to": {
+            "type": "string",
+            "pattern": "^[^#@\\s]+[#@][^#@\\s]+$",
+            "description": "Target: machine@state or machine#transition (all kinds but absent)"
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[^#@\\s]+#[^#@\\s]+$"
+            },
+            "description": "reach: start transitions (default: every entry point)"
+          },
+          "require_privilege": {
+            "type": "string",
+            "description": "reach: every path must prove at least this privilege"
+          },
+          "unless_from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "never: states in the target's machine a move into it may come from"
+          },
+          "unless_privilege": {
+            "type": "string",
+            "description": "never: allowed when the path proves at least this privilege"
+          },
+          "tests": {
+            "$ref": "#/$defs/evidence",
+            "description": "Tests that show it works (evidence of done)"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why this binding; for absent, what was searched"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          }
+        }
+      }
+    }
+  }
+}

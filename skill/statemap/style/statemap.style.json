@@ -92,7 +92,8 @@
     "missing-link": "Missing links",
     "paradox": "Paradoxes",
     "error": "Error handling",
-    "security": "Security"
+    "security": "Security",
+    "mission": "Mission"
   },
   "layers": {
     "architecture": {
@@ -124,5 +125,31 @@
     "char_width": 7.2,
     "max_states": 60,
     "label_edges_up_to": 30
+  },
+  "mission_status": {
+    "met": {
+      "label": "Met",
+      "colour": "#0F6E56"
+    },
+    "partial": {
+      "label": "Partly there",
+      "colour": "#BA7517"
+    },
+    "missing": {
+      "label": "Missing",
+      "colour": "#A32D2D"
+    },
+    "unbound": {
+      "label": "Not bound yet",
+      "colour": "#888780"
+    },
+    "held": {
+      "label": "Holds",
+      "colour": "#0F6E56"
+    },
+    "violated": {
+      "label": "Broken",
+      "colour": "#A32D2D"
+    }
   }
 }

@@ -1,0 +1,342 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.mission/1",
+  "title": "statemap mission: what the system is for, stated or derived from the code",
+  "description": "A capability is checked through expectations (statemap.expectation/1) bound to model ids. Fields a deriver filled in carry evidence (where in the repo it read this) and confidence.",
+  "type": "object",
+  "required": [
+    "schema",
+    "outcome",
+    "intent",
+    "capabilities"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    }
+  },
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "statemap.mission/1"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "stated",
+        "derived",
+        "mixed"
+      ],
+      "description": "stated: written by a person; derived: drafted from the code; mixed: a derived draft a person edited"
+    },
+    "accepted": {
+      "type": "string",
+      "description": "When a person accepted it (set by `statemap mission accept`)"
+    },
+    "outcome": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "confidence": {
+          "$ref": "#/$defs/confidence"
+        }
+      },
+      "description": "The result in the world the system exists to produce"
+    },
+    "intent": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "confidence": {
+          "$ref": "#/$defs/confidence"
+        }
+      },
+      "description": "Why: the purpose behind the outcome, used to judge trade-offs"
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          }
+        }
+      },
+      "description": "Constraints the system works within: budget, platform, regulation, scale"
+    },
+    "decision_order": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          }
+        }
+      },
+      "description": "What wins when goals conflict, most important first (e.g. safety, correctness, privacy, speed, cost)"
+    },
+    "actors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "privilege"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          },
+          "privilege": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Who acts on the system; privilege is a level from privilege_order"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "priority"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "must",
+              "should",
+              "could"
+            ]
+          },
+          "actor": {
+            "$ref": "#/$defs/id"
+          },
+          "evidence_of_done": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "How you would know it works: a test, a log line, an observable result"
+          }
+        }
+      },
+      "description": "What the system must be able to do"
+    },
+    "invariants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium"
+            ]
+          }
+        }
+      },
+      "description": "What must never happen"
+    },
+    "non_goals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          },
+          "machines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "description": "What the system deliberately does not do; machines named here are not reported as incomplete"
+    },
+    "context": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          },
+          "confidence": {
+            "$ref": "#/$defs/confidence"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "channel:event keys this external system produces or consumes"
+          }
+        }
+      },
+      "description": "External systems the system depends on"
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What a person must decide or confirm (the deriver's open questions)"
+    }
+  }
+}
