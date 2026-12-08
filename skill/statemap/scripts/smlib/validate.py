@@ -291,6 +291,20 @@ def check_expectations(doc: Any, mission: dict[str, Any] | None) -> list[str]:
     return errors
 
 
+def check_simplify(rec: Any) -> list[str]:
+    errors = schema_validate(rec, _schema("simplify"))
+    if not errors:
+        for i, p in enumerate(rec["proposals"]):
+            if not p["keeps_behaviour"] and p.get("risk") != "high":
+                errors.append(f"proposal {i}: a change that alters behaviour is a product decision: mark it risk high")
+            for e in p["evidence"]:
+                if e["file"] not in rec["covers"]:
+                    errors.append(f"proposal {i}: evidence file {e['file']} is not in covers (read it, then list it)")
+    if secret_hits(rec):
+        errors.append("simplify record contains what looks like a secret value")
+    return errors
+
+
 def inventory_files(out: Path) -> dict[str, dict] | None:
     path = out / "inventory.json"
     if not path.exists():

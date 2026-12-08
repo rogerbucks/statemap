@@ -557,6 +557,58 @@ def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, r
     return _write_brief(out, f"fix-{batch:02d}.md", text)
 
 
+def _tests_for(out: Path, repo: Path, files: list[str], limit: int = 40) -> list[str]:
+    """Test files that belong to the component or name one of its modules."""
+    inv = read_json(out / "inventory.json")["files"] if (out / "inventory.json").exists() else []
+    own = set(files)
+    stems = {Path(f).stem for f in files if Path(f).stem not in ("__init__", "index", "main", "mod")}
+    found = []
+    for f in inv:
+        path = f["path"]
+        if "test" not in path.lower() or path in own and "test" not in Path(path).name.lower():
+            continue
+        if path in own:
+            found.append(path)
+            continue
+        try:
+            text = (repo / path).read_text(encoding="utf-8", errors="replace")[:200_000]
+        except OSError:
+            continue
+        if any(re.search(rf"\b{re.escape(st)}\b", text) for st in stems):
+            found.append(path)
+    return sorted(found)[:limit]
+
+
+def brief_simplify(out: Path, cfg: dict[str, Any], component: str) -> Path:
+    """Brief for the simplify pass: one component and its tests, read for what could go."""
+    model = _load_model(out, cfg)
+    comps = sorted(model.get("components", {}))
+    if component not in comps:
+        raise StatemapError(f"no component {component!r}; components are: {', '.join(comps)}")
+    repo = Path(cfg["repo"])
+    files = sorted(model["components"][component].get("files", []))
+    tests = [t for t in _tests_for(out, repo, files) if t not in files]
+    hashes = model.get("file_hashes", {})
+    covers = {f: hashes[f] for f in files + tests if f in hashes}
+    mine = [f for f in model.get("findings", []) if f["category"] == "simplify" and f["check"] != "simplify-proposal"
+            and f.get("machine") and any(m["id"] == f["machine"] and m.get("component") == component for m in model["machines"])]
+    target = out / "simplify" / f"{component}.json"
+    text = _fill(_template("simplify"), {
+        "COMPONENT": component,
+        "REPO": str(repo),
+        "FILES": "\n".join(f"- `{safe_path(f)}`" for f in files) or "(none)",
+        "TESTS": "\n".join(f"- `{safe_path(f)}`" for f in tests) or "(no tests found that name this component's modules)",
+        "COVERS": json.dumps(covers, indent=2),
+        "SUMMARY": fence(component_summary(model, component)),
+        "MODEL_FINDINGS": fence("\n".join(f"- {f['id']} {f['check']}: {f['message']}" for f in mine) or "(none)"),
+        "MISSION": fence(mission_summary(out)),
+        "TARGET": str(target),
+        "SCHEMA": str(SCHEMA_DIR / "simplify.schema.json"),
+        "VALIDATE": _cmd(out) + f" validate --simplify {_q(target)}",
+    })
+    return _write_brief(out, f"simplify-{component}.md", text)
+
+
 def mission_summary(out: Path) -> str:
     """The parts of the accepted mission a fixer or reviewer weighs a change against."""
     path = out / "mission.json"
@@ -646,6 +698,13 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
         gaps = [g for g in model.get("gaps", []) if g.get("status") == "open"]
         if gaps:
             lines.append(f"gaps: {len(gaps)} open, reported by verifiers; their files lead the audit batches")
+        from .simplify import pass_state as simplify_state
+        todo_simp = [(c, simplify_state(out, model, c)) for c in names]
+        todo_simp = [(c, st) for c, st in todo_simp if st != "done"]
+        if todo_simp:
+            lines.append("simplify (optional; what could be smaller): " + ", ".join(
+                f"{c}={m.get('simplify', 'strong')}" + (" (stale)" if st == "stale" else "") for c, st in todo_simp)
+                + f"  ({S} brief simplify <component>)")
         tier = m.get("mission", "strong")
         if not (out / "mission.json").exists():
             lines.append(f"mission (optional; checks the code against its purpose): derive on {tier}  ({S} mission derive),"

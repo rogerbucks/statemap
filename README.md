@@ -28,7 +28,7 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
 - `skill/statemap/`: the skill itself (what gets installed)
   - `SKILL.md`: the workflow Claude follows
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
-  - `schema/`: fragment, verdict, fix record, fix review, mission and expectation schemas
+  - `schema/`: fragment, verdict, fix record, fix review, simplify, mission and expectation schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
 - `evals/fixtures/shop/`: a small app with 23 planted defects and 8 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
@@ -62,6 +62,12 @@ $S mission bind            # brief: binds capabilities and invariants to model i
 $S mission accept-bindings
 $S finish && $S mission status
 ```
+
+### Simplify: what could go?
+
+Checks flag states that behave the same, duplicate handlers, copied machines and repeated
+privilege checks. `$S brief simplify <component>` has a subagent read a component and its
+tests and propose deletions and merges, each verified before anyone acts on it.
 
 ## Develop
 

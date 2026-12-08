@@ -1,6 +1,6 @@
 ---
 name: statemap
-description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file; or to check whether a codebase does what it is for (is feature X there and working, does it meet a stated mission, what is its likely mission). Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
+description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file; or to check whether a codebase does what it is for (is feature X there and working, does it meet a stated mission, what is its likely mission); or to find what code and tests could be removed, merged or simplified. Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
 ---
 
 # statemap: layered state machine review
@@ -49,6 +49,7 @@ subagent job still to run with the model tier for it.**
 | 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
 | 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
 | 5b | optional: `S mission derive` (or write `mission.json`), `S mission accept`; `S mission bind`, `S mission accept-bindings` | subagents, the user accepts |
+| 5c | optional: `S brief simplify <component>` | subagents |
 | 7 | `S finish` (build, analyse, verdicts, fixes, reviews, tasks, render) | script |
 | 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, `S brief review <n> --workdir <worktree>`, `S reviews`, re-run 1 to 7 | subagents, script |
 
@@ -150,6 +151,17 @@ To answer "is feature X there and working?" without a full mission, write a miss
 that one capability, bind and analyse. The decision order, invariants, limitations and
 non-goals also go into every fix and fix-review brief.
 
+### 5c. Simplify (optional; when the user wants less code or fewer, better tests)
+
+The checks already look for states that behave the same, duplicate handlers, copied
+machines and privilege checks made twice (category `simplify`). For what the model cannot
+see, `S brief simplify <component>` and a `strong` subagent read the component and the
+tests that exercise it, and propose deletions, merges and simpler constructs, each with
+evidence, an estimate of lines saved, a risk and whether behaviour is kept. Proposals
+become findings, so verifiers check them like any other; confirmed ones can go through
+stage 8, where the fix reviewer rejects any that make the code more fragile. A proposal
+that changes behaviour is a product decision for the user, never a fixer's call.
+
 ### 6. Analyse and verify
 
 1. `S analyse`.
@@ -223,7 +235,7 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
 - `references/extraction-guide.md`: how to write a fragment (subagents read this).
 - `references/checks.md`: every check, how to verify it, its false positives.
 - `references/prompts/`: brief templates for extract, audit, lift, security, verify, fix,
-  review, mission-derive and mission-bind.
-- `schema/`: fragment, verdict, fix record, fix review, mission and expectation schemas.
+  review, simplify, mission-derive and mission-bind.
+- `schema/`: fragment, verdict, fix record, fix review, simplify, mission and expectation schemas.
 - `style/statemap.style.json`: the default report style, copied into each bundle.
 - `scripts/statemap.py` and `scripts/smlib/`: the pipeline.

@@ -93,7 +93,8 @@
     "paradox": "Paradoxes",
     "error": "Error handling",
     "security": "Security",
-    "mission": "Mission"
+    "mission": "Mission",
+    "simplify": "Could be simpler"
   },
   "layers": {
     "architecture": {

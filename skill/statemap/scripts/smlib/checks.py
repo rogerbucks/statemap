@@ -797,7 +797,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
     verdict on code that has changed since is dropped and the finding goes back to
     candidate, so it is verified again.
     """
-    from . import mission  # registers the mission checks (it imports this module)
+    from . import mission, simplify  # noqa: F401  (they register their checks; they import this module)
     previous = {f["id"]: f for f in model.get("findings", [])}
     fresh = run_checks(model, only)
     for f in fresh:
