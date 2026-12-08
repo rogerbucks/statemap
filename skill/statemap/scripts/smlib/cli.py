@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__, mission
+from . import __version__, mission, simplify
 from .checks import CHECKS, analyse, match_gaps
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
@@ -21,6 +21,7 @@ from .shard import (
     brief_mission,
     brief_pass,
     brief_review,
+    brief_simplify,
     brief_verify,
     dispatch_plan,
     print_shards,
@@ -40,7 +41,7 @@ from .util import (
     warn,
     write_json,
 )
-from .validate import check_fix, check_review, check_verdict, validate_paths
+from .validate import check_fix, check_review, check_simplify, check_verdict, validate_paths
 
 
 def cmd_init(args, out: Path) -> int:
@@ -108,6 +109,8 @@ def cmd_brief(args, out: Path) -> int:
         path = brief_extract(out, cfg, args.target)
     elif args.kind in ("lift", "security"):
         path = brief_pass(out, cfg, args.kind, args.target)
+    elif args.kind == "simplify":
+        path = brief_simplify(out, cfg, args.target)
     elif not args.target.isdigit():
         raise StatemapError(f"brief {args.kind} takes a batch number, not {args.target!r}")
     elif args.kind == "audit":
@@ -123,6 +126,19 @@ def cmd_brief(args, out: Path) -> int:
 
 
 def cmd_validate(args, out: Path) -> int:
+    if args.simplify:
+        paths = [Path(p) for p in args.paths] or sorted((out / "simplify").glob("*.json"))
+        bad = 0
+        for path in paths:
+            try:
+                errors = check_simplify(read_json(path))
+            except (OSError, ValueError) as exc:
+                errors = [f"cannot read JSON: {exc}"]
+            bad += len(errors)
+            print(("FAIL " if errors else "ok ") + str(path))
+            for e in errors:
+                print(f"  error: {e}")
+        return 1 if bad else 0
     if args.verdicts or args.fixes or args.reviews:
         cfg = load_config(out)
         src = bundle_paths(out, cfg["name"])["source"]
@@ -162,6 +178,7 @@ def _load(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         raise StatemapError("no model: run `statemap build` first")
     model = read_json(path)
     mission.attach(model, out)
+    simplify.attach(model, out)
     return model
 
 
@@ -169,6 +186,7 @@ def cmd_build(args, out: Path) -> int:
     cfg = load_config(out)
     model = build(out, cfg)
     mission.attach(model, out)
+    simplify.attach(model, out)
     path = _save(out, cfg, model)
     layers = Counter(m["layer"] for m in model["machines"])
     print(f"built {path.name}: {len(model['machines'])} machines (" + ", ".join(f"{k} {v}" for k, v in sorted(layers.items()))
@@ -636,7 +654,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("shard", help="stage 1: pack files needing extraction into shards")
     s.add_argument("--all", action="store_true", help="re-extract every file, not only new or changed ones")
     s = sub.add_parser("brief", help="write the brief a subagent follows for one shard, component or batch")
-    s.add_argument("kind", choices=["extract", "audit", "lift", "security", "verify", "fix", "review"])
+    s.add_argument("kind", choices=["extract", "audit", "lift", "security", "simplify", "verify", "fix", "review"])
     s.add_argument("target", help="shard id (S01), wave (W1: every shard in it), component name, or batch number")
     s.add_argument("--second", action="store_true", help="verify: brief for the independent second verifier")
     s.add_argument("--workdir", help="fix, review: the branch or worktree the fixes are in")
@@ -647,6 +665,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--verdicts", action="store_true")
     s.add_argument("--fixes", action="store_true")
     s.add_argument("--reviews", action="store_true")
+    s.add_argument("--simplify", action="store_true", help="check simplify records (default: all in simplify/)")
     sub.add_parser("build", help="stages 3-4: stitch fragments and lift the architecture layer")
     s = sub.add_parser("analyse", help="stage 6: run the checks")
     s.add_argument("--only", help="comma-separated check ids")
@@ -673,7 +692,7 @@ def main(argv: list[str] | None = None) -> int:
         args.only = None
     if not hasattr(args, "link_template"):
         args.link_template = None
-    for flag in ("verdicts", "fixes", "reviews", "second", "run_tests"):
+    for flag in ("verdicts", "fixes", "reviews", "simplify", "second", "run_tests"):
         if not hasattr(args, flag):
             setattr(args, flag, False)
     if not hasattr(args, "workdir"):

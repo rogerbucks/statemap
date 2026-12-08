@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.simplify/1",
+  "title": "statemap simplify record: proposals to make one component smaller without changing what it does",
+  "type": "object",
+  "required": [
+    "schema",
+    "component",
+    "covers",
+    "proposals"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "statemap.simplify/1"
+      ]
+    },
+    "component": {
+      "type": "string"
+    },
+    "covers": {
+      "type": "object",
+      "description": "Every file read, path to sha256 from the brief; the pass is stale when one changes"
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "summary",
+          "how",
+          "evidence",
+          "keeps_behaviour"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "dead-code",
+              "duplicate-logic",
+              "needless-abstraction",
+              "over-configuration",
+              "simpler-construct",
+              "merge-modules",
+              "unused-dependency",
+              "redundant-test",
+              "implementation-coupled-test",
+              "duplicate-fixture",
+              "slow-test"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "description": "What is redundant or more complex than it needs to be, in one or two sentences"
+          },
+          "how": {
+            "type": "string",
+            "description": "The change: what to delete, merge or replace, and with what"
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "file",
+                "line"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "lines_saved": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Estimate of lines removed, net"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "description": "How likely the change is to break something"
+          },
+          "keeps_behaviour": {
+            "type": "boolean",
+            "description": "True when callers, users and tests that check behaviour see no difference"
+          },
+          "tests_affected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tests that must change or be removed, and why"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -141,6 +141,40 @@ input reaches a sink with no sanitiser on the path.
 - Verify it is a real credential and not a test placeholder. Treat real ones as
   compromised: rotate, do not only move.
 
+## Simplification
+
+Nothing in this category is a defect: it says the code could be smaller or plainer. A
+verifier **confirms** a simplification only when it is real **and** keeps behaviour: same
+results for callers, users and behaviour tests. Reject when the two pieces change for
+different reasons, the "dead" code is reached dynamically, or a repeated check guards a
+second caller.
+
+**`equivalent-states`** (low): two or more states of one machine with the same ways out
+(at least two), to the same places, and the same kind, trust and privilege.
+- Verify: does anything outside read which state it is in (a status shown to users, a
+  report, an audit)? If so the states carry meaning: reject.
+
+**`duplicate-transition`** (low): two transitions with different ids, the same start and
+the same behaviour (event, guard, checks, effects).
+- Verify: read both handlers; confirm when they are copies.
+
+**`duplicate-machine`** (low): machines whose states and moves match under different
+names: copied logic.
+- Verify: confirm when one parameterised implementation would do for both.
+
+**`repeated-auth-check`** (info): a privilege check that every modelled path has already
+proven.
+- Verify: is the code also reachable another way (a job, another route, a library
+  user)? Is it deliberate defence in depth? Either way, reject; confirm only when the
+  second check can go.
+
+**`simplify-proposal`** (medium from about 200 lines saved, low from 30, info below): a
+proposal from the simplify pass (`[kind] summary`). Dropped while any file it read has
+changed since.
+- Verify: check every caller (`grep` the whole repo, including string dispatch and
+  config), then that the change keeps behaviour and that each test it removes is not the
+  only one covering something.
+
 ## Mission
 
 Raised only when an accepted mission and expectations exist (`statemap mission`). A
