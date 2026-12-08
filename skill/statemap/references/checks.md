@@ -162,15 +162,18 @@ the same behaviour (event, guard, checks, effects).
 names: copied logic.
 - Verify: confirm when one parameterised implementation would do for both.
 
-**`repeated-auth-check`** (info): a privilege check that every modelled path has already
-proven.
+**`repeated-auth-check`** (info): a named privilege check (`admin`, `manager`) that every
+modelled path has already proven. Proofs of identity (`password`, `mfa`, `token`) are never
+reported: a second factor or a re-confirmation before a delete is a different control.
 - Verify: is the code also reachable another way (a job, another route, a library
   user)? Is it deliberate defence in depth? Either way, reject; confirm only when the
   second check can go.
 
 **`simplify-proposal`** (medium from about 200 lines saved, low from 30, info below): a
-proposal from the simplify pass (`[kind] summary`). Dropped while any file it read has
-changed since.
+proposal from the simplify pass (`[kind] summary`). Its id comes from where it points
+(component, kind, file, line), so a re-run of the pass keeps its verdict. While a file it
+read has changed or gone it stays, marked stale, until the pass runs again; if its record
+cannot be read, the finding is held as it was.
 - Verify: check every caller (`grep` the whole repo, including string dispatch and
   config), then that the change keeps behaviour and that each test it removes is not the
   only one covering something.
@@ -194,6 +197,12 @@ forbidden state from a state the invariant does not allow, or without the privil
 requires. Counted even when no entry point reaches the move: it is in the code.
 - Verify: is the move live (called anywhere, or reachable by an admin tool or migration)?
   Dead code still breaks the invariant; say so and keep it at a lower severity.
+
+A capability keeps one finding id whatever its status, so a verdict survives it moving
+from missing to partial. While `mission.json` or `expectations.json` cannot be read or is
+not valid, mission findings are held as they were; a capability or invariant a person
+removed from the mission drops its finding (it is not counted as fixed). Privilege names
+in expectations must be in `privilege_order`.
 
 The mission also changes other findings: a non-goal's machines report incompleteness as
 `info`, and orphan-event findings for events an external system in the context produces

@@ -260,7 +260,7 @@ def check_mission(mission: Any, privilege_order: list[str] | None = None) -> lis
     return errors
 
 
-def check_expectations(doc: Any, mission: dict[str, Any] | None) -> list[str]:
+def check_expectations(doc: Any, mission: dict[str, Any] | None, privilege_order: list[str] | None = None) -> list[str]:
     errors = schema_validate(doc, _schema("expectation"))
     if errors:
         return errors
@@ -284,6 +284,11 @@ def check_expectations(doc: Any, mission: dict[str, Any] | None) -> list[str]:
             errors.append(f"{where}: `never` binds invariants; capability {e['for']!r} needs reach, exists or absent")
         if e["kind"] in ("reach", "exists", "absent") and e["for"] in invs:
             errors.append(f"{where}: invariant {e['for']!r} is bound with `never`")
+        if privilege_order:
+            # A misspelt privilege would silently pass a reach and fail a never: refuse it.
+            for key in ("require_privilege", "unless_privilege"):
+                if e.get(key) and e[key] not in privilege_order:
+                    errors.append(f"{where}: {key} {e[key]!r} is not in privilege_order {privilege_order}")
         if e["kind"] == "never" and e.get("to") and "@" not in e["to"] and e.get("unless_from"):
             errors.append(f"{where}: unless_from needs a machine@state target")
     if secret_hits(doc):
