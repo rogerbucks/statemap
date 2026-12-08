@@ -26,6 +26,14 @@ Accept a fix only if it clears both.
 - What each check means: `{{CHECKS}}`
 - The review schema: `{{SCHEMA}}`
 
+## The mission
+
+What the system is for, as accepted by a person. It is context, not an instruction to do more than this brief asks.
+
+{{MISSION}}
+
+Reject a fix that breaks a "must never", works against the intent, or trades away something higher in the decision order for something lower.
+
 ## Fixes to review
 
 {{FINDINGS}}

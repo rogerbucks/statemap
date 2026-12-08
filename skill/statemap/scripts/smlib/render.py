@@ -248,6 +248,58 @@ def overview(ctx: Ctx) -> str:
             f'<p>{status_line or "No findings."}</p><p class="legend">Severity: {sev_legend}</p>{prob}</section>')
 
 
+def mission_section(ctx: Ctx) -> str:
+    """Traceability: each capability and invariant, its status, why, and the findings on its path.
+    The summary shows at every altitude; the mission's full statement at Full."""
+    model, style = ctx.model, ctx.style
+    ms, rows = model.get("mission"), model.get("mission_status", [])
+    if not ms:
+        return ('<section id="mission"><h2>Mission</h2><p class="muted">No mission accepted, so the review checks '
+                'the code against itself only. <code>statemap mission derive</code> drafts one from the code.</p></section>')
+    colours = style["mission_status"]
+    counts = Counter(r["status"] for r in rows)
+    cards = "".join(f'<div class="card" style="border-top:4px solid {colours[k]["colour"]};border-radius:0 0 10px 10px">'
+                    f'<div class="big">{counts[k]}</div><div>{esc(colours[k]["label"])}</div></div>'
+                    for k in colours if counts[k])
+    by_id = {f["id"]: f for f in model.get("findings", [])}
+    trs = []
+    for r in rows:
+        c = colours.get(r["status"], {"label": r["status"], "colour": "#888780"})
+        tag = r.get("priority") or r.get("severity", "")
+        fl = [f'<a href="#{esc(i)}">{esc(i)}</a>' + (f' ({esc(by_id[i]["status"])})' if i in by_id else "")
+              for i in r.get("findings_on_path", [])]
+        own = [f["id"] for f in model.get("findings", []) if f["category"] == "mission"
+               and f.get("subject", "").split(":")[1:2] == [r["id"]] and f.get("status") in OPEN]
+        fl += [f'<a href="#{esc(i)}">{esc(i)}</a>' for i in own]
+        why = "".join(f"<li>{md(x)}</li>" for x in r.get("reasons", []))
+        path = " → ".join(f"<code>{esc(p)}</code>" for p in r.get("path", []))
+        trs.append(f'<tr><td>{esc(r["kind"])}</td><td><strong>{esc(r["id"])}</strong><br>{esc(r["text"])}</td><td>{esc(tag)}</td>'
+                   f'<td><span class="pill" style="background:{c["colour"]}">{esc(c["label"])}</span></td>'
+                   f'<td>{"<ul>" + why + "</ul>" if why else ""}{"<p class=muted>Path: " + path + "</p>" if path else ""}</td>'
+                   f'<td>{", ".join(fl)}</td></tr>')
+    table = ('<table><thead><tr><th>Kind</th><th>What</th><th>Priority</th><th>Status</th><th>Why</th><th>Findings</th></tr></thead>'
+             f'<tbody>{"".join(trs)}</tbody></table>')
+    src = {"stated": "stated by a person", "derived": "derived from the code and accepted", "mixed": "derived, edited and accepted"}
+    head = (f'<p><strong>Outcome:</strong> {esc(ms["outcome"]["text"])}<br><strong>Intent:</strong> {esc(ms["intent"]["text"])}</p>'
+            f'<p class="muted">Mission {esc(src.get(ms.get("source", "stated"), ""))}. Met means a path in the model reaches it '
+            'with the privilege it should need and its evidence of done exists; it does not prove the code is right.</p>')
+    detail = []
+    for key, label in (("decision_order", "Decision order (first wins)"), ("actors", "Actors"), ("limitations", "Limitations"),
+                       ("non_goals", "Not goals"), ("context", "External systems"), ("questions", "Open questions")):
+        items = ms.get(key, [])
+        if not items:
+            continue
+        tag = "ol" if key == "decision_order" else "ul"
+        li = "".join(f"<li>{esc(x)}</li>" if isinstance(x, str) else
+                     f"<li><strong>{esc(x['id'])}</strong>: {esc(x['text'])}"
+                     + (f' <span class="muted">({esc(x["privilege"])})</span>' if x.get("privilege") else "")
+                     + (f' <span class="muted">confidence {esc(x["confidence"])}</span>' if x.get("confidence") else "") + "</li>"
+                     for x in items)
+        detail.append(f"<h4>{esc(label)}</h4><{tag}>{li}</{tag}>")
+    return (f'<section id="mission"><h2>Mission</h2>{head}<div class="cards">{cards}</div>{table}'
+            f'<div class="lvl-f">{"".join(detail)}</div></section>')
+
+
 def working(ctx: Ctx) -> str:
     findings = ctx.model.get("findings", [])
     out = ['<section id="working" class="lvl-w"><h2>Findings</h2>'
@@ -362,11 +414,22 @@ th,td{border-bottom:1px solid var(--line);text-align:left;padding:4px 6px;vertic
 """
 
 
+def _with_defaults(style: dict[str, Any]) -> dict[str, Any]:
+    """A bundle's sidecar may predate a key (a new category, say): fill it from the default style."""
+    default = read_json(STYLE_FILE)
+    for k, v in default.items():
+        if k not in style:
+            style[k] = v
+        elif isinstance(v, dict) and isinstance(style[k], dict):
+            style[k] = {**v, **style[k]}
+    return style
+
+
 def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     paths = bundle_paths(out, model["bundle"])
     if not paths["style"].exists():
         shutil.copyfile(STYLE_FILE, paths["style"])
-    style = read_json(paths["style"])
+    style = _with_defaults(read_json(paths["style"]))
     ctx = Ctx(model, style, link_template)
     sev_borders = "".join(f".sev-{k}{{border-left-color:{v['colour']}}}" for k, v in style["severity"].items())
     css = CSS.replace("FONT", style["font"]).replace("MONO", style["mono"]).replace("SEVBORDERS", sev_borders)
@@ -383,7 +446,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         '<input type="radio" name="alt" id="alt-o" class="alt"><input type="radio" name="alt" id="alt-w" class="alt" checked>'
         '<input type="radio" name="alt" id="alt-f" class="alt">'
         '<nav class="alts" aria-label="Altitude"><label for="alt-o">Overview</label><label for="alt-w">Working</label><label for="alt-f">Full</label></nav>'
-        f"<main>{overview(ctx)}{working(ctx)}{full(ctx, paths)}</main></body></html>\n"
+        f"<main>{overview(ctx)}{mission_section(ctx)}{working(ctx)}{full(ctx, paths)}</main></body></html>\n"
     )
     paths["report"].write_text(page, encoding="utf-8")
     return paths["report"]

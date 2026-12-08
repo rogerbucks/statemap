@@ -141,6 +141,30 @@ input reaches a sink with no sanitiser on the path.
 - Verify it is a real credential and not a test placeholder. Treat real ones as
   compromised: rotate, do not only move.
 
+## Mission
+
+Raised only when an accepted mission and expectations exist (`statemap mission`). A
+capability is checked over the same path graph as the security checks: from every entry
+point (or the starts the expectation names), carrying the highest privilege proven so far.
+
+**`mission-capability`** (missing: high for must, medium for should, low for could;
+partly there: one step lower): a capability no path reaches, that the binder found absent,
+that is reachable with less privilege than it should need, or whose evidence of done has
+no test in the repo.
+- Verify: search the code for the capability under other names, routes or jobs the model
+  may not hold. Reject when it exists (and say where, so it can be bound). For partial:
+  confirm the missing privilege check or the missing test.
+
+**`mission-invariant`** (the invariant's severity, high by default): a move into a
+forbidden state from a state the invariant does not allow, or without the privilege it
+requires. Counted even when no entry point reaches the move: it is in the code.
+- Verify: is the move live (called anywhere, or reachable by an admin tool or migration)?
+  Dead code still breaks the invariant; say so and keep it at a lower severity.
+
+The mission also changes other findings: a non-goal's machines report incompleteness as
+`info`, and orphan-event findings for events an external system in the context produces
+or consumes are dropped.
+
 ## Adding a check
 
 1. Write a function in `scripts/smlib/checks.py` decorated with `@check("id", "category")`

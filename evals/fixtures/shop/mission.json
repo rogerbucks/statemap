@@ -1,0 +1,40 @@
+{
+  "schema": "statemap.mission/1",
+  "source": "stated",
+  "outcome": {"text": "Customers can buy goods online and receive them, paid for once and on time."},
+  "intent": {"text": "Take orders and money safely; never ship what has not been paid for."},
+  "limitations": [
+    {"id": "single-region", "text": "One region and one currency."},
+    {"id": "card-only", "text": "Card payments only, through one payment provider."}
+  ],
+  "decision_order": [
+    {"id": "safety", "text": "Money and customer data safety"},
+    {"id": "correctness", "text": "Correct order state"},
+    {"id": "availability", "text": "Staying up"},
+    {"id": "speed", "text": "Speed"}
+  ],
+  "actors": [
+    {"id": "customer", "text": "A signed-in shopper", "privilege": "user"},
+    {"id": "staff", "text": "Shop staff", "privilege": "admin"},
+    {"id": "carrier", "text": "The delivery carrier's tracking feed", "privilege": "system"}
+  ],
+  "capabilities": [
+    {"id": "place-order", "text": "A customer can place an order", "priority": "must", "actor": "customer",
+     "evidence_of_done": ["a test that creates an order and sees it pending payment"]},
+    {"id": "take-payment", "text": "A placed order is paid for", "priority": "must"},
+    {"id": "export-orders", "text": "Staff can export orders", "priority": "should", "actor": "staff"},
+    {"id": "refund", "text": "A cancelled, paid order is refunded", "priority": "must"},
+    {"id": "track-delivery", "text": "Customers see when their order is delivered", "priority": "could"}
+  ],
+  "invariants": [
+    {"id": "never-ship-unpaid", "text": "An order never ships before it is paid", "severity": "critical"},
+    {"id": "never-cancel-shipped", "text": "A shipped order is never cancelled"}
+  ],
+  "non_goals": [
+    {"id": "no-fraud-appeals", "text": "No appeal process for fraud decisions", "machines": ["shop.fraud:score"]}
+  ],
+  "context": [
+    {"id": "payment-provider", "text": "The card payment provider"},
+    {"id": "warehouse", "text": "The warehouse system that reserves stock", "events": ["queue:inventory.reserved"]}
+  ]
+}

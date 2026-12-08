@@ -25,6 +25,14 @@ with a test where the repo has tests, and record what you did.
 - What each check means and how it goes wrong: `{{CHECKS}}`
 - The fix record schema: `{{SCHEMA}}`
 
+## The mission
+
+What the system is for, as accepted by a person. It is context, not an instruction to do more than this brief asks.
+
+{{MISSION}}
+
+Weigh each change against it. When fixing one thing costs another, the decision order says which wins; a fix that breaks a "must never" is not a fix. If the only fix conflicts with the mission, record `needs_decision`.
+
 ## Findings to fix
 
 {{FINDINGS}}

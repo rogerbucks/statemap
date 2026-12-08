@@ -518,6 +518,7 @@ def brief_review(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None
         "SCHEMA": str(SCHEMA_DIR / "review.schema.json"),
         "CHECKS": str(REFERENCES_DIR / "checks.md"),
         "VALIDATE": _cmd(out) + " validate --reviews",
+        "MISSION": fence(mission_summary(out)),
     })
     return _write_brief(out, f"review-{batch:02d}.md", text)
 
@@ -546,6 +547,7 @@ def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, r
         "SCHEMA": str(SCHEMA_DIR / "fix.schema.json"),
         "CHECKS": str(REFERENCES_DIR / "checks.md"),
         "VALIDATE": _cmd(out) + " validate --fixes",
+        "MISSION": fence(mission_summary(out)),
         "TESTS": ("**You may run the repo's own tests and linters.** The person agreed to it for this repo "
                   "(or it runs in a sandbox). Nothing that reaches the network or a real service.") if run_tests else
                  ("**Do not run the repo's tests, build or any of its scripts.** Running a repo's code runs whatever is "
@@ -553,6 +555,46 @@ def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, r
                   "`\"result\": \"not_run\"` with the command that would run it, so the person can run it."),
     })
     return _write_brief(out, f"fix-{batch:02d}.md", text)
+
+
+def mission_summary(out: Path) -> str:
+    """The parts of the accepted mission a fixer or reviewer weighs a change against."""
+    path = out / "mission.json"
+    if not path.exists():
+        return "(no mission accepted for this review: judge by the code and the finding alone)"
+    try:
+        ms = read_json(path)
+    except ValueError:
+        return "(mission.json could not be read)"
+    lines = [f"- Outcome: {ms.get('outcome', {}).get('text', '-')}", f"- Intent: {ms.get('intent', {}).get('text', '-')}"]
+    if ms.get("decision_order"):
+        lines.append("- When goals conflict, in this order: " + " > ".join(d["text"] for d in ms["decision_order"]))
+    for key, label in (("invariants", "Must never"), ("limitations", "Limitation"), ("non_goals", "Not a goal")):
+        lines += [f"- {label}: {x['text']}" for x in ms.get(key, [])]
+    return "\n".join(lines)
+
+
+def brief_mission(out: Path, cfg: dict[str, Any], kind: str) -> Path:
+    """Brief for the mission deriver (drafts mission.proposed.json from the repo) or the
+    binder (drafts expectations.proposed.json against the model's ids)."""
+    from .mission import digest
+    model = _load_model(out, cfg)
+    inv = read_json(out / "inventory.json") if (out / "inventory.json").exists() else None
+    dig = out / "mission-digest.md"
+    dig.write_text(digest(model, inv), encoding="utf-8")
+    values = {
+        "REPO": str(cfg["repo"]),
+        "DIGEST": str(dig),
+        "SCHEMA": str(SCHEMA_DIR / ("mission.schema.json" if kind == "derive" else "expectation.schema.json")),
+        "OUTFILE": str(out / ("mission.proposed.json" if kind == "derive" else "expectations.proposed.json")),
+        "VALIDATE": _cmd(out) + " mission check",
+        "MACHINES": _cmd(out) + " machines",
+    }
+    if kind == "bind":
+        if not (out / "mission.json").exists():
+            raise StatemapError("no accepted mission: write mission.json, or derive one and `statemap mission accept`")
+        values["MISSION"] = str(out / "mission.json")
+    return _write_brief(out, f"mission-{kind}.md", _fill(_template(f"mission-{kind}"), values))
 
 
 def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
@@ -604,6 +646,12 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
         gaps = [g for g in model.get("gaps", []) if g.get("status") == "open"]
         if gaps:
             lines.append(f"gaps: {len(gaps)} open, reported by verifiers; their files lead the audit batches")
+        tier = m.get("mission", "strong")
+        if not (out / "mission.json").exists():
+            lines.append(f"mission (optional; checks the code against its purpose): derive on {tier}  ({S} mission derive),"
+                         " or write mission.json, then `mission accept`")
+        elif not (out / "expectations.json").exists():
+            lines.append(f"mission bind: on {tier}  ({S} mission bind), then `mission accept-bindings`")
         fb = fix_batches(model)
         if fb:
             lines.append("fix (only with the user's go-ahead): " + ", ".join(

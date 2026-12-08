@@ -234,6 +234,63 @@ def check_review(rec: Any, finding_ids: set[str] | None = None) -> list[str]:
     return errors
 
 
+MISSION_SECTIONS = ("limitations", "decision_order", "actors", "capabilities", "invariants", "non_goals", "context")
+
+
+def check_mission(mission: Any, privilege_order: list[str] | None = None) -> list[str]:
+    errors = schema_validate(mission, _schema("mission"))
+    if errors:
+        return errors
+    seen: set[str] = set()
+    for section in MISSION_SECTIONS:
+        for item in mission.get(section, []):
+            if item["id"] in seen:
+                errors.append(f"{section}: id {item['id']!r} is used twice (ids are shared across the whole mission)")
+            seen.add(item["id"])
+    actors = {a["id"] for a in mission.get("actors", [])}
+    for cap in mission.get("capabilities", []):
+        if cap.get("actor") and cap["actor"] not in actors:
+            errors.append(f"capability {cap['id']}: actor {cap['actor']!r} is not in actors")
+    if privilege_order:
+        for a in mission.get("actors", []):
+            if a["privilege"] not in privilege_order:
+                errors.append(f"actor {a['id']}: privilege {a['privilege']!r} is not in privilege_order {privilege_order}")
+    if secret_hits(mission):
+        errors.append("mission contains what looks like a secret value")
+    return errors
+
+
+def check_expectations(doc: Any, mission: dict[str, Any] | None) -> list[str]:
+    errors = schema_validate(doc, _schema("expectation"))
+    if errors:
+        return errors
+    caps = {c["id"] for c in (mission or {}).get("capabilities", [])}
+    invs = {i["id"] for i in (mission or {}).get("invariants", [])}
+    seen: set[str] = set()
+    for e in doc["expectations"]:
+        where = f"expectation {e['id']}"
+        if e["id"] in seen:
+            errors.append(f"{where}: id used twice")
+        seen.add(e["id"])
+        if mission is not None and e["for"] not in caps | invs:
+            errors.append(f"{where}: `for` {e['for']!r} is not a capability or invariant in the mission")
+        if e["kind"] == "absent":
+            if not e.get("reason"):
+                errors.append(f"{where}: an absent expectation must say what was searched (reason)")
+            continue
+        if not e.get("to"):
+            errors.append(f"{where}: a {e['kind']} expectation needs `to`")
+        if e["kind"] == "never" and e["for"] in caps:
+            errors.append(f"{where}: `never` binds invariants; capability {e['for']!r} needs reach, exists or absent")
+        if e["kind"] in ("reach", "exists", "absent") and e["for"] in invs:
+            errors.append(f"{where}: invariant {e['for']!r} is bound with `never`")
+        if e["kind"] == "never" and e.get("to") and "@" not in e["to"] and e.get("unless_from"):
+            errors.append(f"{where}: unless_from needs a machine@state target")
+    if secret_hits(doc):
+        errors.append("expectations contain what looks like a secret value")
+    return errors
+
+
 def inventory_files(out: Path) -> dict[str, dict] | None:
     path = out / "inventory.json"
     if not path.exists():

@@ -1,6 +1,6 @@
 ---
 name: statemap
-description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file. Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
+description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file; or to check whether a codebase does what it is for (is feature X there and working, does it meet a stated mission, what is its likely mission). Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
 ---
 
 # statemap: layered state machine review
@@ -9,6 +9,10 @@ Turns a codebase into four linked layers of state machines (solution architectur
 workflow, code structure, security), checks them for missing states, missing links,
 paradoxes, unhandled errors and security gaps, has each finding verified against the
 code, and turns what survives into an action list and, if asked, fixes.
+
+With a **mission** (stated by a person, or derived from the code and accepted by one) it
+also answers whether the system does what it is for: each capability is met, partly
+there, missing or not yet bound, and each "must never" holds or is broken.
 
 Works on a repo of any size: models only ever read one shard of files at a time, and
 scripts do the merging, checking and rendering.
@@ -44,6 +48,7 @@ subagent job still to run with the model tier for it.**
 | 5 | `S brief security <component>`, then `S build` | subagents |
 | 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
 | 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
+| 5b | optional: `S mission derive` (or write `mission.json`), `S mission accept`; `S mission bind`, `S mission accept-bindings` | subagents, the user accepts |
 | 7 | `S finish` (build, analyse, verdicts, fixes, reviews, tasks, render) | script |
 | 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, `S brief review <n> --workdir <worktree>`, `S reviews`, re-run 1 to 7 | subagents, script |
 
@@ -117,6 +122,34 @@ raise the extraction tier (see the routing reference) and re-shard with `--all`.
    sessions or data handling, on the tier `S plan` gives (`strong` or `deepest`).
 4. `S build` again.
 
+### 5b. Mission (optional; recommended when the question is "does it do what it is for?")
+
+A mission says what the system is for, so the review can check the code against it, not
+only against itself. Fields (schema `schema/mission.schema.json`): **outcome**, **intent**,
+**limitations**, **decision_order** (what wins when goals conflict), **actors** (with their
+privilege), **capabilities** (must, should or could, each with its evidence of done),
+**invariants** (must never), **non_goals**, **context** (external systems) and
+**questions**.
+
+1. **Get a mission.** If the user stated one ("it must be able to X and Y"), write
+   `<OUT>/mission.proposed.json` from their words with `"source": "stated"`. Otherwise
+   `S mission derive` and a `strong` subagent drafts the likely mission from the README,
+   docs, entry points and machines, with evidence and confidence on every item.
+2. **Show it to the user and get their yes**, with the deriver's `questions`. Edit what
+   they change, then `S mission accept`. Never accept a mission the user has not seen.
+3. **Bind it.** `S mission bind`: a `strong` subagent maps each capability to a
+   `reach`, `exists` or `absent` expectation and each invariant to a `never` one, using
+   model ids only. Show the user anything bound `absent` or with low confidence, then
+   `S mission accept-bindings`.
+4. `S analyse` (or `S finish`) evaluates them over the model's paths. `S mission status`
+   prints each capability and invariant with its reasons and the open findings on its
+   path. Missing and partial capabilities and broken invariants become findings in
+   category `mission` and are verified like any other.
+
+To answer "is feature X there and working?" without a full mission, write a mission with
+that one capability, bind and analyse. The decision order, invariants, limitations and
+non-goals also go into every fix and fix-review brief.
+
 ### 6. Analyse and verify
 
 1. `S analyse`.
@@ -179,6 +212,8 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
 - Uncertain findings (including verifier disagreements) and what would settle them.
 - How many findings verifiers rejected, and what the audit found missing: together they
   show how far to trust the model.
+- With a mission: each capability and invariant with its status, most important first;
+  what is missing, and what is met only on paths with open findings.
 - Where the bundle is, and that a re-run only re-reads changed files.
 
 ## Files
@@ -187,7 +222,8 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
 - `references/layers.md`: the four layers and how they link.
 - `references/extraction-guide.md`: how to write a fragment (subagents read this).
 - `references/checks.md`: every check, how to verify it, its false positives.
-- `references/prompts/`: brief templates for extract, audit, lift, security, verify, fix.
-- `schema/`: fragment, verdict and fix record schemas.
+- `references/prompts/`: brief templates for extract, audit, lift, security, verify, fix,
+  review, mission-derive and mission-bind.
+- `schema/`: fragment, verdict, fix record, fix review, mission and expectation schemas.
 - `style/statemap.style.json`: the default report style, copied into each bundle.
 - `scripts/statemap.py` and `scripts/smlib/`: the pipeline.
