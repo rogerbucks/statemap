@@ -171,6 +171,46 @@
       "check": "cannot-finish",
       "why": "the session is long-lived",
       "machine_contains": "session|auth|login"
+    },
+    {
+      "check": "orphan-consume",
+      "subject_contains": "collect.collect|write_request",
+      "why": "cli.py calls them through an aliased module import and a bare name"
+    },
+    {
+      "check": "orphan-consume",
+      "subject_contains": "cli.confirm",
+      "why": "main calls it in the same file"
+    },
+    {
+      "check": "orphan-emit",
+      "subject_contains": "spool",
+      "why": "the request file is for a renderer outside the repo"
+    },
+    {
+      "check": "orphan-consume",
+      "subject_contains": "spool",
+      "why": "the sheet is written by a renderer outside the repo"
+    },
+    {
+      "check": "wait-without-timeout",
+      "why": "asking the person at the terminal is a choice, not a stalled wait",
+      "machine_contains": "reports"
+    },
+    {
+      "check": "repeated-auth-check",
+      "why": "saying yes is not a privilege check",
+      "machine_contains": "reports"
+    },
+    {
+      "check": "unhandled-failure",
+      "why": "set -e stops the script on any failure",
+      "machine_contains": "nightly"
+    },
+    {
+      "check": "no-failure-state",
+      "why": "set -e hands the failure to whatever runs the script",
+      "machine_contains": "nightly"
     }
   ]
 }

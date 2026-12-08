@@ -1,0 +1,111 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/reports/collect.py",
+  "sha256": "464d3c80d4a33a5d08a1d25e6cf26333b20befbbf48675b97d414a589390a3c2",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "reports",
+  "machines": [
+    {
+      "id": "shop.reports.collect:collect",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "called"
+      ],
+      "states": [
+        {
+          "id": "called",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/reports/collect.py",
+              "line": 5
+            }
+          ]
+        },
+        {
+          "id": "looking",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "shop/reports/collect.py",
+              "line": 6
+            }
+          ]
+        },
+        {
+          "id": "read",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/collect.py",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "id": "not_ready",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/collect.py",
+              "line": 8
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "start",
+          "from": "called",
+          "to": "looking",
+          "event": "collect.collect",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/collect.py",
+              "line": 5,
+              "end_line": 6
+            }
+          ],
+          "channel": "call"
+        },
+        {
+          "id": "read_sheet",
+          "from": "looking",
+          "to": "read",
+          "event": "spool/*.csv",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/collect.py",
+              "line": 9
+            }
+          ],
+          "channel": "external",
+          "entry": true,
+          "guard": "sheet exists"
+        },
+        {
+          "id": "nothing_yet",
+          "from": "looking",
+          "to": "not_ready",
+          "event": "no_sheet",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/collect.py",
+              "line": 7,
+              "end_line": 8
+            }
+          ],
+          "guard": "sheet does not exist"
+        }
+      ]
+    }
+  ]
+}

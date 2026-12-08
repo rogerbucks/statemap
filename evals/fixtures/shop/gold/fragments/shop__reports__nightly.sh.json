@@ -1,0 +1,86 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/reports/nightly.sh",
+  "sha256": "1cf26b5777b77fb9027321d77356f757813dd3c669cfa22ee1d121f34019875e",
+  "language": "shell",
+  "extractor": "gold (hand-written)",
+  "component": "reports",
+  "machines": [
+    {
+      "id": "shop.reports:nightly",
+      "layer": "code",
+      "kind": "job",
+      "initial": [
+        "started"
+      ],
+      "states": [
+        {
+          "id": "started",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/reports/nightly.sh",
+              "line": 3
+            }
+          ]
+        },
+        {
+          "id": "fetched",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "shop/reports/nightly.sh",
+              "line": 4
+            }
+          ]
+        },
+        {
+          "id": "archived",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/nightly.sh",
+              "line": 5
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "fetch",
+          "from": "started",
+          "to": "fetched",
+          "event": "nightly",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/nightly.sh",
+              "line": 4
+            }
+          ],
+          "channel": "cron",
+          "entry": true,
+          "can_fail": true,
+          "propagates": true
+        },
+        {
+          "id": "archive",
+          "from": "fetched",
+          "to": "archived",
+          "event": "copy_sheet",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/nightly.sh",
+              "line": 5
+            }
+          ],
+          "can_fail": true,
+          "propagates": true
+        }
+      ]
+    }
+  ]
+}

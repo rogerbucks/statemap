@@ -1,0 +1,66 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/reports/request.py",
+  "sha256": "e1b7f9bba346d0ecd97e4ebbe71a72ea4c895a50c59b50b9dae65442e7efe303",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "reports",
+  "machines": [
+    {
+      "id": "shop.reports.request:write_request",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "called"
+      ],
+      "states": [
+        {
+          "id": "called",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/reports/request.py",
+              "line": 7
+            }
+          ]
+        },
+        {
+          "id": "handed_over",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/reports/request.py",
+              "line": 9
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "write",
+          "from": "called",
+          "to": "handed_over",
+          "event": "request.write_request",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/reports/request.py",
+              "line": 7,
+              "end_line": 9
+            }
+          ],
+          "channel": "call",
+          "can_fail": true,
+          "propagates": true,
+          "emits": [
+            {
+              "event": "spool/*.request",
+              "channel": "external"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

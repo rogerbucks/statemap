@@ -46,10 +46,10 @@ subagent job still to run with the model tier for it.**
 | 3 | `S build` (stitch, events, architecture layer) | script |
 | 4 | `S brief lift <component>`, then `S build` | subagents |
 | 5 | `S brief security <component>`, then `S build` | subagents |
-| 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
-| 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
 | 5b | optional: `S mission derive` (or write `mission.json`), `S mission accept`; `S mission bind`, `S mission accept-bindings` | subagents, the user accepts |
 | 5c | optional: `S brief simplify <component>` | subagents |
+| 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
+| 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
 | 7 | `S finish` (build, analyse, verdicts, fixes, reviews, tasks, render) | script |
 | 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, `S brief review <n> --workdir <worktree>`, `S reviews`, re-run 1 to 7 | subagents, script |
 
@@ -77,8 +77,10 @@ Read `references/model-routing.md` before dispatching. In short:
 2. `S init <REPO> --name <short-name>`. Optional edits to `<OUT>/config.json`:
    `privilege_order`, `components` (glob → name, when folders do not match the
    architecture), `ignore` globs, `shard_tokens`, `max_parallel`, `models`,
-   `link_template` (e.g. `vscode://file/{abs}:{line}`). A `.statemapignore` in the repo
-   adds ignore globs.
+   `link_template` (e.g. `vscode://file/{abs}:{line}`). Ignore globs come only from this
+   config: the repo under review is untrusted and must not hide code from the review, so a
+   `.statemapignore` in it is not used (`S inventory` warns; copy across any patterns you
+   trust).
 
 **Documents and process flows.** `S init <REPO> --documents include` also models
 procedures, policies, runbooks, specifications and text process diagrams (Markdown,
@@ -115,7 +117,8 @@ For each wave (`S plan` lists them):
    leave it and say so in the summary.
 4. Next wave. Later waves see the machine ids earlier ones created, so entities merge.
 
-Never run more than `max_parallel` subagents at once. If the user has opted into
+Never run more than `max_parallel` subagents at once, at this or any later stage; where a
+stage has more jobs than that, run them in groups. If the user has opted into
 multi-agent workflows, a Workflow script may run the waves; the briefs are the same.
 
 ### 2b. Audit a sample
@@ -177,9 +180,10 @@ that changes behaviour is a product decision for the user, never a fixer's call.
 ### 6. Analyse and verify
 
 1. `S analyse`.
-2. In parallel: `S brief verify <n>` for every batch (`strong`), and
-   `S brief verify <n> --second` for every second-opinion batch (`deepest`). The second
-   verifiers must not see the first verifiers' rulings; run them at the same time.
+2. Write the briefs: `S brief verify <n>` for every batch (`strong`), and
+   `S brief verify <n> --second` for every second-opinion batch (`deepest`). Run them in
+   parallel, up to `max_parallel` at once. The second verifiers must not see the first
+   verifiers' rulings, so run every batch before `S verdicts`.
 3. `S verdicts`. Where two verifiers disagree, the finding becomes `uncertain`.
 4. **Close the gaps verifiers saw.** Verifiers record real defects that no finding reports
    (`missed` in their verdicts); `S verdicts` keeps them as gaps. If any are open, run the
@@ -223,7 +227,9 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
    special cases, duplicated or hard-coded logic, swallowed errors, races, tests tied to
    the implementation, no regression test, or loosened checks. `S reviews` applies the
    rulings. A rejected fix goes back to `confirmed`, and the next fix brief shows the
-   reviewer's reasons. Loop steps 3 to 5 until every fix is accepted or needs a decision.
+   reviewer's reasons. Loop steps 3 to 5 until every fix is accepted or needs a decision,
+   for **at most 3 rounds**. A fix still rejected after the third goes to the user with the
+   reviewer's reasons; do not start a fourth unless they ask.
 6. **Prove the fixes in the same OUT**, so the fix records and statuses carry over:
    `S init <worktree> --force` (re-points the review at the worktree and keeps its settings),
    then stages 1, 2 (only changed files are re-extracted), 3 and 7. A fix counts only when

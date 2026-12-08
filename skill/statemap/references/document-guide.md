@@ -29,7 +29,8 @@ rules that contradict each other, an approval that can be skipped.
 | A state only some people may put it in: "approved by a director" | `requires: "director"` on the state |
 | Work passing between people or teams: "send it to Finance", "Payroll provides the batch" | `channel: "handoff"`, event the thing handed over (`payroll.monthly_batch`); the sender `emits` it, the receiver's transition consumes it |
 | Something that starts the process from outside: "an employee submits a claim" | `entry: true` |
-| A deadline: "within 5 working days", "expires after 30 days" | `has_timeout: true` on the waiting state, and a transition for what happens when it passes |
+| A deadline: "within 5 working days", "expires after 30 days" | if the document says what happens when it passes: `has_timeout: true` on the waiting state, and that transition. If it only states the deadline: `has_timeout: false`, the deadline in `notes`, and no invented step |
+| Asking the person following the procedure to agree or choose: "get the user's yes before sending" | a `normal` state with a transition for yes and one for no or skip, the answer as `guard`; no `auth`, no timeout (see "Asking a person" in the extraction guide) |
 | An exception path: "if the receipt is missing, return it" | a transition to its own state, with the guard |
 | A step that can go wrong: a payment that can bounce, a check that can fail | `can_fail: true`, and `failure_to` if the document says what happens |
 | Systems named: "the expenses system", "the bank" | `channel: "external"` on the steps that reach them |
@@ -59,6 +60,7 @@ claims are returned to the employee." It says nothing about what happens after f
 
 ```json
 {"id": "policies.expenses:Claim", "layer": "workflow", "kind": "entity",
+ "initial": ["awaiting_approval"],
  "states": [
    {"id": "awaiting_approval", "kind": "wait", "has_timeout": false,
     "evidence": [{"file": "policies/expenses.md", "line": 10, "section": "Approval"}]},
@@ -68,13 +70,14 @@ claims are returned to the employee." It says nothing about what happens after f
     "evidence": [{"file": "policies/expenses.md", "line": 12, "section": "Approval"}]}],
  "transitions": [
    {"id": "approve", "from": "awaiting_approval", "to": "approved", "event": "manager_approve",
-    "auth": ["manager"], "source": "observed",
+    "auth": ["manager"], "source": "observed", "confidence": "high",
     "evidence": [{"file": "policies/expenses.md", "line": 10, "section": "Approval"}]},
    {"id": "reject", "from": "awaiting_approval", "to": "returned", "event": "manager_reject",
-    "auth": ["manager"], "source": "observed",
+    "auth": ["manager"], "source": "observed", "confidence": "high",
     "evidence": [{"file": "policies/expenses.md", "line": 11, "end_line": 12, "section": "Approval"}]}]}
 ```
 
-The five days are stated, but no step says what happens when they pass, so the waiting
-state gets `has_timeout: false` and the checks report it. `returned` has no way out, and
+The five days are stated, but no step says what happens when they pass. A deadline nobody
+acts on does not get the claim out of the waiting state, so it gets `has_timeout: false`
+and the checks report it. `returned` has no way out, and
 the checks report that too: can the employee resubmit?

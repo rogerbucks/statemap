@@ -28,7 +28,8 @@ Not reported for unreachable states.
   lease). If one exists, reject.
 
 **`no-failure-state`** (medium): a saga, job, workflow, entity or component machine whose
-transitions can fail but that has no error state and no `failure_to`.
+transitions can fail but that has no error state and no `failure_to`. Steps marked
+`propagates` (a shell script with `set -e`, say) are not counted.
 - Verify: check whether failure is recorded elsewhere (a separate failed-jobs table, dead
   letter queue). If it is, reject and name it.
 
@@ -87,6 +88,13 @@ two different states.
 be reached, in a machine that is not long-lived.
 - Verify: is there a break, return, exception or max-attempts the extraction missed? If
   the machine is meant to run forever, mark it `long_lived` and reject.
+
+**`error-to-success`** (high when it emits the same event as the success path; medium
+otherwise): an error state moves to a terminal state that does not read as a failure, so
+callers cannot tell a failure from a success.
+- Verify: is the failure recorded or signalled some other way (a different return value, a
+  status field, a log the caller reads), or is the move a real recovery (a fallback that
+  does the work)? If so, reject and say where.
 
 **`undeclared-transition`** (high): code moves an entity in a way its declaration does not
 allow. The layers disagree.

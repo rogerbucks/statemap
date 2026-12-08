@@ -255,7 +255,7 @@ def _no_failure_state(model):
     for m in machines(model, generated=False):
         if m["kind"] not in ("saga", "job", "workflow", "entity", "component", "protocol"):
             continue
-        failing = [t for t in m["transitions"] if t.get("can_fail")]
+        failing = [t for t in m["transitions"] if t.get("can_fail") and not t.get("propagates")]
         if failing and not any(s["kind"] == "error" for s in m["states"]) and not any(t.get("failure_to") for t in failing):
             yield finding("no-failure-state", "missing-state", "medium",
                           f"`{m['id']}` has {len(failing)} transition(s) that can fail but no error or failed state to record it.",

@@ -42,7 +42,16 @@ directly; do not leave helper scripts or other files behind.
 
 ## When you have written all fragments
 
-Run:
+Check each fragment for the mistakes that cause most false findings (the guide explains
+each):
+
+- every call to another function with states, in this file or another, is in `emits`
+- work handed to a person, subagent or other program uses channel `external`
+- a person saying yes or no is a guard with both answers, not `auth` and not a `wait`
+- a shell script with `set -e` marks its failing steps `propagates`
+- a known machine id is reused, and `terminal` is only for states that are final for good
+
+Then run:
 
 ```
 {{VALIDATE}}
