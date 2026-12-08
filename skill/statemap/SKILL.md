@@ -43,8 +43,9 @@ subagent job still to run with the model tier for it.**
 | 4 | `S brief lift <component>`, then `S build` | subagents |
 | 5 | `S brief security <component>`, then `S build` | subagents |
 | 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
-| 7 | `S finish` (build, analyse, verdicts, fixes, tasks, render) | script |
-| 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, re-run 1 to 7 | subagents, script |
+| 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
+| 7 | `S finish` (build, analyse, verdicts, fixes, reviews, tasks, render) | script |
+| 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, `S brief review <n> --workdir <worktree>`, `S reviews`, re-run 1 to 7 | subagents, script |
 
 ## Model routing
 
@@ -123,6 +124,11 @@ raise the extraction tier (see the routing reference) and re-shard with `--all`.
    `S brief verify <n> --second` for every second-opinion batch (`deepest`). The second
    verifiers must not see the first verifiers' rulings; run them at the same time.
 3. `S verdicts`. Where two verifiers disagree, the finding becomes `uncertain`.
+4. **Close the gaps verifiers saw.** Verifiers record real defects that no finding reports
+   (`missed` in their verdicts); `S verdicts` keeps them as gaps. If any are open, run the
+   audit batches `S plan` lists (files with gaps come first), then `S build` and
+   `S analyse`. A gap closes when a finding points at the same code. Open gaps stay on
+   the action list, marked as unverified, so a miss never drops out of sight.
 
 ### 7. Report and action list
 
@@ -150,13 +156,21 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
 3. `S plan` lists fix batches; each batch owns the files its findings start in. Run
    batches **one after another** unless their files are disjoint. For each:
    `S brief fix <n> --workdir <worktree> [--run-tests]` and a subagent on the tier `S plan` gives.
-4. `S fixes` applies the fix records.
-5. **Prove the fixes in the same OUT**, so the fix records and statuses carry over:
+4. `S fixes` applies the fix records. Fixed and partial fixes now wait for review.
+5. **Adversarial fix review.** For each batch `S plan` lists: `S brief review <n> --workdir
+   <worktree>` and a subagent on the tier it gives (`strong`; `deepest` for critical or
+   security). The reviewer is read-only and assumes each fix is wrong. It checks that the
+   defect is gone on every path, and that the change has not made the code more fragile:
+   special cases, duplicated or hard-coded logic, swallowed errors, races, tests tied to
+   the implementation, no regression test, or loosened checks. `S reviews` applies the
+   rulings. A rejected fix goes back to `confirmed`, and the next fix brief shows the
+   reviewer's reasons. Loop steps 3 to 5 until every fix is accepted or needs a decision.
+6. **Prove the fixes in the same OUT**, so the fix records and statuses carry over:
    `S init <worktree> --force` (re-points the review at the worktree and keeps its settings),
    then stages 1, 2 (only changed files are re-extracted), 3 and 7. A fix counts only when
    its finding is gone (`resolved`); a finding still present is `reopened`. Verdicts on
    files that changed go back to candidate and are verified again.
-6. Report the diff to the user; they review and commit.
+7. Report the diff to the user, with any non-blocking fragility notes; they review and commit.
 
 ### Summarise for the user
 

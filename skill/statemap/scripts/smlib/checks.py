@@ -752,6 +752,30 @@ def _code_changed(model: dict[str, Any], old: dict[str, Any]) -> bool:
     return any(hashes.get(p) != sha for p, sha in (old.get("verdict_hashes") or {}).items())
 
 
+GAP_LINE_SLACK = 10
+
+
+def match_gaps(model: dict[str, Any]) -> None:
+    """Mark a verifier-reported gap covered once a live finding points at the same code.
+
+    Same file, a line within a few lines, and the same check when the gap names one. The
+    gap stays open until then, so a miss cannot drop out of sight.
+    """
+    live = [f for f in model.get("findings", []) if f.get("status") != "rejected"]
+    for g in model.get("gaps", []):
+        if g.get("status") == "dismissed":
+            continue
+        g["status"] = "open"
+        g.pop("covered_by", None)
+        for f in live:
+            if g.get("check") and g["check"] != f["check"]:
+                continue
+            if any(e["file"] == ge["file"] and abs(e.get("line", 0) - ge["line"]) <= GAP_LINE_SLACK
+                   for e in (f.get("evidence") or []) + (f.get("verdict_evidence") or []) for ge in g["evidence"]):
+                g["status"], g["covered_by"] = "covered", f["id"]
+                break
+
+
 def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, int]:
     """Re-derive findings, carrying verdicts over by finding id. Returns counts.
 
@@ -789,6 +813,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
         elif old.get("status") in ("confirmed", "fixed", "reopened", "uncertain"):
             fresh.append(dict(old, status="resolved"))
     model["findings"] = fresh
+    match_gaps(model)
     counts: dict[str, int] = defaultdict(int)
     for f in fresh:
         counts[f["status"]] += 1
