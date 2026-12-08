@@ -736,6 +736,314 @@ def _secrets(model):
                       suggestion="Move it to a secret store, read it at run time, and rotate it.")
 
 
+# ---------- experience: what the person using it meets ----------
+#
+# These checks look at the moments a person meets, not at whether the code conforms. They
+# apply to machines that model a user interface: machines of kind `ui`, and any machine with
+# a transition on channel `ui` (a workflow whose entry points are UI actions included).
+# Words in state and event names carry much of the signal, so every finding here is a
+# candidate a verifier checks against the screens and copy.
+
+UI_CHANNEL = "ui"
+LOADING_STEMS = ("load", "pending", "submitting", "saving", "sending", "processing", "busy", "spinner", "progress",
+                 "uploading", "fetching", "working", "waiting")
+SUCCESS_STEMS = ("success", "succeeded", "done", "confirmed", "confirmation", "saved", "sent", "complete", "thank",
+                 "receipt", "created", "updated", "published", "posted", "paid", "ok")
+NOTIFY_STEMS = ("notify", "notification", "toast", "flash", "snackbar", "banner", "alert", "email", "message")
+FAILURE_STEMS = ("fail", "error", "reject", "exception", "abort", "timeout", "denied", "invalid", "problem", "retry")
+LIST_STEMS = ("list", "index", "inbox", "feed", "result", "catalog", "cart", "basket", "table", "grid", "gallery",
+              "history", "browse", "collection", "items", "search", "queue", "orders", "library")
+EMPTY_STEMS = ("empty", "noresult", "nothing", "blank", "zero", "firstrun", "onboard", "none")
+DESTRUCTIVE_STEMS = ("delete", "remove", "destroy", "discard", "purge", "wipe", "erase", "revoke", "terminate",
+                     "deactivate", "unsubscribe", "irreversib", "cancel", "closeaccount")
+CONFIRM_STEMS = ("confirm", "areyousure", "sure", "dialog", "modal", "prompt", "warn", "doublecheck")
+UNDO_STEMS = ("undo", "restore", "undelete", "recover", "reinstate", "reopen", "revert", "rollback", "trash", "bin")
+EMPTY_GUARD = re.compile(r"(?i)empty|\blen\b|length|count|size|==\s*0|\bnone\b|no[ _]?results|\bany\(")
+DEFAULT_MAX_USER_STEPS = 6
+
+
+def _tokens(*texts: Any) -> list[str]:
+    """Lower-case words of ids and events: `confirmDelete` and `confirm_delete` give confirm, delete;
+    the joined form (confirmdelete) is there too, so `are_you_sure` matches `areyousure`."""
+    out: list[str] = []
+    for text in texts:
+        if not text:
+            continue
+        s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(text)).lower()
+        words = [w for w in re.split(r"[^a-z0-9]+", s) if w]
+        out += words
+        if len(words) > 1:
+            out.append("".join(words))
+    return out
+
+
+def _has(stems: tuple[str, ...], *texts: Any) -> bool:
+    return any(w.startswith(stem) for w in _tokens(*texts) for stem in stems)
+
+
+def ui_machines(model: dict[str, Any]) -> list[dict[str, Any]]:
+    """Machines the experience checks apply to."""
+    return [m for m in machines(model, generated=False)
+            if m["kind"] == "ui" or any(t.get("channel") == UI_CHANNEL for t in m["transitions"])]
+
+
+def _user_step(t: dict[str, Any]) -> bool:
+    return t.get("channel") == UI_CHANNEL
+
+
+def _label(s: dict[str, Any] | None) -> tuple[str, str]:
+    return ((s or {}).get("id", ""), (s or {}).get("label", ""))
+
+
+def _is_loading(s: dict[str, Any] | None) -> bool:
+    return bool(s) and (s["kind"] == "wait" or _has(LOADING_STEMS, *_label(s)))
+
+
+def _is_failure_state(s: dict[str, Any] | None) -> bool:
+    return bool(s) and (s["kind"] == "error" or _has(FAILURE_STEMS, *_label(s)))
+
+
+def _outgoing(m: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for frm, t in expanded(m):
+        out[frm].append(t)
+    return out
+
+
+def _downstream_fails(model: dict[str, Any], node: tuple[str, str], index: dict, succ: dict, limit: int = 500) -> bool:
+    """Does work this step hands to another machine (an emitted event) lead to a step that can fail?"""
+    own = node[0]
+    queue = deque(n for n in succ.get(node, []) if n[0] != own and n in index)
+    seen = set(queue)
+    while queue and len(seen) < limit:
+        cur = queue.popleft()
+        if index[cur][1].get("can_fail"):
+            return True
+        for nxt in succ.get(cur, []):
+            if nxt in index and nxt not in seen and nxt[0] != own:
+                seen.add(nxt)
+                queue.append(nxt)
+    return False
+
+
+@check("ui-async-feedback", "experience")
+def _ui_async_feedback(model):
+    """A UI action that starts work elsewhere or can fail: does the person see it working,
+    see it fail, and see it succeed?"""
+    index, succ = _successors(model)
+    for m in ui_machines(model):
+        st, out = states_of(m), _outgoing(m)
+        for t in m["transitions"]:
+            if not _user_step(t):
+                continue
+            deep = _downstream_fails(model, (m["id"], t["id"]), index, succ)
+            is_async = bool(t.get("crosses_boundary") or t.get("emits") or deep)
+            can_fail = bool(t.get("can_fail") or deep)
+            if not (is_async or can_fail):
+                continue
+            after = st.get(t["to"])
+            # What the person sees next: the state the action lands in and, past a loading
+            # state, the states it settles into.
+            seen_next = [after] + ([st.get(n["to"]) for n in out.get(t["to"], [])] if _is_loading(after) else [])
+            moves = out.get(t["to"], [])
+            missing = []
+            if is_async and not _is_loading(after):
+                missing.append("loading state")
+            if can_fail:
+                shows_error = (bool(t.get("failure_to")) or _is_failure_state(after)
+                               or any(_is_failure_state(st.get(n["to"])) or _has(FAILURE_STEMS, n.get("event"))
+                                      or n.get("failure_to") for n in moves))
+                if not shows_error:
+                    missing.append("error feedback")
+            # A new screen that is not a failure shows the result; staying put shows nothing.
+            shows_success = (any(s is not None and not _is_failure_state(s) and not _is_loading(s)
+                                 and (s["id"] != t["from"] or _has(SUCCESS_STEMS, *_label(s))) for s in seen_next)
+                             or any(_has(NOTIFY_STEMS + SUCCESS_STEMS, e.get("event")) for e in t.get("emits", []))
+                             or any(_has(NOTIFY_STEMS + SUCCESS_STEMS, e.get("event"))
+                                    for n in moves for e in n.get("emits", [])))
+            if not shows_success:
+                missing.append("success confirmation")
+            if not missing:
+                continue
+            why = ("hands work to another part of the system" if is_async else "") + (
+                " and " if is_async and can_fail else "") + ("can fail" if can_fail else "")
+            yield finding("ui-async-feedback", "experience", "medium" if "error feedback" in missing else "low",
+                          f"The UI action `{t['id']}` in `{m['id']}` {why}, but the model shows no "
+                          + (", ".join(missing[:-1]) + " or " if len(missing) > 1 else "") + missing[-1]
+                          + f" after it (it lands in `{t['to']}`).",
+                          machine=m["id"], subject=t["id"], layer=m["layer"], evidence=ev(t),
+                          suggestion="Show the person what is happening: a busy state while it works, a message with "
+                                     "a way to retry when it fails, and a clear sign when it is done.")
+
+
+@check("ui-no-empty-state", "experience")
+def _ui_empty_state(model):
+    """A list or collection view with no state or guard for when there is nothing in it."""
+    for m in ui_machines(model):
+        st = states_of(m)
+        has_empty_state = any(_has(EMPTY_STEMS, *_label(s)) or _tokens(s["id"])[:1] == ["no"] for s in st.values())
+        if has_empty_state:
+            continue
+        entered_by_user = {t["to"] for t in m["transitions"] if _user_step(t)}
+        for sid, s in st.items():
+            if s["kind"] in ("terminal", "error", "wait"):
+                continue
+            if m["kind"] != "ui" and sid not in entered_by_user:
+                continue  # the model shows screens only in ui machines and after a user step
+            if not _has(LIST_STEMS, *_label(s)):
+                continue
+            touching = [t for t in m["transitions"] if sid in (t["to"], t["from"])]
+            if any(EMPTY_GUARD.search(t.get("guard") or "") or any(
+                    g.get("value") in (0, [], "", None) or _has(EMPTY_STEMS + ("count", "len", "size"), g.get("var"))
+                    for g in t.get("guard_expr") or []) for t in touching):
+                continue
+            yield finding("ui-no-empty-state", "experience", "low",
+                          f"`{sid}` in `{m['id']}` looks like a list or collection view, but nothing in the model shows "
+                          "what the person sees when it is empty.",
+                          machine=m["id"], subject=sid, layer=m["layer"], evidence=ev(s),
+                          suggestion="Add an empty state that says what goes here and offers the first action.")
+
+
+@check("ui-dead-end-screen", "experience")
+def _ui_dead_end(model):
+    """A screen the person cannot leave: every way out is the system's, not theirs."""
+    for m in ui_machines(model):
+        if m["kind"] != "ui":
+            continue
+        out = _outgoing(m)
+        for sid, s in states_of(m).items():
+            if s["kind"] in ("terminal", "wait") or s.get("has_timeout") or _is_loading(s):
+                continue
+            exits = out.get(sid, [])
+            if any(_user_step(t) for t in exits):
+                continue
+            if not exits and s["kind"] != "error":
+                continue  # dead-end-state reports it already
+            what = "an error screen with no retry, back or close" if s["kind"] == "error" else \
+                "only the system can move on from it"
+            yield finding("ui-dead-end-screen", "experience", "medium" if s["kind"] == "error" else "low",
+                          f"Screen `{sid}` in `{m['id']}` has no way out for the person using it: {what}.",
+                          machine=m["id"], subject=sid, layer=m["layer"], evidence=ev(s),
+                          suggestion="Give the person a way on: retry, back, close or a link home.")
+
+
+@check("ui-destructive-unconfirmed", "experience")
+def _ui_destructive(model):
+    """A UI action that deletes, cancels or cannot be reversed, with no confirm step and no undo."""
+    for m in ui_machines(model):
+        st, out = states_of(m), _outgoing(m)
+        for t in m["transitions"]:
+            if not _user_step(t) or not _has(DESTRUCTIVE_STEMS, t["id"], t.get("event"), t.get("action")):
+                continue
+            frm = st.get(t["from"])
+            if (_has(CONFIRM_STEMS, *_label(frm), *_label(st.get(t["to"])), t.get("event"), t.get("guard"))
+                    or any(_has(CONFIRM_STEMS, a) for a in t.get("auth") or [])):
+                continue  # the action is the answer to a confirm step, or opens one
+            after = reachable(m, {t["to"]})
+            if any(_has(UNDO_STEMS, n["id"], n.get("event")) for s in after for n in out.get(s, [])):
+                continue
+            yield finding("ui-destructive-unconfirmed", "experience", "medium",
+                          f"The UI action `{t['id']}` in `{m['id']}` looks destructive (`{t.get('event', '')}`), "
+                          "but it has no confirm step before it and no undo after it.",
+                          machine=m["id"], subject=t["id"], layer=m["layer"], evidence=ev(t),
+                          suggestion="Ask before it happens (say what will be lost), or let the person undo it for a "
+                                     "while afterwards. Undo is usually kinder than a dialog.")
+
+
+def _parse_ref(ref: str) -> tuple[str, str, str] | None:
+    for sep in ("#", "@"):
+        if sep in ref:
+            m, x = ref.rsplit(sep, 1)
+            return m, sep, x
+    return None
+
+
+def user_steps(model: dict[str, Any], starts: list[tuple[str, str]], goal_ref: str, index: dict, succ: dict,
+               limit: int = 20000) -> tuple[int, list[tuple[str, str]]] | None:
+    """Fewest user steps (UI transitions) from any start to the goal, and the path. A step the
+    system takes on its own costs nothing; only what the person has to do counts."""
+    parsed = _parse_ref(goal_ref)
+    if not parsed:
+        return None
+    gm, sep, gx = parsed
+
+    def goal(node):
+        m, t = index[node]
+        return node == (gm, gx) if sep == "#" else (m["id"] == gm and t["to"] == gx)
+
+    cost: dict[tuple, int] = {}
+    parent: dict[tuple, tuple | None] = {}
+    dq: deque = deque()
+    for s in starts:
+        if s in index:
+            c = 1 if _user_step(index[s][1]) else 0
+            if c < cost.get(s, 1 << 30):
+                cost[s], parent[s] = c, None
+                (dq.appendleft if c == 0 else dq.append)(s)
+    done: set = set()
+    while dq and len(done) < limit:
+        cur = dq.popleft()
+        if cur in done:
+            continue
+        done.add(cur)
+        if goal(cur):
+            path, c = [], cur
+            while c is not None:
+                path.append(c)
+                c = parent[c]
+            return cost[cur], list(reversed(path))
+        for nxt in succ.get(cur, []):
+            if nxt not in index or nxt in done:
+                continue
+            w = 1 if _user_step(index[nxt][1]) else 0
+            if cost[cur] + w < cost.get(nxt, 1 << 30):
+                cost[nxt], parent[nxt] = cost[cur] + w, cur
+                (dq.appendleft if w == 0 else dq.append)(nxt)
+    return None
+
+
+@check("ui-friction", "experience")
+def _ui_friction(model):
+    """The fewest steps a person must take to reach each `must` capability of the mission."""
+    mission = model.get("mission") or {}
+    musts = {c["id"]: c for c in mission.get("capabilities", []) if c["priority"] == "must"}
+    if not musts:
+        return
+    limit = int((model.get("experience_settings") or {}).get("max_user_steps", DEFAULT_MAX_USER_STEPS))
+    index, succ = _successors(model)
+    ui_starts = [n for n, (m, t) in index.items() if t.get("entry") and _user_step(t) and not m.get("generated")]
+    for e in model.get("expectations", []):
+        cap = musts.get(e["for"])
+        if not cap or e["kind"] != "reach" or not e.get("to"):
+            continue
+        starts = [(p[0], p[2]) for p in map(_parse_ref, e.get("from") or []) if p] or ui_starts
+        if not starts:
+            continue
+        res = user_steps(model, starts, e["to"], index, succ)
+        if res is None or res[0] <= limit:
+            continue
+        steps, path = res
+        refs = [f"{a}#{b}" for a, b in path]
+        yield finding("ui-friction", "experience", "medium" if steps > 2 * limit else "low",
+                      f"Reaching must-have capability `{cap['id']}` ({cap['text'].rstrip('.')}) takes at least {steps} "
+                      f"user steps, past the limit of {limit} (config `experience.max_user_steps`).",
+                      subject=f"capability:{cap['id']}", layer="workflow",
+                      evidence=[x for a, b in path if _user_step(index[(a, b)][1]) for x in ev(index[(a, b)][1])],
+                      path=refs,
+                      suggestion="Remove steps: defaults, remembered choices, fewer screens, or doing the work in "
+                                 "the background. Raise the limit in config if this many steps is right here.")
+
+
+def experience_bindings(model: dict[str, Any]) -> dict[str, str]:
+    """Model ids (m@s, m#t) an experience item in the accepted mission is bound to -> the item id."""
+    from .validate import experience_items
+    out: dict[str, str] = {}
+    for _sec, item in experience_items(model.get("mission")):
+        for ref in item.get("binds", []):
+            out.setdefault(ref, item["id"])
+    return out
+
+
 def _transition_evidence(model: dict[str, Any], ref: dict[str, Any]) -> list[dict]:
     """Evidence of one transition, from an index built once per model (orphan checks call this per event)."""
     index = model.get("_transition_index")
@@ -808,6 +1116,8 @@ def _source_withdrawn(model: dict[str, Any], f: Finding) -> bool:
     if f["check"] == "simplify-proposal":
         comps = {p["component"] for p in model.get("simplify_proposals", [])}
         return f.get("subject", "").split(":")[0] not in comps
+    if f["check"] == "promoted-opportunity":
+        return f.get("subject") not in {o["id"] for o in model.get("opportunities_promoted", [])}
     return False
 
 
@@ -818,7 +1128,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
     verdict on code that has changed since is dropped and the finding goes back to
     candidate, so it is verified again.
     """
-    from . import mission, simplify  # noqa: F401  (they register their checks; they import this module)
+    from . import mission, opportunities, simplify  # noqa: F401  (they register their checks; they import this module)
     previous = {f["id"]: f for f in model.get("findings", [])}
     fresh = run_checks(model, only)
     for f in fresh:

@@ -53,6 +53,22 @@ A confident guess is worse than an honest "low".
   any, in `machines`.
 - **context**: external systems (payment providers, queues, other services). List the
   event keys from the digest that they produce or consume in `events`.
+- **experience** (optional): how it should feel to the people who use it. A mission
+  derived only from code describes what exists and has no room for feel, so look for it
+  on purpose, **but only where the repo says it**: the README, marketing or help copy, UI
+  text and labels, design docs, style guides, accessibility statements.
+  - `audience`: who it is for and what they bring (in a hurry, on a phone, first time).
+  - `qualities`: what it should feel like: brand and tone words the copy uses.
+  - `signature_moments`: the moments it is remembered for (the first booking confirmed,
+    the report arriving). Put the model ids that carry each one in `binds`
+    (`machine@state` or `machine#transition`, from `{{MACHINES}}`), so the simplify stage
+    never proposes merging them away.
+  - `delight`: what should delight, beyond working.
+  - `anti_goals`: how it must never feel, or patterns it must not use.
+  - `accessibility`: stated expectations (a standard, keyboard use, screen readers).
+  Every experience item needs `evidence`; `mission check` refuses a derived one without
+  it. **Never invent taste.** What you cannot support from the repo becomes a question
+  ("Who is the main audience: staff or the public?"), not an item.
 - **questions**: what a person must decide or confirm; anything you could not tell.
 
 Every item gets **`evidence`** (file and line you read it from; documents count) and
@@ -64,5 +80,6 @@ Then run `{{VALIDATE}}` and fix anything it reports.
 
 ## Report back (short)
 
-The outcome in one line, the counts per section, the capabilities you think are
+The outcome in one line, the counts per section (experience included, or "no evidence
+for experience" if you found none), the capabilities you think are
 documented but missing, and the `questions`. Nothing else.

@@ -9,7 +9,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__, mission, simplify
+from . import __version__, mission, opportunities, simplify
 from .checks import CHECKS, analyse, match_gaps
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
@@ -19,6 +19,7 @@ from .shard import (
     brief_extract,
     brief_fix,
     brief_mission,
+    brief_opportunities,
     brief_pass,
     brief_review,
     brief_simplify,
@@ -41,7 +42,7 @@ from .util import (
     warn,
     write_json,
 )
-from .validate import check_fix, check_review, check_simplify, check_verdict, validate_paths
+from .validate import check_fix, check_opportunities, check_review, check_simplify, check_verdict, validate_paths
 
 
 def cmd_init(args, out: Path) -> int:
@@ -113,6 +114,9 @@ def cmd_brief(args, out: Path) -> int:
         path = brief_pass(out, cfg, args.kind, args.target)
     elif args.kind == "simplify":
         path = brief_simplify(out, cfg, args.target)
+    elif args.kind == "opportunities":
+        path = brief_opportunities(out, cfg, args.target)
+        print(f"run it on the {cfg['models'].get('opportunities', 'deepest')} tier", file=sys.stderr)
     elif not args.target.isdigit():
         raise StatemapError(f"brief {args.kind} takes a batch number, not {args.target!r}")
     elif args.kind == "audit":
@@ -128,12 +132,13 @@ def cmd_brief(args, out: Path) -> int:
 
 
 def cmd_validate(args, out: Path) -> int:
-    if args.simplify:
-        paths = [Path(p) for p in args.paths] or sorted((out / "simplify").glob("*.json"))
+    if args.simplify or args.opportunities:
+        folder, checker = ("opportunities", check_opportunities) if args.opportunities else ("simplify", check_simplify)
+        paths = [Path(p) for p in args.paths] or sorted((out / folder).glob("*.json"))
         bad = 0
         for path in paths:
             try:
-                errors = check_simplify(read_json(path))
+                errors = checker(read_json(path))
             except (OSError, ValueError) as exc:
                 errors = [f"cannot read JSON: {exc}"]
             bad += len(errors)
@@ -181,6 +186,7 @@ def _load(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     model = read_json(path)
     mission.attach(model, out)
     simplify.attach(model, out)
+    opportunities.attach(model, out)
     return model
 
 
@@ -189,6 +195,7 @@ def cmd_build(args, out: Path) -> int:
     model = build(out, cfg)
     mission.attach(model, out)
     simplify.attach(model, out)
+    opportunities.attach(model, out)
     path = _save(out, cfg, model)
     layers = Counter(m["layer"] for m in model["machines"])
     print(f"built {path.name}: {len(model['machines'])} machines (" + ", ".join(f"{k} {v}" for k, v in sorted(layers.items()))
@@ -455,6 +462,12 @@ def cmd_tasks(args, out: Path) -> int:
             e = g["evidence"][0]
             lines.append(f"- [ ] **{g.get('severity', '?')}{' · ' + g['check'] if g.get('check') else ''}** ({g['id']}): "
                          f"{g['summary']} ({e['file']}:{e['line']}; seen while verifying {g['while_verifying']})")
+    ideas = [o for o in model.get("opportunities", [])
+             if o["id"] not in {p["id"] for p in model.get("opportunities_promoted", [])}]
+    if ideas:
+        lines += ["", f"_{len(ideas)} opportunit{'y' if len(ideas) == 1 else 'ies'} from the diverge lane are ideas, not "
+                  "fixes, so they are not listed here: see the report's Opportunities section. A person promotes one "
+                  "with `statemap opportunity promote <id>` to make it work._"]
     path = paths["tasks"]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(path)
@@ -520,7 +533,7 @@ def cmd_status(args, out: Path) -> int:
 
 def _mission_check(out: Path, model: dict[str, Any] | None) -> list[str]:
     """Validate whichever mission files exist; proposed bindings must name ids in the model."""
-    from .validate import check_expectations, check_mission
+    from .validate import check_expectations, check_mission, experience_items
     report: list[str] = []
     order = model.get("privilege_order") if model else load_config(out).get("privilege_order")
     accepted = None
@@ -528,6 +541,11 @@ def _mission_check(out: Path, model: dict[str, Any] | None) -> list[str]:
         if (out / name).exists():
             doc, errors = mission.read_checked(out / name, lambda d: check_mission(d, order))
             report += [f"{name}: {e}" for e in errors]
+            if not errors and model is not None:
+                errors = [f"experience item {item['id']}: {ref} is not in the model (see `statemap machines`)"
+                          for _sec, item in experience_items(doc) for ref in item.get("binds", [])
+                          if not mission.ref_exists(model, ref)]
+                report += [f"{name}: {e}" for e in errors]
             if name == mission.MISSION_FILE and not errors:
                 accepted = doc
     for name in (mission.EXPECT_PROPOSED, mission.EXPECT_FILE):
@@ -588,6 +606,32 @@ def cmd_mission(args, out: Path) -> int:
             print(f"{'':<20}- {why}")
         if r.get("findings_on_path"):
             print(f"{'':<20}- open findings on its path: {', '.join(r['findings_on_path'])}")
+    return 0
+
+
+def cmd_opportunity(args, out: Path) -> int:
+    """The diverge lane's ideas: list them, or promote one to a candidate finding."""
+    cfg = load_config(out)
+    if args.action == "promote":
+        if not args.id:
+            raise StatemapError("opportunity promote needs an id (`statemap opportunity list` shows them)")
+        kept = opportunities.promote(out, args.id, args.note or "")
+        print(f"promoted {kept['id']}: {kept['title']}. Run `statemap analyse` to make it a candidate finding "
+              "(source opportunity); it is verified and fixed like any other from there.")
+        return 0
+    src = bundle_paths(out, cfg["name"])["source"]
+    model = _load(out, cfg) if src.exists() else {"file_hashes": {}, "repo": cfg["repo"]}
+    if not src.exists():
+        opportunities.attach(model, out)
+    done = {o["id"] for o in model.get("opportunities_promoted", [])}
+    opps = model.get("opportunities", [])
+    if not opps:
+        print("no opportunities yet: `statemap brief opportunities <component>` (optional; see `statemap plan`)")
+        return 0
+    for o in opps:
+        tag = "promoted" if o["id"] in done else ("stale" if o.get("stale") else "idea")
+        print(f"{o['id']:<16} {tag:<9} {o['component']:<14} {o['kind']:<16} effort {o['effort']:<6} risk {o['risk']:<6} "
+              f"{o['title']}")
     return 0
 
 
@@ -665,7 +709,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("shard", help="stage 1: pack files needing extraction into shards")
     s.add_argument("--all", action="store_true", help="re-extract every file, not only new or changed ones")
     s = sub.add_parser("brief", help="write the brief a subagent follows for one shard, component or batch")
-    s.add_argument("kind", choices=["extract", "audit", "lift", "security", "simplify", "verify", "fix", "review"])
+    s.add_argument("kind", choices=["extract", "audit", "lift", "security", "simplify", "opportunities", "verify", "fix",
+                                    "review"])
     s.add_argument("target", help="shard id (S01), wave (W1: every shard in it), component name, or batch number")
     s.add_argument("--second", action="store_true", help="verify: brief for the independent second verifier")
     s.add_argument("--workdir", help="fix, review: the branch or worktree the fixes are in")
@@ -677,6 +722,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--fixes", action="store_true")
     s.add_argument("--reviews", action="store_true")
     s.add_argument("--simplify", action="store_true", help="check simplify records (default: all in simplify/)")
+    s.add_argument("--opportunities", action="store_true",
+                   help="check opportunities records (default: all in opportunities/)")
     sub.add_parser("build", help="stages 3-4: stitch fragments and lift the architecture layer")
     s = sub.add_parser("analyse", help="stage 6: run the checks")
     s.add_argument("--only", help="comma-separated check ids")
@@ -693,6 +740,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("tasks", help="write the action list of confirmed findings")
     s = sub.add_parser("mission", help="the mission: derive or write it, bind it to the model, see what is met")
     s.add_argument("action", choices=["derive", "check", "accept", "bind", "accept-bindings", "status"])
+    s = sub.add_parser("opportunity", help="the diverge lane's ideas: list them, or promote one to a candidate finding")
+    s.add_argument("action", choices=["list", "promote"])
+    s.add_argument("id", nargs="?", help="promote: the opportunity id (O-...)")
+    s.add_argument("--note", help="promote: why it is worth doing now")
     sub.add_parser("machines", help="list machines in the model")
     sub.add_parser("checks", help="list the checks")
     s = sub.add_parser("eval", help="score findings against an expected.json")
@@ -703,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
         args.only = None
     if not hasattr(args, "link_template"):
         args.link_template = None
-    for flag in ("verdicts", "fixes", "reviews", "simplify", "second", "run_tests"):
+    for flag in ("verdicts", "fixes", "reviews", "simplify", "opportunities", "second", "run_tests"):
         if not hasattr(args, flag):
             setattr(args, flag, False)
     if not hasattr(args, "workdir"):

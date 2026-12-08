@@ -12,6 +12,12 @@ Two sources feed category `simplify`:
 
 Nothing here is a defect. A finding says "this can be smaller"; the verifier says whether
 that is true without changing what the code does.
+
+Fewer states is not always better. A state or transition that an experience item in the
+mission is bound to (a signature moment, a confirmation the person relies on) is never
+proposed for merging or removal: the model checks leave it out, and a proposal from the
+pass that touches it is held as info, kept out of fix batches, until a person changes the
+mission.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from .checks import (
     check,
     ev,
     expanded,
+    experience_bindings,
     finding,
     initial_states,
     machines,
@@ -54,6 +61,7 @@ def _behaviour(t: dict[str, Any], frm: str, rename: dict[str, str] | None = None
 def _equivalent_states(model):
     """Two states of one machine that leave the same way, for the same events, to the same
     places, and look the same (kind, trust, privilege): one could stand for both."""
+    binds = experience_bindings(model)
     for m in machines(model, generated=False):
         st = states_of(m)
         out: dict[str, set[str]] = defaultdict(set)
@@ -67,9 +75,9 @@ def _equivalent_states(model):
             key = json.dumps([sorted(out[sid])] + [s.get(k) for k in STATE_SHAPE], default=str)
             groups[key].append(sid)
         for same in groups.values():
+            same = sorted(s for s in same if f"{m['id']}@{s}" not in binds)
             if len(same) < 2:
                 continue
-            same.sort()
             yield finding("equivalent-states", "simplify", "low",
                           f"States {', '.join(f'`{s}`' for s in same)} in `{m['id']}` behave the same: every way out of "
                           "each is identical. One state may do for all of them.",
@@ -82,6 +90,7 @@ def _equivalent_states(model):
 @check("duplicate-transition", "simplify")
 def _duplicate_transitions(model):
     """Two transitions with different ids but the same start and the same behaviour."""
+    binds = experience_bindings(model)
     for m in machines(model, generated=False):
         seen: dict[str, tuple[str, dict]] = {}
         reported: set[tuple[str, str]] = set()
@@ -92,7 +101,7 @@ def _duplicate_transitions(model):
             if key in seen and seen[key][1]["id"] != t["id"]:
                 a = seen[key][1]
                 pair = tuple(sorted((a["id"], t["id"])))
-                if pair in reported:
+                if pair in reported or any(f"{m['id']}#{x}" in binds for x in pair):
                     continue
                 reported.add(pair)
                 yield finding("duplicate-transition", "simplify", "low",
@@ -130,7 +139,10 @@ def _shape(m: dict[str, Any]) -> str | None:
 def _duplicate_machines(model):
     """Machines with the same structure and behaviour in different places: copied logic."""
     groups: dict[str, list[dict]] = defaultdict(list)
+    bound_machines = {ref.split("#")[0].split("@")[0] for ref in experience_bindings(model)}
     for m in machines(model, generated=False):
+        if m["id"] in bound_machines:
+            continue  # merging it would merge the states an experience item is bound to
         shape = _shape(m)
         if shape:
             groups[shape].append(m)
@@ -243,11 +255,40 @@ def stale_files(model: dict[str, Any], covers: dict[str, str]) -> list[str]:
 
 
 SAVING_SEVERITY = [(200, "medium"), (30, "low")]
+BIND_LINE_SLACK = 2
+
+
+def protected_spans(model: dict[str, Any]) -> list[tuple[str, int, int, str, str]]:
+    """(file, first line, last line, model ref, experience item) for every bound state and transition."""
+    binds = experience_bindings(model)
+    if not binds:
+        return []
+    spans = []
+    for m in model["machines"]:
+        for s in m["states"]:
+            item = binds.get(f"{m['id']}@{s['id']}")
+            spans += [(e["file"], e["line"], e.get("end_line") or e["line"], f"{m['id']}@{s['id']}", item)
+                      for e in ev(s)] if item else []
+        for t in m["transitions"]:
+            item = binds.get(f"{m['id']}#{t['id']}")
+            spans += [(e["file"], e["line"], e.get("end_line") or e["line"], f"{m['id']}#{t['id']}", item)
+                      for e in ev(t)] if item else []
+    return spans
+
+
+def protected_by(spans: list[tuple[str, int, int, str, str]], evidence: list[dict]) -> tuple[str, str] | None:
+    """The bound model element and experience item a proposal's evidence points into, if any."""
+    for e in evidence:
+        for file, lo, hi, ref, item in spans:
+            if e["file"] == file and lo - BIND_LINE_SLACK <= e.get("line", 0) <= hi + BIND_LINE_SLACK:
+                return ref, item
+    return None
 
 
 @check("simplify-proposal", "simplify")
 def _proposals(model):
     used: dict[str, int] = {}
+    spans = protected_spans(model)
     for p in model.get("simplify_proposals", []):
         stale = stale_files(model, p.get("covers", {}))
         saving = p.get("lines_saved", 0)
@@ -264,6 +305,13 @@ def _proposals(model):
                     f"{note}[{p['kind']}] {p['summary']}" + (f" (about {saving} lines fewer)" if saving else ""),
                     subject=subject, layer="code", evidence=p["evidence"], suggestion=p["how"])
         f.update(risk=p.get("risk", "low"), keeps_behaviour=p["keeps_behaviour"], stale=bool(stale))
+        held = protected_by(spans, p["evidence"])
+        if held:
+            ref, item = held
+            f.update(severity="info", protected_by=item,
+                     message=f"(Held: it touches `{ref}`, which experience item `{item}` is bound to.) " + f["message"],
+                     suggestion=f"Do not remove or merge this while the mission's experience item `{item}` binds it. "
+                                "If it is no longer wanted, change the mission first.")
         yield f
 
 

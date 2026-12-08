@@ -178,6 +178,13 @@ cannot be read, the finding is held as it was.
   config), then that the change keeps behaviour and that each test it removes is not the
   only one covering something.
 
+**Experience items are kept.** A state or transition that an item in the mission's
+`experience` block `binds` (a signature moment, say) is never proposed for merging or
+removal: `equivalent-states`, `duplicate-transition` and `duplicate-machine` leave it out,
+and a `simplify-proposal` whose evidence points into it (same file, within two lines) is
+held at info with `protected_by` set and kept out of fix batches. To simplify it anyway,
+change the mission first.
+
 ## Mission
 
 Raised only when an accepted mission and expectations exist (`statemap mission`). A
@@ -207,6 +214,81 @@ in expectations must be in `privilege_order`.
 The mission also changes other findings: a non-goal's machines report incompleteness as
 `info`, and orphan-event findings for events an external system in the context produces
 or consumes are dropped.
+
+## Experience
+
+What the person using the product meets, rather than whether the code conforms. These
+checks apply to machines that model a user interface: machines of kind `ui`, and any
+machine with a transition on channel `ui` (which covers a workflow whose entry points are
+UI actions). Much of the signal is in state and event names (`loading`, `confirm`,
+`undo`, `orders_list`), so each finding is a candidate for a verifier to check against
+the screens, components and copy. Names are split on case and punctuation, so
+`confirmDelete` and `confirm_delete` read the same.
+
+**`ui-async-feedback`** (medium when error feedback is missing, otherwise low): a UI
+action that hands work to another part of the system (it emits an event, crosses a
+boundary, or leads to a step in another machine that can fail) or can fail itself, where
+the model shows:
+- no **loading state** (only asked of work handed elsewhere): the action does not land in
+  a `wait` state or one named loading, saving, sending, pending, processing...;
+- no **error feedback** (only asked when it can fail): no `failure_to`, and nothing out
+  of the state it lands in goes to an error state or on a failure event;
+- no **success confirmation**: the person stays on the same screen, with no state named
+  saved, sent, done, confirmed... and no notification (toast, flash, banner) emitted. A
+  move to a new, non-failure screen counts as showing the result.
+- Verify: open the component and look for a spinner, disabled button, optimistic update,
+  error toast or inline message the model did not hold. Reject when the feedback is there
+  (and say where, so extraction can model it).
+- False positives: global loading bars and error boundaries outside the component; toasts
+  raised by a shared helper; optimistic UI that never waits.
+
+**`ui-no-empty-state`** (low): a state that looks like a list or collection view (list,
+index, inbox, feed, results, cart, history, search...) in a `ui` machine, or one a UI step
+leads to, with no empty state anywhere in the machine (a state named empty, no_results,
+first_run, `no_...`) and no guard on its moves that tests for none (`length`, `count`,
+`== 0`, `empty`).
+- Verify: what does the view render with zero items? Confirm when it is blank or a bare
+  table header.
+- False positives: an empty state drawn inside the list component the model treated as one
+  state; lists that can never be empty (a fixed menu).
+
+**`ui-dead-end-screen`** (medium for an error screen, low otherwise): a screen in a `ui`
+machine (not waiting, loading or terminal, no `has_timeout`) with no transition the person
+can take: an error screen with no retry, back or close, or a screen only the system can
+move on from. A screen with no way out at all, that is not an error, is left to
+`dead-end-state`.
+- Verify: look for a close button, back navigation, a link home, or the browser's own back
+  doing the right thing. Confirm when the person is stuck.
+- False positives: splash and redirect screens (mark them `wait` or `has_timeout`); system
+  back gestures the model does not record.
+
+**`ui-destructive-unconfirmed`** (medium): a UI action whose id, event or action says it
+deletes, removes, discards, purges, revokes, cancels, unsubscribes or cannot be reversed,
+with no confirm step (its start or end state, event, guard or auth names a confirm, dialog,
+modal or "are you sure") and no undo (no undo, restore, recover, revert or trash move after
+it).
+- Verify: is there a confirm dialog, a typed confirmation, or an undo toast the model did
+  not hold? Is the action really destructive?
+- False positives: `cancel` that only closes a form or dialog with nothing lost; deletions
+  that go to a trash the model holds elsewhere. A `cancel` that answers a confirm dialog is
+  already left out.
+
+**`ui-friction`** (low; medium past twice the limit): for each `must` capability with a
+`reach` expectation, the fewest **user steps** (transitions on channel `ui`) from a UI entry
+point (or the expectation's `from`) to it, when that is more than `experience.max_user_steps`
+in `config.json` (default 6). Steps the system takes on its own cost nothing. Needs an
+accepted mission and expectations.
+- Verify: walk the path in the code. Confirm when the person really has to take every step;
+  reject when a shortcut (a deep link, a default, a remembered choice) skips some.
+- False positives: steps that are optional but modelled as required; a path through a
+  first-run flow only new users see.
+
+**`promoted-opportunity`** (low; info for large effort): an opportunity from the diverge
+lane that a person promoted (`statemap opportunity promote <id>`). It carries
+`source: opportunity`. Unlike the other findings, it is an improvement, not a defect.
+- Verify: is the idea sound for this code and mission, and is the evidence right? Confirm
+  to send it to the fixers; reject (with a reason) to drop it. Taking the promotion back
+  removes the finding rather than counting it as fixed.
 
 ## Adding a check
 

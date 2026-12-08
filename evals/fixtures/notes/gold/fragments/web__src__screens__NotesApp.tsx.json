@@ -1,0 +1,641 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "web/src/screens/NotesApp.tsx",
+  "sha256": "42ee184855b61e7632f2bb81d67b35585ffa8e8f0b64faae588ba4eddf36408a",
+  "language": "typescript",
+  "extractor": "gold (hand-written)",
+  "component": "screens",
+  "machines": [
+    {
+      "id": "web.screens:NotesApp",
+      "layer": "workflow",
+      "kind": "ui",
+      "name": "Notes app screens",
+      "long_lived": true,
+      "initial": [
+        "start"
+      ],
+      "states": [
+        {
+          "id": "start",
+          "kind": "initial",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 5
+            }
+          ]
+        },
+        {
+          "id": "loading",
+          "kind": "wait",
+          "declared": true,
+          "has_timeout": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 6
+            }
+          ]
+        },
+        {
+          "id": "load_failed",
+          "kind": "error",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 7
+            }
+          ]
+        },
+        {
+          "id": "notes_list",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "viewing",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "id": "editing",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 10
+            }
+          ]
+        },
+        {
+          "id": "menu_open",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 11
+            }
+          ]
+        },
+        {
+          "id": "share_picker",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 12
+            }
+          ]
+        },
+        {
+          "id": "permission_picker",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 13
+            }
+          ]
+        },
+        {
+          "id": "share_confirm",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 14
+            }
+          ]
+        },
+        {
+          "id": "shared",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 15
+            }
+          ]
+        },
+        {
+          "id": "syncing",
+          "kind": "wait",
+          "declared": true,
+          "has_timeout": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 16
+            }
+          ]
+        },
+        {
+          "id": "sync_done",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 17
+            }
+          ]
+        },
+        {
+          "id": "sync_error",
+          "kind": "error",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 18
+            }
+          ]
+        },
+        {
+          "id": "publishing",
+          "kind": "wait",
+          "declared": true,
+          "has_timeout": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 19
+            }
+          ]
+        },
+        {
+          "id": "published",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 20
+            }
+          ]
+        },
+        {
+          "id": "publish_failed",
+          "kind": "error",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 21
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "open_app",
+          "from": "start",
+          "to": "loading",
+          "event": "open_app",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 25
+            }
+          ],
+          "entry": true,
+          "emits": [
+            {
+              "channel": "http",
+              "event": "GET /notes"
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "notes_loaded",
+          "from": "loading",
+          "to": "notes_list",
+          "event": "notes_loaded",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 28
+            }
+          ]
+        },
+        {
+          "id": "load_error",
+          "from": "loading",
+          "to": "load_failed",
+          "event": "load_error",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 30
+            }
+          ]
+        },
+        {
+          "id": "retry_load",
+          "from": "load_failed",
+          "to": "loading",
+          "event": "retry_load",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 32
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "open_note",
+          "from": "notes_list",
+          "to": "viewing",
+          "event": "open_note",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 34
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "edit",
+          "from": "viewing",
+          "to": "editing",
+          "event": "edit",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 36
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "save",
+          "from": "editing",
+          "to": "editing",
+          "event": "save",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 38
+            }
+          ],
+          "emits": [
+            {
+              "channel": "http",
+              "event": "PUT /notes/{id}"
+            }
+          ],
+          "writes": [
+            "notes"
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "close_editor",
+          "from": "editing",
+          "to": "viewing",
+          "event": "close_editor",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 41
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "back_to_list",
+          "from": "viewing",
+          "to": "notes_list",
+          "event": "back_to_list",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 43
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "delete_note",
+          "from": "viewing",
+          "to": "notes_list",
+          "event": "delete",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 45
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "open_menu",
+          "from": "viewing",
+          "to": "menu_open",
+          "event": "open_menu",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 48
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "close_menu",
+          "from": "menu_open",
+          "to": "viewing",
+          "event": "close_menu",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 50
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "choose_share",
+          "from": "menu_open",
+          "to": "share_picker",
+          "event": "choose_share",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 52
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "pick_people",
+          "from": "share_picker",
+          "to": "permission_picker",
+          "event": "pick_people",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 54
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "choose_permission",
+          "from": "permission_picker",
+          "to": "share_confirm",
+          "event": "choose_permission",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 56
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "confirm_share",
+          "from": "share_confirm",
+          "to": "shared",
+          "event": "confirm_share",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 58
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "share_done",
+          "from": "shared",
+          "to": "viewing",
+          "event": "share_done",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 60
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "sync_now",
+          "from": "notes_list",
+          "to": "syncing",
+          "event": "sync_now",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 62
+            }
+          ],
+          "emits": [
+            {
+              "channel": "http",
+              "event": "POST /sync"
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "synced",
+          "from": "syncing",
+          "to": "sync_done",
+          "event": "synced",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 65
+            }
+          ]
+        },
+        {
+          "id": "dismiss",
+          "from": "sync_done",
+          "to": "notes_list",
+          "event": "dismiss",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 67
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "sync_failed",
+          "from": "syncing",
+          "to": "sync_error",
+          "event": "sync_failed",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 69
+            }
+          ]
+        },
+        {
+          "id": "publish",
+          "from": "viewing",
+          "to": "publishing",
+          "event": "publish",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 71
+            }
+          ],
+          "emits": [
+            {
+              "channel": "http",
+              "event": "POST /notes/{id}/publish"
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "publish_ok",
+          "from": "publishing",
+          "to": "published",
+          "event": "publish_ok",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 74
+            }
+          ]
+        },
+        {
+          "id": "publish_error",
+          "from": "publishing",
+          "to": "publish_failed",
+          "event": "publish_error",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 76
+            }
+          ]
+        },
+        {
+          "id": "retry_publish",
+          "from": "publish_failed",
+          "to": "publishing",
+          "event": "retry_publish",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 78
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "back_from_failure",
+          "from": "publish_failed",
+          "to": "viewing",
+          "event": "back",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 80
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "back_from_published",
+          "from": "published",
+          "to": "viewing",
+          "event": "back",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/NotesApp.tsx",
+              "line": 80
+            }
+          ],
+          "channel": "ui"
+        }
+      ]
+    }
+  ]
+}

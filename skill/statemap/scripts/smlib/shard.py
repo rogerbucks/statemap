@@ -453,7 +453,9 @@ FIX_BATCH = 6
 
 def fix_batches(model: dict[str, Any]) -> list[list[dict[str, Any]]]:
     """Confirmed findings grouped by the file they start in, so one agent owns each file."""
-    todo = [f for f in model.get("findings", []) if f.get("status") in ("confirmed", "reopened")]
+    # A simplification held by an experience item waits for a person to change the mission.
+    todo = [f for f in model.get("findings", []) if f.get("status") in ("confirmed", "reopened")
+            and not f.get("protected_by")]
     by_file: dict[str, list[dict[str, Any]]] = {}
     for f in todo:
         ev = (f.get("verdict_evidence") or f.get("evidence") or [{"file": "(none)"}])[0]
@@ -630,7 +632,23 @@ def mission_summary(out: Path) -> str:
         lines.append("- When goals conflict, in this order: " + " > ".join(d["text"] for d in ms["decision_order"]))
     for key, label in (("invariants", "Must never"), ("limitations", "Limitation"), ("non_goals", "Not a goal")):
         lines += [f"- {label}: {x['text']}" for x in ms.get(key, [])]
+    lines += experience_lines(ms)
     return "\n".join(lines)
+
+
+EXPERIENCE_LABELS = (("audience", "Audience"), ("qualities", "Should feel"), ("signature_moments", "Signature moment"),
+                     ("delight", "Should delight"), ("anti_goals", "Must never feel"), ("accessibility", "Accessibility"))
+
+
+def experience_lines(ms: dict[str, Any]) -> list[str]:
+    """The mission's experience block as brief lines; bound items say which model ids carry them."""
+    block = ms.get("experience") or {}
+    lines = []
+    for key, label in EXPERIENCE_LABELS:
+        for x in block.get(key, []):
+            bound = f" (keep: carried by {', '.join(x['binds'])})" if x.get("binds") else ""
+            lines.append(f"- {label} [{x['id']}]: {x['text']}{bound}")
+    return lines
 
 
 def brief_mission(out: Path, cfg: dict[str, Any], kind: str) -> Path:
@@ -654,6 +672,39 @@ def brief_mission(out: Path, cfg: dict[str, Any], kind: str) -> Path:
             raise StatemapError("no accepted mission: write mission.json, or derive one and `statemap mission accept`")
         values["MISSION"] = str(out / "mission.json")
     return _write_brief(out, f"mission-{kind}.md", _fill(_template(f"mission-{kind}"), values))
+
+
+def brief_opportunities(out: Path, cfg: dict[str, Any], component: str) -> Path:
+    """Brief for the opportunities pass (the diverge lane): bold improvements, kept apart from findings."""
+    model = _load_model(out, cfg)
+    comps = sorted(model.get("components", {}))
+    if component not in comps:
+        raise StatemapError(f"no component {component!r}; components are: {', '.join(comps)}")
+    files = sorted(model["components"][component].get("files", []))
+    from .simplify import file_hash
+    covers = {f: h for f in files if (h := file_hash(model, f))}
+    mine = {m["id"] for m in model["machines"] if m.get("component") == component}
+    found = [f for f in model.get("findings", []) if f.get("status") in ("confirmed", "reopened", "uncertain")
+             and (f.get("machine") in mine or any(e.get("file") in covers for e in f.get("evidence") or []))]
+    exp = [f for f in model.get("findings", []) if f["category"] == "experience" and f.get("status") != "rejected"
+           and f.get("machine") in mine and f not in found]
+    target = out / "opportunities" / f"{component}.json"
+    text = _fill(_template("opportunities"), {
+        "COMPONENT": component,
+        "REPO": str(cfg["repo"]),
+        "FILES": "\n".join(f"- `{safe_path(f)}`" for f in files) or "(none)",
+        "COVERS": json.dumps(covers, indent=2),
+        "SUMMARY": fence(component_summary(model, component)),
+        "MISSION": fence(mission_summary(out)),
+        "FINDINGS": fence("\n".join(f"- {f['id']} {f['check']} ({f['status']}): {f['message']}" for f in found)
+                          or "(no confirmed findings here yet)"),
+        "EXPERIENCE": fence("\n".join(f"- {f['id']} {f['check']}: {f['message']}" for f in exp)
+                            or "(no experience findings here)"),
+        "TARGET": str(target),
+        "SCHEMA": str(SCHEMA_DIR / "opportunity.schema.json"),
+        "VALIDATE": _cmd(out) + f" validate --opportunities {_q(target)}",
+    })
+    return _write_brief(out, f"opportunities-{component}.md", text)
 
 
 def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
@@ -712,6 +763,13 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
             lines.append("simplify (optional; what could be smaller): " + ", ".join(
                 f"{c}={m.get('simplify', 'strong')}" + (" (stale)" if st == "stale" else "") for c, st in todo_simp)
                 + f"  ({S} brief simplify <component>)")
+        from .opportunities import pass_state as opp_state
+        todo_opp = [(c, opp_state(out, model, c)) for c in names]
+        todo_opp = [(c, st) for c, st in todo_opp if st != "done"]
+        if todo_opp:
+            lines.append("opportunities (optional diverge lane; ideas, never fixes): " + ", ".join(
+                f"{c}={m.get('opportunities', 'deepest')}" + (" (stale)" if st == "stale" else "") for c, st in todo_opp)
+                + f"  ({S} brief opportunities <component>)")
         tier = m.get("mission", "strong")
         if not (out / "mission.json").exists():
             lines.append(f"mission (optional; checks the code against its purpose): derive on {tier}  ({S} mission derive),"

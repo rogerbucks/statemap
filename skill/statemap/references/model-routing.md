@@ -13,7 +13,7 @@ statemap names tiers, not models, so the skill works with any vendor. `config.js
 | `fast` | Haiku | short, simple, low-risk reading |
 | `mid` | Sonnet | careful reading and writing at volume |
 | `strong` | Opus | judgement, synthesis across files, adversarial review |
-| `deepest` | Fable (or Opus at high effort if Fable is not available) | the costliest calls: security of auth and payment code, second opinions on critical findings |
+| `deepest` | Fable (or Opus at high effort if Fable is not available) | the costliest calls: security of auth and payment code, second opinions on critical findings, the opportunities pass |
 
 The orchestrating session (the one following SKILL.md) should be `strong`: it decides
 scope, reads subagent reports, retries failures and writes the summary.
@@ -33,6 +33,7 @@ scope, reads subagent reports, retries failures and writes the summary.
 | 5b | **derive** the likely mission from the code and docs | `strong` | Reading intent across a whole repo and saying honestly how sure it is. A weaker model states guesses as facts, and a wrong mission makes every later mission finding wrong. One job per review; a person accepts it. |
 | 5b | **bind** the mission to model ids | `strong` | Deciding which machine and state is the capability is judgement across the model. Whether it holds is left to the script. |
 | 5c | **simplify** pass per component | `strong` | Judging what is truly dead or duplicated needs reading callers across the repo and knowing when two similar pieces change for different reasons. A weaker model proposes deleting things that are used dynamically, which is worse than proposing nothing. |
+| 5d | **opportunities** pass per component (the diverge lane) | `deepest` (`strong` if it is not available) | Proposing what a product could become, from its model, its mission's experience block and its confirmed findings, is the most open-ended judgement in the review. A weaker model either repeats the findings or offers generic advice ("add onboarding"). Few jobs, optional, and none of their output becomes work until a person promotes it, so the cost is bounded and spent where taste matters. |
 | 6b | **verify** every candidate finding | `strong` | Adversarial reading against the code. Rejecting false positives well is what makes the report trustworthy. |
 | 6b | **second verify**: critical findings and high security findings | `deepest`, independently | Two independent rulings; if they disagree the finding becomes `uncertain` for a person to settle. Catches both a false alarm and a wrongly dismissed real one on the findings that matter most. |
 | 6c | **audit again** on files where verifiers saw a missed defect | `strong` | Verifiers notice real defects while reading around a finding. Feeding those back to a re-read fixes the miss in the model, so it is checked and verified like any other finding. |

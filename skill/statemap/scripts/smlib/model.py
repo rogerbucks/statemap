@@ -357,6 +357,7 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         "generated": now_iso(),
         "repo": cfg["repo"],
         "privilege_order": cfg["privilege_order"],
+        "experience_settings": cfg.get("experience") or {},
         "coverage": coverage,
         "file_hashes": file_hashes,
         "components": stitched["components"],

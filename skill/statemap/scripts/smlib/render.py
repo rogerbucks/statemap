@@ -296,8 +296,68 @@ def mission_section(ctx: Ctx) -> str:
                      + (f' <span class="muted">confidence {esc(x["confidence"])}</span>' if x.get("confidence") else "") + "</li>"
                      for x in items)
         detail.append(f"<h4>{esc(label)}</h4><{tag}>{li}</{tag}>")
-    return (f'<section id="mission"><h2>Mission</h2>{head}<div class="cards">{cards}</div>{table}'
+    exp = ms.get("experience") or {}
+    exp_li = []
+    for key, label in (("audience", "Audience"), ("qualities", "Should feel"), ("signature_moments", "Signature moments"),
+                       ("delight", "Should delight"), ("anti_goals", "Must never feel"), ("accessibility", "Accessibility")):
+        for x in exp.get(key, []):
+            bound = (" <span class=\"muted\">carried by " + ", ".join(f"<code>{esc(b)}</code>" for b in x["binds"])
+                     + "</span>") if x.get("binds") else ""
+            exp_li.append(f"<li><strong>{esc(label)}</strong> · {esc(x['id'])}: {esc(x['text'])}{bound}</li>")
+    experience = (f'<div class="lvl-w"><h4>Experience: how it should feel</h4><ul>{"".join(exp_li)}</ul></div>'
+                  if exp_li else "")
+    return (f'<section id="mission"><h2>Mission</h2>{head}<div class="cards">{cards}</div>{table}{experience}'
             f'<div class="lvl-f">{"".join(detail)}</div></section>')
+
+
+def opportunities_section(ctx: Ctx) -> str:
+    """The diverge lane: ideas, shown apart from the findings and never counted with them.
+    Counts at every altitude; the cards at Working; stale and promoted ones at Full only."""
+    model, style = ctx.model, ctx.style
+    opps = model.get("opportunities", [])
+    st = style["opportunity"]
+    head = ('<section id="opportunities" class="opps"><h2>Opportunities <span class="muted">· ideas, not defects</span></h2>'
+            '<p class="muted">The diverge lane: bold improvements from the model, the mission and the confirmed findings. '
+            'None of these is in tasks.md or a fix brief. A person promotes one with '
+            '<code>statemap opportunity promote &lt;id&gt;</code> to make it a candidate finding.</p>')
+    if not opps:
+        return (head + '<p class="muted">No opportunities pass has run. <code>statemap brief opportunities '
+                '&lt;component&gt;</code> writes the brief (optional; strongest tier).</p></section>')
+    promoted = {o["id"] for o in model.get("opportunities_promoted", [])}
+    kinds = Counter(o["kind"] for o in opps)
+    cards = "".join(f'<div class="card opp-card"><div class="big">{n}</div><div>{esc(k)}</div></div>' for k, n in kinds.most_common())
+    risk_legend = " ".join(f'<span class="pill" style="background:{v["colour"]}">{esc(v["label"])}</span>' for v in st["risk"].values())
+    items = []
+    order = {"small": 0, "medium": 1, "large": 2}
+    for o in sorted(opps, key=lambda o: (o.get("stale", False), order.get(o["effort"], 3), o["id"])):
+        r = st["risk"].get(o["risk"], {"colour": "#888780", "label": o["risk"]})
+        hidden = " lvl-f" if o.get("stale") or o["id"] in promoted else ""
+        tag = (' <span class="pill ghost">promoted</span>' if o["id"] in promoted else "") + \
+              (' <span class="pill ghost">stale</span>' if o.get("stale") else "")
+        extra = []
+        if o.get("inspired_by"):
+            extra.append(f"<li>Borrowed from: {md(o['inspired_by'])}</li>")
+        if o.get("serves"):
+            extra.append("<li>Serves: " + ", ".join(f"<code>{esc(x)}</code>" for x in o["serves"]) + "</li>")
+        if o.get("builds_on"):
+            extra.append("<li>Grows from: " + ", ".join(f'<a href="#{esc(x)}">{esc(x)}</a>' for x in o["builds_on"]) + "</li>")
+        if o.get("model_refs"):
+            extra.append("<li>Changes: " + ", ".join(f"<code>{esc(x)}</code>" for x in o["model_refs"]) + "</li>")
+        if o.get("risk_note"):
+            extra.append(f"<li>Risk: {md(o['risk_note'])}</li>")
+        evs = [e for e in o["evidence"] if e.get("line")]
+        no_line = [e for e in o["evidence"] if not e.get("line")]
+        where = ctx.links(evs) + "".join(f' <code>{esc(e["file"])}</code>' for e in no_line)
+        items.append(
+            f'<article class="opp lvl-w{hidden}" id="{esc(o["id"])}"><div class="fh">'
+            f'<span class="pill" style="background:{st["accent"]}">{esc(o["kind"])}</span> '
+            f'<span class="pill" style="background:{r["colour"]}">{esc(r["label"])}</span> '
+            f'<span class="pill ghost">{esc(st["effort"].get(o["effort"], o["effort"]))}</span>{tag} '
+            f'<span class="muted">{esc(o["id"])} · {esc(o["component"])}</span></div>'
+            f'<p><strong>{esc(o["title"])}</strong>: {md(o["idea"])}</p><p class="muted">Why: {md(o["rationale"])}</p>'
+            f'{"<ul>" + "".join(extra) + "</ul>" if extra else ""}<p class="evs">{where}</p></article>')
+    return (head + f'<div class="cards">{cards}</div><p class="legend">{risk_legend} · effort is an estimate: '
+            'small is a day or less, medium a week, large more.</p>' + "".join(items) + "</section>")
 
 
 def working(ctx: Ctx) -> str:
@@ -410,6 +470,9 @@ SEVBORDERS
 .diagram{overflow-x:auto;padding:6px}svg.sm{max-width:none;font-family:FONT}.nl{font-size:12px}.el{font-size:11px;fill:#5F5E5A;text-anchor:middle;paint-order:stroke;stroke:#faf9f5;stroke-width:3px}
 .star{font-size:13px}table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}
 th,td{border-bottom:1px solid var(--line);text-align:left;padding:4px 6px;vertical-align:top}
+.opps{margin-top:34px;border:2px dashed OPPACCENT;border-radius:12px;padding:4px 18px 12px}
+.opps h2{border-bottom-color:OPPACCENT}.opp-card{border-top:4px solid OPPACCENT;border-radius:0 0 10px 10px}
+.opp{border:1px dashed OPPACCENT;border-radius:8px;padding:8px 12px;margin:8px 0}.opp p{margin:4px 0}.opp ul{margin:4px 0}
 @media print{nav.alts{display:none}.done{display:none}}
 """
 
@@ -433,6 +496,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     ctx = Ctx(model, style, link_template)
     sev_borders = "".join(f".sev-{k}{{border-left-color:{v['colour']}}}" for k, v in style["severity"].items())
     css = CSS.replace("FONT", style["font"]).replace("MONO", style["mono"]).replace("SEVBORDERS", sev_borders)
+    css = css.replace("OPPACCENT", style["opportunity"]["accent"])
     title = f"statemap · {model['bundle']}"
     page = (
         "<!DOCTYPE html>\n"
@@ -446,7 +510,8 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         '<input type="radio" name="alt" id="alt-o" class="alt"><input type="radio" name="alt" id="alt-w" class="alt" checked>'
         '<input type="radio" name="alt" id="alt-f" class="alt">'
         '<nav class="alts" aria-label="Altitude"><label for="alt-o">Overview</label><label for="alt-w">Working</label><label for="alt-f">Full</label></nav>'
-        f"<main>{overview(ctx)}{mission_section(ctx)}{working(ctx)}{full(ctx, paths)}</main></body></html>\n"
+        f"<main>{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{full(ctx, paths)}"
+        "</main></body></html>\n"
     )
     paths["report"].write_text(page, encoding="utf-8")
     return paths["report"]

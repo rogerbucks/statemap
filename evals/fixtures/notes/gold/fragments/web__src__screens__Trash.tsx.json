@@ -1,0 +1,237 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "web/src/screens/Trash.tsx",
+  "sha256": "64846628c00eb7d3399944a03968bf3ab66c8aded2ebecaec65b88a3d788ddee",
+  "language": "typescript",
+  "extractor": "gold (hand-written)",
+  "component": "screens",
+  "machines": [
+    {
+      "id": "web.screens:Trash",
+      "layer": "workflow",
+      "kind": "ui",
+      "name": "Trash",
+      "long_lived": true,
+      "initial": [
+        "closed"
+      ],
+      "states": [
+        {
+          "id": "closed",
+          "kind": "initial",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 2
+            }
+          ]
+        },
+        {
+          "id": "trash_list",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 2
+            }
+          ]
+        },
+        {
+          "id": "trash_empty",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 2
+            }
+          ]
+        },
+        {
+          "id": "confirm_empty",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 2
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "open_empty",
+          "from": "closed",
+          "to": "trash_empty",
+          "event": "open_trash",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 6
+            }
+          ],
+          "entry": true,
+          "guard": "items.length === 0",
+          "guard_expr": [
+            {
+              "var": "items.length",
+              "op": "==",
+              "value": 0
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "open_list",
+          "from": "closed",
+          "to": "trash_list",
+          "event": "open_trash",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 6
+            }
+          ],
+          "entry": true,
+          "guard": "items.length > 0",
+          "guard_expr": [
+            {
+              "var": "items.length",
+              "op": ">",
+              "value": 0
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "restore_last",
+          "from": "trash_list",
+          "to": "trash_empty",
+          "event": "restore",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 8
+            }
+          ],
+          "guard": "items.length <= 1",
+          "guard_expr": [
+            {
+              "var": "items.length",
+              "op": "<=",
+              "value": 1
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "restore_one",
+          "from": "trash_list",
+          "to": "trash_list",
+          "event": "restore",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 8
+            }
+          ],
+          "guard": "items.length > 1",
+          "guard_expr": [
+            {
+              "var": "items.length",
+              "op": ">",
+              "value": 1
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "ask_purge",
+          "from": "trash_list",
+          "to": "confirm_empty",
+          "event": "open_purge_dialog",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 10
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "purge",
+          "from": "confirm_empty",
+          "to": "trash_empty",
+          "event": "purge",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 12
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "keep",
+          "from": "confirm_empty",
+          "to": "trash_list",
+          "event": "cancel",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 14
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "close_list",
+          "from": "trash_list",
+          "to": "closed",
+          "event": "close_trash",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 16
+            }
+          ],
+          "channel": "ui"
+        },
+        {
+          "id": "close_empty",
+          "from": "trash_empty",
+          "to": "closed",
+          "event": "close_trash",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "web/src/screens/Trash.tsx",
+              "line": 16
+            }
+          ],
+          "channel": "ui"
+        }
+      ]
+    }
+  ]
+}

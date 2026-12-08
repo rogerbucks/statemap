@@ -1,0 +1,8 @@
+{
+  "schema": "statemap.expectation/1",
+  "expectations": [
+    {"id": "write-reach", "for": "write-note", "kind": "reach", "to": "web.screens:NotesApp#save"},
+    {"id": "share-reach", "for": "share-note", "kind": "reach", "to": "web.screens:NotesApp@shared"},
+    {"id": "publish-reach", "for": "publish-note", "kind": "reach", "to": "web.screens:NotesApp@published"}
+  ]
+}

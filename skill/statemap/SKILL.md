@@ -14,6 +14,13 @@ With a **mission** (stated by a person, or derived from the code and accepted by
 also answers whether the system does what it is for: each capability is met, partly
 there, missing or not yet bound, and each "must never" holds or is broken.
 
+A **diverge lane** keeps the review from settling for bare conformance: the mission can
+say how the product should feel (its `experience` block), the `experience` checks look
+for missing loading, error and success states, empty states, dead-end screens,
+unconfirmed destructive actions and friction, and an optional **opportunities** pass
+proposes bold improvements, shown apart from the findings and never turned into work
+until a person promotes one.
+
 Works on a repo of any size: models only ever read one shard of files at a time, and
 scripts do the merging, checking and rendering.
 
@@ -50,6 +57,7 @@ subagent job still to run with the model tier for it.**
 | 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
 | 5b | optional: `S mission derive` (or write `mission.json`), `S mission accept`; `S mission bind`, `S mission accept-bindings` | subagents, the user accepts |
 | 5c | optional: `S brief simplify <component>` | subagents |
+| 5d | optional diverge lane: `S brief opportunities <component>`; `S opportunity list`, `S opportunity promote <id>` | subagents, the user promotes |
 | 7 | `S finish` (build, analyse, verdicts, fixes, reviews, tasks, render) | script |
 | 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, `S brief review <n> --workdir <worktree>`, `S reviews`, re-run 1 to 7 | subagents, script |
 
@@ -64,6 +72,7 @@ Read `references/model-routing.md` before dispatching. In short:
 - **`strong`** for audit, lift, security, verification and the orchestrating session.
 - **`deepest`** for the security pass on components with critical files, and as the
   independent second verifier on critical findings and high security findings.
+- **`deepest`** also for the opportunities pass (5d), where taste and breadth matter most.
 - **Fix:** `mid`, or `strong` for critical, security and paradox findings.
 - Tiers map to models in `config.json` → `models`; the reference says which model each
   tier means today.
@@ -141,8 +150,12 @@ A mission says what the system is for, so the review can check the code against 
 only against itself. Fields (schema `schema/mission.schema.json`): **outcome**, **intent**,
 **limitations**, **decision_order** (what wins when goals conflict), **actors** (with their
 privilege), **capabilities** (must, should or could, each with its evidence of done),
-**invariants** (must never), **non_goals**, **context** (external systems) and
-**questions**.
+**invariants** (must never), **non_goals**, **context** (external systems),
+**experience** (optional: audience, qualities, signature moments, delight, anti-goals,
+accessibility) and **questions**. A deriver proposes experience items only from evidence
+(README, copy, UI text, design docs); what it cannot support becomes a question, and
+`mission check` refuses a derived item with no evidence. An item can `bind` the states
+and transitions that carry it; simplify never proposes merging or removing those.
 
 1. **Get a mission.** If the user stated one ("it must be able to X and Y"), write
    `<OUT>/mission.proposed.json` from their words with `"source": "stated"`. Otherwise
@@ -174,6 +187,28 @@ become findings, so verifiers check them like any other; confirmed ones can go t
 stage 8, where the fix reviewer rejects any that make the code more fragile. A proposal
 that changes behaviour is a product decision for the user, never a fixer's call.
 
+### 5d. Opportunities (optional; the diverge lane)
+
+Run it when the user asks what the product could become, wants ideas for experience, UX
+or innovation, or after a review whose findings are all about conformance. Best after the
+findings are verified and with an accepted mission that has an `experience` block; without
+one, say so to the user and suggest adding it.
+
+1. `S brief opportunities <component>` for each component `S plan` lists, and a subagent on
+   the tier it gives (`deepest`). It reads the component's model, the mission and the
+   confirmed and experience findings, and writes `<OUT>/opportunities/<component>.json`
+   (schema `statemap.opportunity/1`): new states and moments, friction removed, delight,
+   ideas borrowed from products of the same kind, accessibility. Each carries rationale,
+   evidence, an effort and a risk estimate. `S validate --opportunities` checks them.
+2. `S finish` shows them in the report's **Opportunities** section, apart from the
+   findings. They are never in `tasks.md` and never in a fix brief.
+3. Show the user the ideas (`S opportunity list`). Only on their word,
+   `S opportunity promote <id>` makes one a candidate finding (category `experience`,
+   source `opportunity`); from there it is verified and, if confirmed, fixed like any other.
+
+Visual polish (layout, colour, spacing, type) is out of scope: it needs a separate skill
+working from the running app.
+
 ### 6. Analyse and verify
 
 1. `S analyse`.
@@ -195,6 +230,8 @@ that changes behaviour is a product decision for the user, never a fixer's call.
 - `<name>.report.html`: the report. Offline, no JavaScript, three altitudes: Overview,
   Working (open findings) and Full (every machine drawn, every transition with evidence
   links).
+- The report's **Opportunities** section: the diverge lane's ideas, apart from the
+  findings (counts at Overview, cards at Working, stale and promoted ones at Full).
 - `<name>.tasks.md`: confirmed and uncertain findings as a checklist, most severe first,
   each with where, what to do, and the verifier's reasoning.
 - `<name>.style.json`: the presentation sidecar.
@@ -248,7 +285,8 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
 - `references/document-guide.md`: how documents and process files become fragments.
 - `references/checks.md`: every check, how to verify it, its false positives.
 - `references/prompts/`: brief templates for extract, audit, lift, security, verify, fix,
-  review, simplify, mission-derive and mission-bind.
-- `schema/`: fragment, verdict, fix record, fix review, simplify, mission and expectation schemas.
+  review, simplify, opportunities, mission-derive and mission-bind.
+- `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission and
+  expectation schemas.
 - `style/statemap.style.json`: the default report style, copied into each bundle.
 - `scripts/statemap.py` and `scripts/smlib/`: the pipeline.

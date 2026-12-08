@@ -9,7 +9,7 @@ findings become an action list and, on request, fixes.
 ```
 inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
    ─▶ build (stitch + architecture) ─▶ lift ─▶ security overlay
-   ─▶ analyse (23 checks) ─▶ verify (+ second opinion, + gaps to audit) ─▶ report + tasks
+   ─▶ analyse (checks) ─▶ verify (+ second opinion, + gaps to audit) ─▶ report + tasks
    ─▶ fix (on request) ─▶ adversarial fix review (defect gone? code more fragile?)
 ```
 
@@ -28,10 +28,12 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
 - `skill/statemap/`: the skill itself (what gets installed)
   - `SKILL.md`: the workflow Claude follows
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
-  - `schema/`: fragment, verdict, fix record, fix review, simplify, mission and expectation schemas
+  - `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission and expectation schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
 - `evals/fixtures/shop/`: a small app with 23 planted defects and 8 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
+- `evals/fixtures/notes/`: a small UI with five planted UX gaps and controls, scored by
+  `evals/run_ui_gold.sh`
 - `tests/`: unit and end-to-end tests
 
 ## Use
@@ -69,6 +71,29 @@ Checks flag states that behave the same, duplicate handlers, copied machines and
 privilege checks. `$S brief simplify <component>` has a subagent read a component and its
 tests and propose deletions and merges, each verified before anyone acts on it.
 
+### Diverge lane: experience and opportunities
+
+Checks that reward conformity, a simplify stage that wants fewer states and a mission
+derived from existing code all pull a review towards what is already there. The diverge
+lane pulls the other way, and keeps its output apart from the defects:
+
+- **Experience in the mission.** An optional `experience` block: audience, qualities,
+  signature moments, delight, anti-goals and accessibility. A deriver proposes items only
+  from evidence (README, copy, UI text, design docs) and asks about the rest. Items can
+  bind the states that carry them, and simplify never proposes merging those away.
+- **Experience checks** on UI machines: a slow or failing action with no loading, error or
+  success state, a list with no empty state, a screen with no way out, a destructive
+  action with no confirm and no undo, and too many steps to a must-have capability
+  (`experience.max_user_steps` in the config).
+- **Opportunities.** `$S brief opportunities <component>` has a subagent on the strongest
+  tier propose bold improvements (new moments, less friction, delight, ideas from products
+  of the same kind), each with rationale, evidence, effort and risk. They get their own
+  report section and never reach the action list or a fixer until a person runs
+  `$S opportunity promote <id>`.
+
+Visual polish (layout, colour, spacing, type) is out of scope: it needs a separate skill
+working from the running app.
+
 ### Documents and process flows
 
 `$S init <folder> --documents only` reviews procedures, policies, runbooks and text
@@ -81,7 +106,7 @@ is a small expenses procedure with six planted gaps.
 
 ```
 make hooks    # once: pre-push runs the gate
-make check    # ruff, tests, and the fixture eval
+make check    # ruff, tests, and the fixture evals
 make gold     # after editing fixture code: refresh gold fragment hashes
 ```
 

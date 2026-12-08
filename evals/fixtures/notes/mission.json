@@ -1,0 +1,36 @@
+{
+  "schema": "statemap.mission/1",
+  "source": "stated",
+  "outcome": {"text": "People capture notes on the go and share them with the right people."},
+  "intent": {"text": "Writing should feel effortless; nothing a person wrote is lost by accident."},
+  "actors": [{"id": "writer", "text": "A person writing notes", "privilege": "user"}],
+  "capabilities": [
+    {"id": "write-note", "text": "A person writes and saves a note", "priority": "must", "actor": "writer"},
+    {"id": "share-note", "text": "A person shares a note with the people they choose", "priority": "must", "actor": "writer"},
+    {"id": "publish-note", "text": "A person publishes a note as a public page", "priority": "should", "actor": "writer"}
+  ],
+  "invariants": [
+    {"id": "never-lose-writing", "text": "A note is never lost without the person choosing to lose it", "severity": "high"}
+  ],
+  "experience": {
+    "audience": [
+      {"id": "on-the-go", "text": "People writing on the go, often on a phone, often in a hurry",
+       "evidence": [{"file": "README.md", "line": 3}]}
+    ],
+    "qualities": [
+      {"id": "calm-quick", "text": "Calm and quick", "evidence": [{"file": "README.md", "line": 3}]}
+    ],
+    "signature_moments": [
+      {"id": "shared-moment", "text": "The moment a note reaches the people it was meant for",
+       "evidence": [{"file": "README.md", "line": 7}], "binds": ["web.screens:NotesApp@shared"]}
+    ],
+    "anti_goals": [
+      {"id": "no-surprise-loss", "text": "Never surprise anyone by losing their writing",
+       "evidence": [{"file": "README.md", "line": 9}]}
+    ],
+    "accessibility": [
+      {"id": "keyboard-reader", "text": "Every screen works with a keyboard and a screen reader",
+       "evidence": [{"file": "README.md", "line": 11}]}
+    ]
+  }
+}
