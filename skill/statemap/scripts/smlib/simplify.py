@@ -33,7 +33,7 @@ from .checks import (
     proven_rank,
     states_of,
 )
-from .util import fingerprint, read_json, warn
+from .util import read_json, warn
 
 SIMPLIFY_DIR = "simplify"
 # Transition fields that make up its behaviour; ids, evidence and confidence do not.
@@ -171,13 +171,17 @@ def _repeated_auth(model):
                     continue
                 arrive[nxt] = min(arrive.get(nxt, 99), proven)
                 queue.append((nxt, max(proven, proven_rank(model, index[nxt][1].get("auth")))))
+    order = model.get("privilege_order", [])
     for node, rank_in in arrive.items():
         m, t = index[node]
         if t.get("entry") or not t.get("auth") or m.get("generated"):
             continue
+        # Only named privileges: a second proof of identity (mfa after a password, a password
+        # asked again before a delete) is a different control, not a repeat.
+        if any(a not in order for a in t["auth"]):
+            continue
         own = proven_rank(model, t["auth"])
         if own and rank_in >= own and all(auth_rank(model, a) <= rank_in for a in t["auth"]):
-            order = model.get("privilege_order", [])
             held = order[rank_in] if rank_in < len(order) else str(rank_in)
             yield finding("repeated-auth-check", "simplify", "info",
                           f"`{t['id']}` in `{m['id']}` checks {', '.join(f'`{a}`' for a in t['auth'])}, but every path to it "
@@ -189,29 +193,41 @@ def _repeated_auth(model):
 
 # ---------- the simplify pass ----------
 
-def load_proposals(out: Path) -> list[dict[str, Any]]:
-    """Valid simplify records from <OUT>/simplify/, each proposal tagged with its component."""
+def load_proposals(out: Path) -> tuple[list[dict[str, Any]], set[str]]:
+    """Valid simplify records from <OUT>/simplify/, each proposal tagged with its component,
+    and the components whose record could not be used (their findings are held, not resolved)."""
     from .validate import check_simplify
     folder = out / SIMPLIFY_DIR
     props: list[dict[str, Any]] = []
+    unusable: set[str] = set()
     if not folder.exists():
-        return props
+        return props, unusable
     for path in sorted(folder.glob("*.json")):
         try:
             rec = read_json(path)
-        except ValueError:
+        except (OSError, ValueError):
             warn(f"{path.name}: not JSON; skipped")
+            unusable.add(path.stem)
             continue
         errors = check_simplify(rec)
         if errors:
             warn(f"{path.name}: skipped: " + "; ".join(errors[:3]))
+            unusable.add(rec.get("component", path.stem) if isinstance(rec, dict) else path.stem)
             continue
         props += [dict(p, component=rec["component"], covers=rec.get("covers", {})) for p in rec["proposals"]]
-    return props
+    return props, unusable
 
 
 def attach(model: dict[str, Any], out: Path) -> None:
-    model["simplify_proposals"] = load_proposals(out)
+    props, unusable = load_proposals(out)
+    model["simplify_proposals"] = props
+    model["simplify_unusable"] = sorted(unusable)
+
+
+def stale_files(model: dict[str, Any], covers: dict[str, str]) -> list[str]:
+    """Files a pass read that have changed or gone since."""
+    hashes = model.get("file_hashes", {})
+    return [f for f, h in covers.items() if hashes.get(f) != h]
 
 
 SAVING_SEVERITY = [(200, "medium"), (30, "low")]
@@ -219,33 +235,36 @@ SAVING_SEVERITY = [(200, "medium"), (30, "low")]
 
 @check("simplify-proposal", "simplify")
 def _proposals(model):
-    hashes = model.get("file_hashes", {})
+    used: dict[str, int] = {}
     for p in model.get("simplify_proposals", []):
-        stale = [f for f, h in p.get("covers", {}).items() if hashes.get(f) and hashes[f] != h]
-        if stale:
-            continue  # the code changed since the pass read it: `statemap plan` lists the pass again
+        stale = stale_files(model, p.get("covers", {}))
         saving = p.get("lines_saved", 0)
         sev = next((s for limit, s in SAVING_SEVERITY if saving >= limit), "info")
         first = p["evidence"][0]
-        yield dict(finding(
-            "simplify-proposal", "simplify", sev,
-            f"[{p['kind']}] {p['summary']}" + (f" (about {saving} lines fewer)" if saving else ""),
-            subject=f"{p['component']}:{p['kind']}:{first['file']}:{first.get('line', 0)}", layer="code",
-            evidence=p["evidence"], suggestion=p["how"]),
-            id=fingerprint("simplify-proposal", p["component"], p["kind"], first["file"], p["summary"][:60]),
-            risk=p.get("risk", "low"), keeps_behaviour=p["keeps_behaviour"])
+        # The id comes from where the proposal points, not from the words the model chose,
+        # so a re-run of the pass keeps verdicts; two at one place are numbered.
+        base = f"{p['component']}:{p['kind']}:{first['file']}:{first.get('line', 0)}"
+        used[base] = used.get(base, 0) + 1
+        subject = base if used[base] == 1 else f"{base}#{used[base]}"
+        note = ("(Stale: " + ", ".join(stale[:3]) + " changed since the pass read it; run `statemap brief simplify "
+                f"{p['component']}` again.) ") if stale else ""
+        f = finding("simplify-proposal", "simplify", sev,
+                    f"{note}[{p['kind']}] {p['summary']}" + (f" (about {saving} lines fewer)" if saving else ""),
+                    subject=subject, layer="code", evidence=p["evidence"], suggestion=p["how"])
+        f.update(risk=p.get("risk", "low"), keeps_behaviour=p["keeps_behaviour"], stale=bool(stale))
+        yield f
 
 
 def pass_state(out: Path, model: dict[str, Any], component: str) -> str:
-    """missing, stale (a file it read has changed) or done."""
+    """missing (or unusable), stale (a file it read has changed or gone) or done."""
+    from .validate import check_simplify
     path = out / SIMPLIFY_DIR / f"{component}.json"
     if not path.exists():
         return "missing"
     try:
         rec = read_json(path)
-    except ValueError:
+    except (OSError, ValueError):
         return "missing"
-    hashes = model.get("file_hashes", {})
-    if any(hashes.get(f) and hashes[f] != h for f, h in rec.get("covers", {}).items()):
-        return "stale"
-    return "done"
+    if check_simplify(rec):
+        return "missing"
+    return "stale" if stale_files(model, rec.get("covers", {})) else "done"

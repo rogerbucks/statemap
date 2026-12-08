@@ -472,6 +472,8 @@ def cmd_plan(args, out: Path) -> int:
 def cmd_render(args, out: Path) -> int:
     cfg = load_config(out)
     model = _load(out, cfg)
+    if model.get("mission"):
+        mission.trace(model)  # the accepted mission may be newer than the last analyse
     path = render(model, out, args.link_template or cfg["link_template"])
     print(path)
     return 0
@@ -520,16 +522,21 @@ def _mission_check(out: Path, model: dict[str, Any] | None) -> list[str]:
     """Validate whichever mission files exist; proposed bindings must name ids in the model."""
     from .validate import check_expectations, check_mission
     report: list[str] = []
-    order = model.get("privilege_order") if model else None
-    accepted = read_json(out / mission.MISSION_FILE) if (out / mission.MISSION_FILE).exists() else None
+    order = model.get("privilege_order") if model else load_config(out).get("privilege_order")
+    accepted = None
     for name in (mission.MISSION_PROPOSED, mission.MISSION_FILE):
         if (out / name).exists():
-            report += [f"{name}: {e}" for e in check_mission(read_json(out / name), order)]
+            doc, errors = mission.read_checked(out / name, lambda d: check_mission(d, order))
+            report += [f"{name}: {e}" for e in errors]
+            if name == mission.MISSION_FILE and not errors:
+                accepted = doc
     for name in (mission.EXPECT_PROPOSED, mission.EXPECT_FILE):
         if not (out / name).exists():
             continue
-        doc = read_json(out / name)
-        errors = check_expectations(doc, accepted)
+        doc, errors = mission.read_checked(out / name, lambda d: check_expectations(d, accepted, order))
+        if doc is None:
+            report += [f"{name}: {e}" for e in errors]
+            continue
         if not errors and model is not None and name == mission.EXPECT_PROPOSED:
             for e in doc["expectations"]:
                 for ref in ([e["to"]] if e.get("to") else []) + e.get("from", []):

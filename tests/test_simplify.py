@@ -64,6 +64,12 @@ class Checks(unittest.TestCase):
         f = ids(run_checks(model(m)), "repeated-auth-check")
         self.assertEqual([(x["subject"], x["severity"]) for x in f], [("again", "info")])
 
+    def test_second_factor_is_not_a_repeat(self):
+        m = machine("m", [INIT, "b", DONE],
+                    [{"id": "login", "from": "a", "event": "POST /login", "to": "b", "entry": True, "auth": ["password"]},
+                     {"id": "mfa", "from": "b", "event": "verify", "to": "z", "auth": ["mfa"]}])
+        self.assertEqual(ids(run_checks(model(m)), "repeated-auth-check"), [])
+
     def test_needed_auth_check_is_not_repeated(self):
         m = machine("m", [INIT, "b", DONE],
                     [{"id": "enter", "from": "a", "event": "POST /x", "to": "b", "entry": True, "auth": ["user"]},
@@ -114,7 +120,38 @@ class Proposals(unittest.TestCase):
         self.rec["covers"][self.file] = "0" * 64
         write_json(self.out / "simplify" / "orders.json", self.rec)
         self.assertEqual(run(self.out, "analyse"), 0)
-        self.assertEqual(ids(read_json(self.out / "shop.statemap.json")["findings"], "simplify-proposal"), [])
+        g = ids(read_json(self.out / "shop.statemap.json")["findings"], "simplify-proposal")
+        self.assertEqual([x["id"] for x in g], [f[0]["id"]])  # same id: kept, marked stale
+        self.assertTrue(g[0]["stale"])
+        self.assertIn("Stale", g[0]["message"])
+
+    def test_confirmed_proposal_is_held_when_its_record_breaks(self):
+        (self.out / "simplify").mkdir()
+        write_json(self.out / "simplify" / "orders.json", self.rec)
+        self.assertEqual(run(self.out, "analyse"), 0)
+        m = read_json(self.out / "shop.statemap.json")
+        for x in ids(m["findings"], "simplify-proposal"):
+            x["status"] = "confirmed"
+        write_json(self.out / "shop.statemap.json", m)
+        (self.out / "simplify" / "orders.json").write_text("{bad")
+        self.assertEqual(run(self.out, "analyse"), 0)
+        g = ids(read_json(self.out / "shop.statemap.json")["findings"], "simplify-proposal")
+        self.assertEqual([x["status"] for x in g], ["confirmed"])
+
+    def test_ids_ignore_wording_and_number_collisions(self):
+        (self.out / "simplify").mkdir()
+        twin = copy.deepcopy(self.rec["proposals"][0])
+        self.rec["proposals"].append(twin)
+        write_json(self.out / "simplify" / "orders.json", self.rec)
+        run(self.out, "analyse")
+        first = sorted(x["id"] for x in ids(read_json(self.out / "shop.statemap.json")["findings"], "simplify-proposal"))
+        self.assertEqual(len(first), 2)
+        for p in self.rec["proposals"]:
+            p["summary"] = "Reworded by a later run."
+        write_json(self.out / "simplify" / "orders.json", self.rec)
+        run(self.out, "analyse")
+        again = sorted(x["id"] for x in ids(read_json(self.out / "shop.statemap.json")["findings"], "simplify-proposal"))
+        self.assertEqual(first, again)
 
     def test_brief_and_plan(self):
         self.assertEqual(run(self.out, "brief", "simplify", "orders"), 0)

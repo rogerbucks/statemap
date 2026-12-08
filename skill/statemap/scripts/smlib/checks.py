@@ -790,6 +790,27 @@ def match_gaps(model: dict[str, Any]) -> None:
                 break
 
 
+def _source_unusable(model: dict[str, Any], f: Finding) -> bool:
+    if f["check"].startswith("mission-"):
+        return bool(model.get("mission_unavailable"))
+    if f["check"] == "simplify-proposal":
+        return f.get("subject", "").split(":")[0] in set(model.get("simplify_unusable", []))
+    return False
+
+
+def _source_withdrawn(model: dict[str, Any], f: Finding) -> bool:
+    """A finding whose input a person removed, rather than one the code no longer has."""
+    if f["check"].startswith("mission-"):
+        ms = model.get("mission") or {}
+        ids = {x["id"] for k in ("capabilities", "invariants") for x in ms.get(k, [])}
+        parts = f.get("subject", "").split(":")
+        return len(parts) < 2 or parts[1] not in ids
+    if f["check"] == "simplify-proposal":
+        comps = {p["component"] for p in model.get("simplify_proposals", [])}
+        return f.get("subject", "").split(":")[0] not in comps
+    return False
+
+
 def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, int]:
     """Re-derive findings, carrying verdicts over by finding id. Returns counts.
 
@@ -803,6 +824,11 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
     for f in fresh:
         old = previous.get(f["id"])
         if not old:
+            continue
+        if old.get("status") in ("fixed", "resolved") and f.get("stale"):
+            # A simplification carried out changes the files its proposal read; until the pass
+            # runs again nothing can say whether it is done, so it stays as it was.
+            f.update({k: old[k] for k in VERDICT_KEYS if k in old})
             continue
         if old.get("status") in ("fixed", "resolved"):
             # The finding is still there after a fix: reopen it.
@@ -824,6 +850,10 @@ def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, in
             continue
         if only and old["check"] not in only:
             fresh.append(old)  # its check did not run: leave it untouched
+        elif _source_unusable(model, old):
+            fresh.append(old)  # its mission or simplify record could not be read: hold it as it was
+        elif _source_withdrawn(model, old):
+            continue  # the person dropped that capability, invariant or simplify pass: not a fix
         elif old.get("status") in ("confirmed", "fixed", "reopened", "uncertain"):
             fresh.append(dict(old, status="resolved"))
     model["findings"] = fresh

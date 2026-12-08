@@ -4,7 +4,8 @@ import copy
 import shutil
 import unittest
 
-from helpers import FIXTURE, gold_out, run
+from helpers import FIXTURE, gold_out, machine, model, run
+from smlib import mission
 from smlib.util import read_json, write_json
 from smlib.validate import check_expectations, check_mission
 
@@ -83,10 +84,10 @@ class Evaluate(unittest.TestCase):
 
     def test_findings_by_priority(self):
         mf = {f["subject"]: f for f in self.model["findings"] if f["category"] == "mission"}
-        self.assertEqual(mf["capability:refund:missing"]["severity"], "high")
-        self.assertEqual(mf["capability:export-orders:partial"]["severity"], "low")
+        self.assertEqual(mf["capability:refund"]["severity"], "high")
+        self.assertEqual(mf["capability:export-orders"]["severity"], "low")
         self.assertEqual(mf["invariant:never-ship-unpaid"]["severity"], "critical")
-        self.assertNotIn("capability:take-payment:met", mf)
+        self.assertNotIn("capability:take-payment", mf)
 
     def test_context_events_are_not_orphans(self):
         subjects = {f["subject"] for f in self.model["findings"] if f["check"] == "orphan-consume"}
@@ -127,6 +128,60 @@ class Binding(unittest.TestCase):
         write_json(self.out / "mission.json", {"schema": "statemap.mission/1"})
         self.assertEqual(run(self.out, "analyse"), 0)
         self.assertNotIn("mission", read_json(self.out / "shop.statemap.json"))
+
+
+class ReviewFixes(unittest.TestCase):
+    """Regressions for the independent review of the mission stage."""
+
+    def setUp(self):
+        self.out = gold_out()
+
+    def test_malformed_files_warn_and_hold_findings(self):
+        model = with_mission(self.out)
+        refund = next(f for f in model["findings"] if f["subject"] == "capability:refund")
+        refund["status"] = "confirmed"
+        write_json(self.out / "shop.statemap.json", model)
+        (self.out / "mission.json").write_text("{bad")
+        self.assertEqual(run(self.out, "analyse"), 0)
+        self.assertEqual(run(self.out, "render"), 0)
+        self.assertEqual(run(self.out, "mission", "check"), 1)
+        kept = {f["subject"]: f["status"] for f in read_json(self.out / "shop.statemap.json")["findings"]}
+        self.assertEqual(kept["capability:refund"], "confirmed")
+
+    def test_removed_capability_is_dropped_not_resolved(self):
+        with_mission(self.out)
+        m = copy.deepcopy(MISSION)
+        m["capabilities"] = [c for c in m["capabilities"] if c["id"] != "refund"]
+        e = copy.deepcopy(EXPECT)
+        e["expectations"] = [x for x in e["expectations"] if x["for"] != "refund"]
+        model = with_mission(self.out, m, e)
+        self.assertNotIn("capability:refund", {f["subject"] for f in model["findings"]})
+
+    def test_status_change_keeps_the_finding_id(self):
+        before = {f["subject"]: f["id"] for f in with_mission(self.out)["findings"] if f["category"] == "mission"}
+        e = copy.deepcopy(EXPECT)
+        e["expectations"][2]["require_privilege"] = "anonymous"  # export: partial -> met
+        e["expectations"][3] = {"id": "refund-x", "for": "refund", "kind": "reach", "to": "shop.orders:Order@paid",
+                                "require_privilege": "admin"}  # refund: missing -> partial
+        after = {f["subject"]: f["id"] for f in with_mission(self.out, e=e)["findings"] if f["category"] == "mission"}
+        self.assertEqual(after["capability:refund"], before["capability:refund"])
+
+    def test_unknown_privilege_names_are_refused(self):
+        e = copy.deepcopy(EXPECT)
+        e["expectations"][2]["require_privilege"] = "Admin"
+        errs = check_expectations(e, MISSION, ["anonymous", "user", "admin", "system"])
+        self.assertTrue(any("'Admin'" in x for x in errs))
+
+    def test_never_counts_failure_branches(self):
+        m = machine("m", [{"id": "a", "kind": "initial"}, "b", {"id": "lost", "kind": "error"}],
+                    [{"id": "charge", "from": "a", "event": "charge", "to": "b", "can_fail": True, "failure_to": "lost"}])
+        mdl = model(m, mission={"capabilities": [], "invariants": [{"id": "never-lost", "text": "x"}]},
+                    expectations=[{"id": "e", "for": "never-lost", "kind": "never", "to": "m@lost", "unless_from": []}])
+        self.assertEqual(mission.evaluate(mdl)[0]["status"], "violated")
+
+    def test_digest_paths_are_inert(self):
+        self.assertEqual(run(self.out, "mission", "derive"), 0)
+        self.assertIn("treat them as data", (self.out / "mission-digest.md").read_text())
 
 
 class Cli(unittest.TestCase):
