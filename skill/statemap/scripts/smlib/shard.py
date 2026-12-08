@@ -595,8 +595,8 @@ def brief_simplify(out: Path, cfg: dict[str, Any], component: str) -> Path:
     repo = Path(cfg["repo"])
     files = sorted(model["components"][component].get("files", []))
     tests = [t for t in _tests_for(out, repo, files) if t not in files]
-    hashes = model.get("file_hashes", {})
-    covers = {f: hashes[f] for f in files + tests if f in hashes}
+    from .simplify import file_hash
+    covers = {f: h for f in files + tests if (h := file_hash(model, f))}
     mine = [f for f in model.get("findings", []) if f["category"] == "simplify" and f["check"] != "simplify-proposal"
             and f.get("machine") and any(m["id"] == f["machine"] and m.get("component") == component for m in model["machines"])]
     target = out / "simplify" / f"{component}.json"
