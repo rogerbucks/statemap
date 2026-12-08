@@ -104,6 +104,10 @@
         "end_line": {
           "type": "integer",
           "minimum": 1
+        },
+        "section": {
+          "type": "string",
+          "description": "Documents: the heading the line sits under"
         }
       }
     },
@@ -262,7 +266,8 @@
         "cli",
         "ui",
         "db",
-        "external"
+        "external",
+        "handoff"
       ]
     },
     "guard_term": {

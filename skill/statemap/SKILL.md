@@ -1,6 +1,6 @@
 ---
 name: statemap
-description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file; or to check whether a codebase does what it is for (is feature X there and working, does it meet a stated mission, what is its likely mission); or to find what code and tests could be removed, merged or simplified. Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
+description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file; or to check whether a codebase does what it is for (is feature X there and working, does it meet a stated mission, what is its likely mission); or to find what code and tests could be removed, merged or simplified; or to check procedures, policies, runbooks and process diagrams (Markdown, BPMN, Mermaid, PlantUML) for gaps and contradictions the same way. Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
 ---
 
 # statemap: layered state machine review
@@ -79,6 +79,18 @@ Read `references/model-routing.md` before dispatching. In short:
    architecture), `ignore` globs, `shard_tokens`, `max_parallel`, `models`,
    `link_template` (e.g. `vscode://file/{abs}:{line}`). A `.statemapignore` in the repo
    adds ignore globs.
+
+**Documents and process flows.** `S init <REPO> --documents include` also models
+procedures, policies, runbooks, specifications and text process diagrams (Markdown,
+reStructuredText, AsciiDoc, plain text, BPMN, Mermaid, PlantUML); `--documents only`
+models nothing else. Set `privilege_order` to the roles the documents use (for example
+`employee`, `manager`, `finance_director`). Documents get their own shards and extraction
+brief (`references/document-guide.md`): steps become transitions, decisions guards,
+roles privileges, waits and deadlines wait states, and work passed between teams the
+`handoff` channel. The checks then find steps nobody can leave, deadlines with no step
+for when they pass, rules that contradict each other, approvals that can be skipped and
+handoffs nobody sends. Word, PDF and other binary files are listed with a note to convert
+them to Markdown first (pandoc does it).
 
 ### 1. Inventory and shard
 
@@ -233,6 +245,7 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
 - `references/model-routing.md`: which tier does which job, and why.
 - `references/layers.md`: the four layers and how they link.
 - `references/extraction-guide.md`: how to write a fragment (subagents read this).
+- `references/document-guide.md`: how documents and process files become fragments.
 - `references/checks.md`: every check, how to verify it, its false positives.
 - `references/prompts/`: brief templates for extract, audit, lift, security, verify, fix,
   review, simplify, mission-derive and mission-bind.

@@ -13,7 +13,7 @@ each file independently and add what was missed, so the review's recall can be t
 
 ## Read first
 
-1. `{{GUIDE}}`
+1. `{{GUIDE}}` (and, for documents and process files, `{{DOC_GUIDE}}`)
 2. `{{SCHEMA}}`
 
 ## Repo

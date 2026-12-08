@@ -19,6 +19,7 @@ eval:
 # Refresh the gold fragments' hashes after editing the fixture code.
 gold:
 	$(PY) evals/fixtures/shop/make_gold.py
+	$(PY) evals/fixtures/expenses/make_gold.py
 
 hooks:
 	git config core.hooksPath .githooks
