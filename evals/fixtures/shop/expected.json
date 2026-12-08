@@ -1,0 +1,176 @@
+{
+  "about": "Planted defects in the shop fixture. must_find: each must be reported. must_not_find: negative controls that must stay quiet. Names match loosely (| separates alternatives) so the file scores live extractions as well as the gold fragments.",
+  "must_find": [
+    {
+      "check": "unreachable-state",
+      "subject_contains": "archived",
+      "why": "ARCHIVED is declared but nothing moves an order there",
+      "machine_contains": "order"
+    },
+    {
+      "check": "dead-end-state",
+      "subject_contains": "on_hold|hold",
+      "why": "ON_HOLD has no exit and is not terminal",
+      "machine_contains": "order"
+    },
+    {
+      "check": "undeclared-transition",
+      "subject_contains": "force_ship|force",
+      "why": "force_ship moves draft straight to shipped",
+      "machine_contains": "order"
+    },
+    {
+      "check": "undeclared-transition",
+      "subject_contains": "bulk_cancel|bulk",
+      "why": "bulk cancel bypasses the cancel transition",
+      "machine_contains": "order"
+    },
+    {
+      "check": "declared-not-implemented",
+      "subject_contains": "deliver",
+      "why": "no code marks an order delivered",
+      "machine_contains": "order"
+    },
+    {
+      "check": "nondeterministic-transition",
+      "subject_contains": "review|auto_ship|autoship",
+      "why": "two review listeners: total > 100 holds, total >= 50 ships",
+      "machine_contains": "order"
+    },
+    {
+      "check": "orphan-emit",
+      "subject_contains": "queue:payment.refunded",
+      "why": "nobody consumes payment.refunded"
+    },
+    {
+      "check": "orphan-consume",
+      "subject_contains": "queue:inventory.reserved",
+      "why": "nobody emits inventory.reserved"
+    },
+    {
+      "check": "orphan-consume",
+      "subject_contains": "signal:review",
+      "why": "nothing raises the review signal"
+    },
+    {
+      "check": "retry-not-idempotent",
+      "subject_contains": "charge",
+      "why": "charge retried with no idempotency key",
+      "machine_contains": "charge|payment"
+    },
+    {
+      "check": "unhandled-failure|error-to-success",
+      "subject_contains": "charge",
+      "why": "after three timeouts it publishes success anyway",
+      "machine_contains": "charge|payment"
+    },
+    {
+      "check": "no-failure-state|error-to-success",
+      "why": "the job has no failed state of its own (or one that reports success)",
+      "machine_contains": "charge|payment"
+    },
+    {
+      "check": "unhandled-failure",
+      "subject_contains": "ship",
+      "why": "courier.book raises and nothing catches it",
+      "machine_contains": "order"
+    },
+    {
+      "check": "cannot-finish",
+      "why": "polling and waiting loop forever",
+      "machine_contains": "track"
+    },
+    {
+      "check": "unreachable-state",
+      "subject_contains": "delivered",
+      "why": "delivered is never handled",
+      "machine_contains": "track"
+    },
+    {
+      "check": "wait-without-timeout",
+      "subject_contains": "waiting",
+      "why": "waiting has no timeout or give-up",
+      "machine_contains": "track"
+    },
+    {
+      "check": "privilege-escalation",
+      "subject_contains": "impersonat",
+      "why": "any user can become admin",
+      "machine_contains": "session|auth|login"
+    },
+    {
+      "check": "auth-bypass-path",
+      "subject_contains": "export",
+      "why": "admin export has no auth check"
+    },
+    {
+      "check": "auth-bypass-path",
+      "subject_contains": "bulk_cancel|bulk",
+      "why": "admin bulk cancel has no auth check"
+    },
+    {
+      "check": "taint-to-sink",
+      "why": "search string concatenated into SQL",
+      "machine_contains": "search"
+    },
+    {
+      "check": "secret-in-code",
+      "subject_contains": "shop/config.py:5",
+      "why": "payment API key in code"
+    },
+    {
+      "check": "unguarded-shared-write",
+      "subject_contains": "db:orders",
+      "why": "orders written by several machines with no lock"
+    },
+    {
+      "check": "orphan-component",
+      "subject_contains": "shipping|tracker",
+      "why": "nothing starts the tracker"
+    }
+  ],
+  "must_not_find": [
+    {
+      "check": "unreachable-state",
+      "subject_contains": "paid",
+      "why": "paid is reachable",
+      "machine_contains": "order"
+    },
+    {
+      "check": "dead-end-state",
+      "subject_contains": "cancelled",
+      "why": "cancelled is terminal",
+      "machine_contains": "order"
+    },
+    {
+      "check": "privilege-escalation",
+      "subject_contains": "login",
+      "why": "login checks the password"
+    },
+    {
+      "check": "taint-to-sink",
+      "subject_contains": "create_order|POST /orders",
+      "why": "create_order validates its input"
+    },
+    {
+      "check": "nondeterministic-transition",
+      "why": "risk < 0.3 and risk >= 0.3 cannot both hold",
+      "machine_contains": "score|fraud"
+    },
+    {
+      "check": "orphan-emit",
+      "subject_contains": "payment.succeeded",
+      "why": "orders consumes it"
+    },
+    {
+      "check": "orphan-consume",
+      "subject_contains": "payment.requested",
+      "why": "checkout emits it"
+    },
+    {
+      "check": "cannot-finish",
+      "why": "the session is long-lived",
+      "machine_contains": "session|auth|login"
+    }
+  ]
+}

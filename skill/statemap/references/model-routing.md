@@ -1,0 +1,60 @@
+# Model routing: which model does which job
+
+The aim is the best result, not the cheapest. Money goes where a mistake is expensive and
+hard to catch later; it is saved where a mistake is cheap or a later stage catches it.
+
+## The tiers
+
+statemap names tiers, not models, so the skill works with any vendor. `config.json` →
+`models` maps each job to a tier; change it there.
+
+| Tier | Claude model today | Use for |
+|---|---|---|
+| `fast` | Haiku | short, simple, low-risk reading |
+| `mid` | Sonnet | careful reading and writing at volume |
+| `strong` | Opus | judgement, synthesis across files, adversarial review |
+| `deepest` | Fable (or Opus at high effort if Fable is not available) | the costliest calls: security of auth and payment code, second opinions on critical findings |
+
+The orchestrating session (the one following SKILL.md) should be `strong`: it decides
+scope, reads subagent reports, retries failures and writes the summary.
+
+## Job by job
+
+| Stage | Job | Tier | Why |
+|---|---|---|---|
+| 0, 1, 3, 6a, 7 | init, inventory, shard, build, analyse, finish (tasks, render) | none (scripts) | Deterministic work must not be left to a model: the same input gives the same model and the same findings. |
+| 2 | extract **light** shards | `fast` | Small files with no routes, enums, state words, concurrency or security words. Little to miss; misses are caught by the audit sample. |
+| 2 | extract **standard** shards | `mid` | Most code. Needs reliable reading of guards, failure paths and event names; this is where the bulk of tokens go, so it is the tier where cost and quality balance. |
+| 2 | extract **critical** shards | `strong` | Files with sinks (SQL, shell, eval, deserialisation), heavy auth or payment vocabulary, or routes that touch security. A missed auth check or sink here is a missed critical finding that nothing later recovers. Shards are half size so the model reads more carefully. |
+| 2b | **audit** a sample of extractions | `strong` | Verification only removes false positives; it cannot find what extraction missed. A stronger model re-reading about 10% of files measures and repairs recall. The sample is stratified (half critical, the rest standard and light) and seeded by file hashes, so recall is measured on every tier and the same code gives the same sample. |
+| 4 | **lift** to the workflow layer | `strong` | Synthesis across a whole component: declared versus observed moves, links between layers. Errors here create false cross-layer paradoxes. Few jobs (one per component), so the cost is small. |
+| 5 | **security** overlay | `strong`; `deepest` for components with critical files | Working out which checks really apply to a route (middleware, router guards, method-specific decorators) is where weaker models over-trust names like `require_user`. |
+| 6b | **verify** every candidate finding | `strong` | Adversarial reading against the code. Rejecting false positives well is what makes the report trustworthy. |
+| 6b | **second verify**: critical findings and high security findings | `deepest`, independently | Two independent rulings; if they disagree the finding becomes `uncertain` for a person to settle. Catches both a false alarm and a wrongly dismissed real one on the findings that matter most. |
+| 8 | **fix** confirmed findings | `mid`; `strong` for critical, security or paradox findings | Most fixes are small and local. Security fixes and contradictions between layers need judgement about intent, so they get the stronger tier. |
+
+## Why not one model for everything
+
+- **All `strong`:** best extraction, but stage 2 is most of the spend and most files are
+  ordinary. The audit sample shows whether `mid` extraction is good enough; raise
+  `extract_standard` to `strong` if the audit keeps finding misses.
+- **All `mid`:** fine for extraction, but verification and security need a model that
+  argues with the evidence, not one that agrees with the claim in front of it.
+- **`fast` for verification:** the worst saving. A weak verifier confirms whatever it is
+  shown, and the report becomes a list of confident false positives.
+
+## Tuning from evidence
+
+- **Audit reports many misses on `mid` shards:** raise `extract_standard` to `strong`, or
+  lower `shard_tokens` so each agent reads less.
+- **Verifiers reject more than about a third of findings, mostly as model gaps:** the
+  extraction tier is too low or the guide is unclear for this codebase; audit more.
+- **Second verifiers disagree often:** keep `deepest` on; the disagreements are the
+  findings a person must look at.
+- **Small repo (under ~50 files):** run every stage on `strong`; the cost difference is
+  small and the extra care is free quality.
+
+## Effort
+
+Where the tool lets you set reasoning effort: high for verify, second verify, security
+and audit; default for extract and fix.

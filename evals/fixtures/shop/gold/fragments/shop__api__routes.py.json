@@ -1,0 +1,391 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/api/routes.py",
+  "sha256": "e9c778fb9488b4a82cf2aee70e4b77d2811e23a6d7753333fa1fc0d66ee2cdb3",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "api",
+  "machines": [
+    {
+      "id": "shop.api:session",
+      "layer": "security",
+      "kind": "session",
+      "long_lived": true,
+      "initial": [
+        "anonymous"
+      ],
+      "states": [
+        {
+          "id": "anonymous",
+          "kind": "initial",
+          "privilege": "anonymous"
+        },
+        {
+          "id": "user",
+          "kind": "normal",
+          "privilege": "user",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 30
+            }
+          ]
+        },
+        {
+          "id": "admin",
+          "kind": "normal",
+          "privilege": "admin",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 37
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "login",
+          "from": "anonymous",
+          "to": "user",
+          "event": "POST /login",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 27,
+              "end_line": 30
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "auth": [
+            "password"
+          ]
+        },
+        {
+          "id": "impersonate",
+          "from": "user",
+          "to": "admin",
+          "event": "POST /impersonate",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 34,
+              "end_line": 38
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "auth": [
+            "user"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shop.api:admin",
+      "layer": "security",
+      "kind": "other",
+      "long_lived": true,
+      "initial": [
+        "outside"
+      ],
+      "states": [
+        {
+          "id": "outside",
+          "kind": "initial"
+        },
+        {
+          "id": "exporting",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 17
+            }
+          ]
+        },
+        {
+          "id": "bulk_cancelling",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 43
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "export",
+          "from": "outside",
+          "to": "exporting",
+          "event": "GET /admin/orders/export",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 16,
+              "end_line": 18
+            }
+          ],
+          "channel": "http",
+          "entry": true
+        },
+        {
+          "id": "export_done",
+          "from": "exporting",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 18
+            }
+          ]
+        },
+        {
+          "id": "bulk_cancel",
+          "from": "outside",
+          "to": "bulk_cancelling",
+          "event": "POST /admin/orders/bulk-cancel",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 42,
+              "end_line": 46
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "writes": [
+            "db:orders"
+          ]
+        },
+        {
+          "id": "bulk_done",
+          "from": "bulk_cancelling",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 47
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shop.orders:Order",
+      "layer": "workflow",
+      "kind": "entity",
+      "states": [
+        {
+          "id": "pending_payment",
+          "kind": "normal"
+        },
+        {
+          "id": "cancelled",
+          "kind": "terminal"
+        }
+      ],
+      "transitions": [
+        {
+          "id": "bulk_cancel",
+          "from": "pending_payment",
+          "to": "cancelled",
+          "event": "bulk_cancel",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 44,
+              "end_line": 46
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shop.api:search",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 21
+            }
+          ]
+        },
+        {
+          "id": "querying",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 23
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 24
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "search_request",
+          "from": "received",
+          "to": "querying",
+          "event": "GET /search",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 21,
+              "end_line": 23
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "untrusted_input": true
+        },
+        {
+          "id": "raw_query",
+          "from": "querying",
+          "to": "done",
+          "event": "raw_sql",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 24
+            }
+          ],
+          "sink": "sql"
+        }
+      ]
+    },
+    {
+      "id": "shop.api:create_order",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 7
+            }
+          ]
+        },
+        {
+          "id": "validated",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 10
+            }
+          ]
+        },
+        {
+          "id": "created",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 13
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "create_order_request",
+          "from": "received",
+          "to": "validated",
+          "event": "POST /orders",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 7,
+              "end_line": 10
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "auth": [
+            "user"
+          ],
+          "untrusted_input": true,
+          "sanitises": true
+        },
+        {
+          "id": "create_order_insert",
+          "from": "validated",
+          "to": "created",
+          "event": "insert",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/api/routes.py",
+              "line": 11,
+              "end_line": 12
+            }
+          ],
+          "sink": "sql",
+          "sanitised": true,
+          "writes": [
+            "db:orders"
+          ],
+          "emits": [
+            {
+              "event": "shop.orders.service.checkout",
+              "channel": "call"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

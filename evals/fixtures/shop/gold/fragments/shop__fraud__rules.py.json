@@ -1,0 +1,139 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/fraud/rules.py",
+  "sha256": "459743442866475068fb52caed994e611eb6250fd08613b62b8d54b97e15f652",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "fraud",
+  "machines": [
+    {
+      "id": "shop.orders:Order",
+      "layer": "workflow",
+      "kind": "entity",
+      "states": [
+        {
+          "id": "paid",
+          "kind": "normal"
+        },
+        {
+          "id": "shipped",
+          "kind": "normal"
+        }
+      ],
+      "transitions": [
+        {
+          "id": "review_autoship",
+          "from": "paid",
+          "to": "shipped",
+          "event": "review",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 6,
+              "end_line": 9
+            }
+          ],
+          "channel": "signal",
+          "guard": "order.total >= 50",
+          "guard_expr": [
+            {
+              "var": "order.total",
+              "op": ">=",
+              "value": 50
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shop.fraud:score",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "new"
+      ],
+      "states": [
+        {
+          "id": "new",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 12
+            }
+          ]
+        },
+        {
+          "id": "low_risk",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 15
+            }
+          ]
+        },
+        {
+          "id": "high_risk",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 17
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "score_low",
+          "from": "new",
+          "to": "low_risk",
+          "event": "score",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 14,
+              "end_line": 15
+            }
+          ],
+          "guard": "risk < 0.3",
+          "guard_expr": [
+            {
+              "var": "risk",
+              "op": "<",
+              "value": 0.3
+            }
+          ]
+        },
+        {
+          "id": "score_high",
+          "from": "new",
+          "to": "high_risk",
+          "event": "score",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 16,
+              "end_line": 17
+            }
+          ],
+          "guard": "risk >= 0.3",
+          "guard_expr": [
+            {
+              "var": "risk",
+              "op": ">=",
+              "value": 0.3
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

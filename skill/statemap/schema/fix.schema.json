@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.fix/1",
+  "title": "statemap fix record: what a fixer changed for one confirmed finding",
+  "type": "object",
+  "required": ["schema", "finding", "status", "summary"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["statemap.fix/1"]},
+    "finding": {"type": "string", "pattern": "^F-[0-9a-f]{10}$"},
+    "status": {"type": "string", "enum": ["fixed", "partial", "not_fixed", "needs_decision"]},
+    "summary": {"type": "string", "description": "What was changed, or why not, in plain words"},
+    "files_changed": {"type": "array", "items": {"type": "string"}},
+    "tests": {
+      "type": "object",
+      "required": ["result"],
+      "additionalProperties": false,
+      "properties": {
+        "command": {"type": "string"},
+        "result": {"type": "string", "enum": ["passed", "failed", "not_run"]},
+        "added": {"type": "array", "items": {"type": "string"}, "description": "Tests added or changed to cover the fix"}
+      }
+    },
+    "decision_needed": {"type": "string", "description": "For needs_decision: the question a person must answer"},
+    "follow_up": {"type": "string", "description": "Anything a person must still do (rotate a key, migrate data)"},
+    "fixer": {"type": "string"}
+  }
+}

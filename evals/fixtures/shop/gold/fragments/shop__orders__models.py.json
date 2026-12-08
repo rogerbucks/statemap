@@ -1,0 +1,195 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/orders/models.py",
+  "sha256": "a5ed67c0a62b8077d85142ebd8bc2b7355a3120f423db2210d019565b19cb924",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "orders",
+  "machines": [
+    {
+      "id": "shop.orders:Order",
+      "layer": "workflow",
+      "kind": "entity",
+      "name": "Order lifecycle",
+      "initial": [
+        "draft"
+      ],
+      "states": [
+        {
+          "id": "draft",
+          "kind": "initial",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 6
+            }
+          ]
+        },
+        {
+          "id": "pending_payment",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 7
+            }
+          ]
+        },
+        {
+          "id": "paid",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "shipped",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "id": "delivered",
+          "kind": "terminal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 10
+            }
+          ]
+        },
+        {
+          "id": "cancelled",
+          "kind": "terminal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 11
+            }
+          ]
+        },
+        {
+          "id": "on_hold",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 12
+            }
+          ]
+        },
+        {
+          "id": "archived",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 13
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "checkout",
+          "from": "draft",
+          "to": "pending_payment",
+          "event": "checkout",
+          "source": "declared",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 17
+            }
+          ]
+        },
+        {
+          "id": "payment_succeeded",
+          "from": "pending_payment",
+          "to": "paid",
+          "event": "payment_succeeded",
+          "source": "declared",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 18
+            }
+          ]
+        },
+        {
+          "id": "cancel",
+          "from": "pending_payment",
+          "to": "cancelled",
+          "event": "cancel",
+          "source": "declared",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 19
+            }
+          ]
+        },
+        {
+          "id": "ship",
+          "from": "paid",
+          "to": "shipped",
+          "event": "ship",
+          "source": "declared",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 20
+            }
+          ]
+        },
+        {
+          "id": "hold",
+          "from": "paid",
+          "to": "on_hold",
+          "event": "hold",
+          "source": "declared",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 21
+            }
+          ]
+        },
+        {
+          "id": "deliver",
+          "from": "shipped",
+          "to": "delivered",
+          "event": "deliver",
+          "source": "declared",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/models.py",
+              "line": 22
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.verdict/1",
+  "title": "statemap verdict: a verifier's ruling on one candidate finding",
+  "type": "object",
+  "required": ["schema", "finding", "verdict", "reason"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["statemap.verdict/1"]},
+    "finding": {"type": "string", "pattern": "^F-[0-9a-f]{10}$"},
+    "verdict": {"type": "string", "enum": ["confirmed", "rejected", "uncertain"]},
+    "reason": {"type": "string"},
+    "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "line"],
+        "additionalProperties": false,
+        "properties": {
+          "file": {"type": "string"},
+          "line": {"type": "integer", "minimum": 1},
+          "end_line": {"type": "integer", "minimum": 1}
+        }
+      }
+    },
+    "verifier": {"type": "string"}
+  }
+}

@@ -1,0 +1,198 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/orders/service.py",
+  "sha256": "f70011cb0f4c02616b1555210b2ffed09a6b9a07d00c2b47396a8838311401bf",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "orders",
+  "refs": [
+    {
+      "symbol": "courier.book",
+      "kind": "call",
+      "evidence": [
+        {
+          "file": "shop/orders/service.py",
+          "line": 34
+        }
+      ]
+    }
+  ],
+  "machines": [
+    {
+      "id": "shop.orders:Order",
+      "layer": "workflow",
+      "kind": "entity",
+      "states": [
+        {
+          "id": "draft",
+          "kind": "initial"
+        },
+        {
+          "id": "pending_payment",
+          "kind": "normal"
+        },
+        {
+          "id": "paid",
+          "kind": "normal"
+        },
+        {
+          "id": "shipped",
+          "kind": "normal"
+        },
+        {
+          "id": "cancelled",
+          "kind": "terminal"
+        },
+        {
+          "id": "on_hold",
+          "kind": "normal"
+        }
+      ],
+      "transitions": [
+        {
+          "id": "checkout",
+          "from": "draft",
+          "to": "pending_payment",
+          "event": "shop.orders.service.checkout",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/service.py",
+              "line": 14,
+              "end_line": 16
+            }
+          ],
+          "channel": "call",
+          "writes": [
+            "db:orders"
+          ],
+          "emits": [
+            {
+              "event": "payment.requested",
+              "channel": "queue"
+            }
+          ]
+        },
+        {
+          "id": "payment_succeeded",
+          "from": "pending_payment",
+          "to": "paid",
+          "event": "payment.succeeded",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/service.py",
+              "line": 19,
+              "end_line": 22
+            }
+          ],
+          "channel": "queue",
+          "writes": [
+            "db:orders"
+          ]
+        },
+        {
+          "id": "cancel",
+          "from": "pending_payment",
+          "to": "cancelled",
+          "event": "cancel",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/service.py",
+              "line": 25,
+              "end_line": 26
+            }
+          ],
+          "writes": [
+            "db:orders"
+          ]
+        },
+        {
+          "id": "hold",
+          "from": "paid",
+          "to": "on_hold",
+          "event": "hold",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/service.py",
+              "line": 29,
+              "end_line": 30
+            }
+          ],
+          "writes": [
+            "db:orders"
+          ]
+        },
+        {
+          "id": "ship",
+          "from": "paid",
+          "to": "shipped",
+          "event": "ship",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/service.py",
+              "line": 33,
+              "end_line": 35
+            }
+          ],
+          "writes": [
+            "db:orders"
+          ],
+          "can_fail": true,
+          "action": "courier.book(order)"
+        },
+        {
+          "id": "review_hold",
+          "from": "paid",
+          "to": "on_hold",
+          "event": "review",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/service.py",
+              "line": 38,
+              "end_line": 41
+            }
+          ],
+          "channel": "signal",
+          "guard": "order.total > 100",
+          "guard_expr": [
+            {
+              "var": "order.total",
+              "op": ">",
+              "value": 100
+            }
+          ]
+        },
+        {
+          "id": "force_ship",
+          "from": "draft",
+          "to": "shipped",
+          "event": "force_ship",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/orders/service.py",
+              "line": 44,
+              "end_line": 48
+            }
+          ],
+          "writes": [
+            "db:orders"
+          ],
+          "guard": "order.status == DRAFT"
+        }
+      ]
+    }
+  ]
+}

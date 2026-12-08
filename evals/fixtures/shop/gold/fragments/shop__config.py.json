@@ -1,0 +1,21 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/config.py",
+  "sha256": "19fb06b29dbdbcfe053740f24b394bb984f29da147f6a333e8782602923ef59b",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "config",
+  "machines": [],
+  "skipped": "settings only; no behaviour",
+  "secrets_seen": [
+    {
+      "kind": "API key",
+      "evidence": [
+        {
+          "file": "shop/config.py",
+          "line": 5
+        }
+      ]
+    }
+  ]
+}

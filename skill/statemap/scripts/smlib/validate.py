@@ -1,0 +1,248 @@
+"""Check fragments and verdicts: schema, references inside each machine, evidence lines, secrets.
+
+A fragment that fails here is refused by `build`, so a subagent's mistake is caught at
+the file it made, not three stages later.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+from typing import Any
+
+from .jsonschema_lite import validate as schema_validate
+from .util import SCHEMA_DIR, read_json
+
+_SCHEMAS: dict[str, dict] = {}
+
+# Values that look like real secrets. A fragment records where a secret is, never what it is.
+SECRET_PATTERNS = [
+    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{40,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{35}"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@'\"]+:[^/\s@'\"]{3,}@"),
+    re.compile(r"(?i)\b(?:AccountKey|SharedAccessKey|SharedAccessSignature)=[A-Za-z0-9+/=]{16,}"),
+    re.compile(r"(?i)\b\w*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth)\w*"
+               r"\s*[:=]\s*['\"][^'\"\s]{8,}['\"]"),
+]
+
+# Fields that hold hashes, not secrets.
+_HASH_FIELDS = {"sha256", "covers", "verdict_hashes", "file_hashes"}
+_TOKEN = re.compile(r"[A-Za-z0-9+/_=-]{32,}")
+
+
+def _entropy(s: str) -> float:
+    counts = {c: s.count(c) for c in set(s)}
+    return -sum(n / len(s) * math.log2(n / len(s)) for n in counts.values())
+
+
+def high_entropy(s: str) -> str | None:
+    """A long token of mixed letters and digits with more randomness than hex can carry."""
+    for tok in _TOKEN.findall(s):
+        if re.search(r"\d", tok) and re.search(r"[a-z]", tok) and re.search(r"[A-Z]", tok) and _entropy(tok) > 4.3:
+            return tok
+    return None
+
+
+PASS_PREFIXES = ("_lift/", "_security/")
+
+
+def _schema(name: str) -> dict:
+    if name not in _SCHEMAS:
+        _SCHEMAS[name] = read_json(SCHEMA_DIR / f"{name}.schema.json")
+    return _SCHEMAS[name]
+
+
+def _strings(node: Any):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            if k not in _HASH_FIELDS:
+                yield from _strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _strings(v)
+
+
+def secret_hits(node: Any) -> list[str]:
+    hits = []
+    for s in _strings(node):
+        for rx in SECRET_PATTERNS:
+            if rx.search(s):
+                hits.append(rx.pattern[:40])
+        if high_entropy(s):
+            hits.append("high-entropy token")
+    return hits
+
+
+def _evidence_errors(evs: list[dict], files: dict[str, dict], where: str) -> list[str]:
+    errors = []
+    for ev in evs or []:
+        info = files.get(ev["file"])
+        if info is None:
+            errors.append(f"{where}: evidence file {ev['file']!r} is not in the inventory")
+            continue
+        lines = info.get("lines")
+        if lines and ev["line"] > lines:
+            errors.append(f"{where}: evidence line {ev['line']} is past the end of {ev['file']} ({lines} lines)")
+        if ev.get("end_line") and ev["end_line"] < ev["line"]:
+            errors.append(f"{where}: end_line before line")
+    return errors
+
+
+def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[list[str], list[str]]:
+    """Return (errors, warnings) for one fragment. files maps path -> inventory entry."""
+    errors = schema_validate(frag, _schema("fragment"))
+    warnings: list[str] = []
+    if errors:
+        return errors, warnings
+    is_pass = frag["file"].startswith(PASS_PREFIXES)
+    if files is not None and not is_pass:
+        info = files.get(frag["file"])
+        if info is None:
+            errors.append(f"file {frag['file']!r} is not in the inventory")
+        elif frag.get("sha256") and info.get("sha256") != frag["sha256"]:
+            warnings.append("sha256 does not match the inventory: the file changed since extraction (stale)")
+        elif not frag.get("sha256"):
+            errors.append("sha256 is required for a file fragment")
+    if is_pass and files is not None:
+        for path, sha in (frag.get("covers") or {}).items():
+            info = files.get(path)
+            if info is None:
+                errors.append(f"covers names {path!r}, which is not in the inventory")
+            elif info.get("sha256") != sha:
+                warnings.append(f"covers: {path} changed since this pass ran (stale)")
+        if not frag.get("covers"):
+            warnings.append("pass fragment has no covers: it cannot go stale when its files change")
+    if frag.get("skipped") and frag["machines"]:
+        warnings.append("marked skipped but has machines")
+
+    seen_ids: set[str] = set()
+    for m in frag["machines"]:
+        where = f"machine {m['id']}"
+        if m["id"] in seen_ids:
+            errors.append(f"{where}: duplicate machine id in one fragment")
+        seen_ids.add(m["id"])
+        states = [s["id"] for s in m["states"]]
+        dupes = {s for s in states if states.count(s) > 1}
+        if dupes:
+            errors.append(f"{where}: duplicate state ids {sorted(dupes)}")
+        known = set(states)
+        for init in m.get("initial", []):
+            if init not in known:
+                errors.append(f"{where}: initial state {init!r} is not declared")
+        tids: set[str] = set()
+        for i, t in enumerate(m["transitions"]):
+            tw = f"{where} transition {t.get('id') or i}"
+            if t["from"] != "*" and t["from"] not in known:
+                errors.append(f"{tw}: from-state {t['from']!r} is not declared in this machine")
+            if t["to"] not in known:
+                errors.append(f"{tw}: to-state {t['to']!r} is not declared in this machine")
+            if t.get("failure_to") and t["failure_to"] not in known:
+                errors.append(f"{tw}: failure_to {t['failure_to']!r} is not declared")
+            if t.get("id"):
+                if t["id"] in tids:
+                    errors.append(f"{tw}: duplicate transition id")
+                tids.add(t["id"])
+            if not t["evidence"] and t["source"] != "inferred":
+                errors.append(f"{tw}: declared or observed transitions need evidence")
+            if files is not None:
+                errors.extend(_evidence_errors(t["evidence"], files, tw))
+        if files is not None:
+            for s in m["states"]:
+                errors.extend(_evidence_errors(s.get("evidence", []), files, f"{where} state {s['id']}"))
+    for a in frag.get("annotations", []):
+        if not re.match(r"^[A-Za-z0-9_.:/-]+[#@][A-Za-z0-9_.:>*-]+$", a["target"]):
+            errors.append(f"annotation target {a['target']!r} must be machine#transition or machine@state")
+            continue
+        errors.extend(annotation_errors(a))
+    for link in frag.get("links", []):
+        for end in (link["from"], link["to"]):
+            if not re.match(r"^[A-Za-z0-9_.:/-]+(?:[#@][A-Za-z0-9_.:>*-]+)?$", end):
+                errors.append(f"link end {end!r} must be machine, machine#transition or machine@state")
+    if files is not None:
+        for sec in frag.get("secrets_seen", []):
+            errors.extend(_evidence_errors(sec["evidence"], files, "secrets_seen"))
+    hits = secret_hits(frag)
+    if hits:
+        errors.append(f"fragment contains what looks like a secret value ({hits[0]}...): record its location in secrets_seen, never the value")
+    return errors, warnings
+
+
+def annotation_errors(a: dict[str, Any]) -> list[str]:
+    """Type-check an annotation's set and remove against the state or transition schema."""
+    root = _schema("fragment")
+    kind = "state" if "@" in a["target"] and "#" not in a["target"] else "transition"
+    props = root["$defs"][kind]["properties"]
+    errors: list[str] = []
+    if not a.get("set") and not a.get("remove"):
+        errors.append(f"annotation {a['target']}: needs set or remove")
+    for k, v in (a.get("set") or {}).items():
+        if k in ("id", "from", "to", "evidence") or k not in props:
+            errors.append(f"annotation {a['target']}: field {k!r} cannot be set on a {kind}")
+            continue
+        errors.extend(f"annotation {a['target']}: {e}" for e in schema_validate(v, props[k], root, f"set.{k}"))
+    for k in a.get("remove") or []:
+        if k in ("id", "from", "to", "event", "source", "confidence", "evidence", "kind") or k not in props:
+            errors.append(f"annotation {a['target']}: field {k!r} cannot be removed from a {kind}")
+    return errors
+
+
+def check_verdict(v: Any, finding_ids: set[str] | None = None) -> list[str]:
+    errors = schema_validate(v, _schema("verdict"))
+    if not errors and finding_ids is not None and v["finding"] not in finding_ids:
+        errors.append(f"finding {v['finding']} is not in the current model (stale verdict)")
+    if not errors and v["verdict"] == "confirmed" and not v.get("evidence"):
+        errors.append("a confirmed verdict needs evidence lines")
+    if secret_hits(v):
+        errors.append("verdict contains what looks like a secret value")
+    return errors
+
+
+def check_fix(rec: Any, finding_ids: set[str] | None = None) -> list[str]:
+    errors = schema_validate(rec, _schema("fix"))
+    if not errors and finding_ids is not None and rec["finding"] not in finding_ids:
+        errors.append(f"finding {rec['finding']} is not in the current model")
+    if not errors and rec["status"] == "needs_decision" and not rec.get("decision_needed"):
+        errors.append("needs_decision records must say what decision is needed")
+    if not errors and rec["status"] in ("fixed", "partial") and not rec.get("files_changed"):
+        errors.append("a fixed or partial record must list files_changed")
+    if secret_hits(rec):
+        errors.append("fix record contains what looks like a secret value")
+    return errors
+
+
+def inventory_files(out: Path) -> dict[str, dict] | None:
+    path = out / "inventory.json"
+    if not path.exists():
+        return None
+    return {f["path"]: f for f in read_json(path)["files"]}
+
+
+def validate_paths(out: Path, paths: list[Path]) -> tuple[int, list[str]]:
+    """Validate fragment files; returns (error count, report lines)."""
+    files = inventory_files(out)
+    report: list[str] = []
+    total = 0
+    for path in paths:
+        try:
+            frag = read_json(path)
+        except (OSError, ValueError) as exc:
+            report.append(f"FAIL {path}: cannot read JSON: {exc}")
+            total += 1
+            continue
+        errors, warnings = check_fragment(frag, files)
+        total += len(errors)
+        status = "FAIL" if errors else ("WARN" if warnings else "ok")
+        report.append(f"{status} {path}")
+        report.extend(f"  error: {e}" for e in errors)
+        report.extend(f"  warning: {w}" for w in warnings)
+    return total, report

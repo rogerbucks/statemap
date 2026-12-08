@@ -1,0 +1,128 @@
+{
+  "bundle_role": "style",
+  "about": "Presentation sidecar for the statemap report. Edit this, never the HTML. Colour carries meaning only; each colour below has a legend entry in the report.",
+  "font": "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif",
+  "mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+  "state_kinds": {
+    "initial": {
+      "fill": "#E1F5EE",
+      "stroke": "#0F6E56",
+      "text": "#04342C",
+      "label": "Initial"
+    },
+    "normal": {
+      "fill": "#F1EFE8",
+      "stroke": "#888780",
+      "text": "#2C2C2A",
+      "label": "Normal"
+    },
+    "wait": {
+      "fill": "#FAEEDA",
+      "stroke": "#854F0B",
+      "text": "#412402",
+      "label": "Waiting"
+    },
+    "terminal": {
+      "fill": "#D3D1C7",
+      "stroke": "#444441",
+      "text": "#2C2C2A",
+      "label": "Terminal"
+    },
+    "error": {
+      "fill": "#FCEBEB",
+      "stroke": "#A32D2D",
+      "text": "#501313",
+      "label": "Error"
+    }
+  },
+  "severity": {
+    "critical": {
+      "colour": "#A32D2D",
+      "label": "Critical"
+    },
+    "high": {
+      "colour": "#D85A30",
+      "label": "High"
+    },
+    "medium": {
+      "colour": "#BA7517",
+      "label": "Medium"
+    },
+    "low": {
+      "colour": "#378ADD",
+      "label": "Low"
+    },
+    "info": {
+      "colour": "#888780",
+      "label": "Info"
+    }
+  },
+  "status": {
+    "candidate": {
+      "colour": "#888780",
+      "label": "Not yet verified"
+    },
+    "confirmed": {
+      "colour": "#A32D2D",
+      "label": "Confirmed"
+    },
+    "uncertain": {
+      "colour": "#BA7517",
+      "label": "Uncertain"
+    },
+    "reopened": {
+      "colour": "#A32D2D",
+      "label": "Fix did not remove it"
+    },
+    "fixed": {
+      "colour": "#185FA5",
+      "label": "Fixed, awaiting re-check"
+    },
+    "rejected": {
+      "colour": "#3B6D11",
+      "label": "Rejected (false positive)"
+    },
+    "resolved": {
+      "colour": "#0F6E56",
+      "label": "Resolved since last run"
+    }
+  },
+  "categories": {
+    "missing-state": "Missing states",
+    "missing-link": "Missing links",
+    "paradox": "Paradoxes",
+    "error": "Error handling",
+    "security": "Security"
+  },
+  "layers": {
+    "architecture": {
+      "colour": "#534AB7",
+      "label": "Solution architecture"
+    },
+    "workflow": {
+      "colour": "#0F6E56",
+      "label": "Workflow"
+    },
+    "code": {
+      "colour": "#5F5E5A",
+      "label": "Code structure"
+    },
+    "security": {
+      "colour": "#993C1D",
+      "label": "Security"
+    }
+  },
+  "edges": {
+    "default": "#888780",
+    "inferred_dash": "5 4",
+    "entry": "#534AB7"
+  },
+  "diagram": {
+    "node_height": 34,
+    "rank_gap": 90,
+    "row_gap": 22,
+    "char_width": 7.2,
+    "max_states": 60,
+    "label_edges_up_to": 30
+  }
+}

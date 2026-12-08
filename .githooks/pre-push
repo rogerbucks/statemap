@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse the push unless the local gate passes.
+exec make check

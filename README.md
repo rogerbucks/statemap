@@ -1,0 +1,64 @@
+# statemap
+
+A Claude Code skill that reviews a codebase of any size by turning it into a **layered
+state machine** (solution architecture, workflow, code structure, security), then checks
+the machine for missing states, missing links, paradoxes, unhandled errors and security
+gaps. Every finding is verified against the code by a strong model, and confirmed
+findings become an action list and, on request, fixes.
+
+```
+inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
+   ─▶ build (stitch + architecture) ─▶ lift ─▶ security overlay
+   ─▶ analyse (23 checks) ─▶ verify (+ second opinion) ─▶ report + tasks ─▶ fix (on request)
+```
+
+- **Models read; scripts decide.** Subagents read one shard of files and write small JSON
+  fragments. Stitching, checking and rendering are deterministic Python (standard
+  library only), so the same fragments always give the same findings.
+- **Any size.** Files are hashed; a re-run re-reads only changed files. Large files are
+  split at function boundaries.
+- **Model by risk.** Files with sinks, auth or payment code go to a stronger model;
+  trivial files to a fast one. See `skill/statemap/references/model-routing.md`.
+- **Verified, not just flagged.** Each finding is a candidate until a verifier confirms
+  it against the code; critical ones get an independent second verifier.
+
+## Layout
+
+- `skill/statemap/`: the skill itself (what gets installed)
+  - `SKILL.md`: the workflow Claude follows
+  - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
+  - `schema/`: fragment, verdict and fix record schemas
+  - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
+- `evals/fixtures/shop/`: a small app with 23 planted defects and 8 negative controls,
+  plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
+- `tests/`: unit and end-to-end tests
+
+## Use
+
+```
+make install            # copy the skill to ~/.claude/skills/statemap (read-only copy)
+```
+
+Then ask Claude Code to "review <repo> as a state machine". To drive it by hand:
+
+```
+S="python3 skill/statemap/scripts/statemap.py --out /tmp/review"
+$S init ~/code/some-repo
+$S inventory && $S shard && $S plan
+```
+
+## Develop
+
+```
+make hooks    # once: pre-push runs the gate
+make check    # ruff, tests, and the fixture eval
+make gold     # after editing fixture code: refresh gold fragment hashes
+```
+
+No cloud CI: `main` takes only changes whose `make check` passes locally.
+
+## Status
+
+The deterministic pipeline is tested end to end on the fixture's gold fragments. The
+model stages (extract, audit, lift, security, verify, fix) are specified by their briefs
+but have **not yet had a live run on a real repo**.

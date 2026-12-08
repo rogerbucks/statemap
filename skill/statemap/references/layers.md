@@ -1,0 +1,69 @@
+# The four layers
+
+statemap models a codebase as state machines at four altitudes. Each machine belongs to
+one layer; links tie the layers together so they can be checked against each other.
+
+```
+architecture   components and their lifecycles; the system graph (built for you)
+     │ refines
+workflow       business entities and processes: Order, Invoice, Signup
+     │ implements
+code           functions, handlers, jobs: the moves the code actually makes
+     ┆ guards (overlay)
+security       sessions, privileges, trust zones, untrusted data, sinks
+```
+
+## Solution architecture
+
+- **What it holds:** deployable units and how they talk. One generated machine,
+  `architecture:system`, has a state per component plus `outside`, and a transition per
+  entry point and per event that crosses components. Extractors may add component
+  lifecycle machines (boot, ready, degraded, stopped) where the code manages them.
+- **What it catches:** components nothing triggers, events crossing components with no
+  consumer, lifecycles with no failure or shutdown state.
+
+## Workflow
+
+- **What it holds:** the lifecycle of each business entity or process, from both its
+  **declaration** (an enum, status column, transition table, state-machine config) and
+  its **observations** (code that changes the status).
+- **What it catches:** states nobody reaches, states nobody leaves, declared moves no code
+  makes, code moves no declaration allows, two handlers that move the same entity to
+  different places on the same event.
+
+## Code structure
+
+- **What it holds:** the meaningful states of functions, handlers and jobs: received,
+  validated, saved, failed, waiting. Failure paths, retries, shared writes and concurrency.
+- **What it catches:** failures nothing handles, retries that repeat side effects, loops
+  with no exit, waits with no timeout, unlocked writes to shared resources.
+
+## Security (an overlay)
+
+- **What it holds:** sessions and privilege (anonymous, user, admin), trust zones, the
+  checks each transition makes (`auth`), where untrusted data enters (`untrusted_input`),
+  where it is cleaned (`sanitises`) and where it is used dangerously (`sink`). Security
+  facts mostly sit on transitions of the other layers; the security pass adds them with
+  annotations, and adds session or privilege machines of its own.
+- **What it catches:** routes into protected states with no auth check on the way, moves
+  that raise privilege without checking enough, boundaries crossed without a guard,
+  untrusted data reaching a sink with no sanitiser on the path, secrets written in code.
+
+## How the layers are linked
+
+- **refines**: a state of a higher machine is expanded by a lower machine
+  (`Order@paid` refines to `charge_job`).
+- **implements**: a code transition carries out a workflow transition.
+- **guards**: a security check protects a transition or state.
+- **Shared ids**: a workflow machine is one id across every file that touches it; its
+  declared and observed transitions merge by transition id. A move observed with no
+  matching declared id is a cross-layer disagreement.
+- **Events**: an `emits` in one machine joins a transition with the same channel and event
+  in another. This is how data and control flow is followed across files and components.
+
+## Choosing the layer when it is unclear
+
+- It has a business name and a status a person would recognise: **workflow**.
+- It is about who may do what or where data came from: **security**.
+- It is a process or service starting, serving and stopping: **architecture**.
+- Anything else with branches, waits or failure paths: **code**.

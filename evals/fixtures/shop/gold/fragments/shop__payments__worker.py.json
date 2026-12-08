@@ -1,0 +1,171 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/payments/worker.py",
+  "sha256": "52c4fea33f2004801f9e6c060a9943265d0f5ee0e9aa2452416641b8d5c607b8",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "payments",
+  "machines": [
+    {
+      "id": "shop.payments:charge_job",
+      "layer": "code",
+      "kind": "job",
+      "initial": [
+        "idle"
+      ],
+      "states": [
+        {
+          "id": "idle",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 6
+            }
+          ]
+        },
+        {
+          "id": "charging",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "charged",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 11
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 14
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "receive",
+          "from": "idle",
+          "to": "charging",
+          "event": "payment.requested",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 6,
+              "end_line": 7
+            }
+          ],
+          "channel": "queue"
+        },
+        {
+          "id": "charge",
+          "from": "charging",
+          "to": "charged",
+          "event": "charge",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 8,
+              "end_line": 13
+            }
+          ],
+          "retries": true,
+          "idempotent": false,
+          "can_fail": true,
+          "action": "gateway.charge"
+        },
+        {
+          "id": "publish",
+          "from": "charged",
+          "to": "done",
+          "event": "publish",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 14
+            }
+          ],
+          "emits": [
+            {
+              "event": "payment.succeeded",
+              "channel": "queue"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shop.payments:on_reserved",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "waiting"
+      ],
+      "states": [
+        {
+          "id": "waiting",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 17
+            }
+          ]
+        },
+        {
+          "id": "refunded",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 19
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "reserved",
+          "from": "waiting",
+          "to": "refunded",
+          "event": "inventory.reserved",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/payments/worker.py",
+              "line": 17,
+              "end_line": 19
+            }
+          ],
+          "channel": "queue",
+          "emits": [
+            {
+              "event": "payment.refunded",
+              "channel": "queue"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

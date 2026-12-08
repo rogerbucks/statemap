@@ -1,0 +1,502 @@
+"""Command line for the statemap pipeline. Run `statemap.py --help`."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .checks import CHECKS, analyse
+from .inventory import extractable, fragment_state, run_inventory
+from .model import build
+from .render import render
+from .shard import (
+    brief_audit,
+    brief_extract,
+    brief_fix,
+    brief_pass,
+    brief_verify,
+    dispatch_plan,
+    print_shards,
+    run_shard,
+    verify_batches,
+    wave_shards,
+)
+from .util import (
+    DEFAULT_CONFIG,
+    StatemapError,
+    bundle_paths,
+    load_config,
+    out_dir,
+    read_json,
+    warn,
+    write_json,
+)
+from .validate import check_fix, check_verdict, validate_paths
+
+
+def cmd_init(args, out: Path) -> int:
+    repo = Path(args.repo).expanduser().resolve()
+    if not repo.is_dir():
+        raise StatemapError(f"{repo} is not a folder")
+    cfg_path = out / "config.json"
+    if cfg_path.exists() and not args.force:
+        raise StatemapError(f"{cfg_path} exists; pass --force to overwrite it")
+    if cfg_path.exists():
+        # --force re-points an existing review (for example at a fix worktree) and keeps its settings.
+        cfg = read_json(cfg_path)
+        cfg["repo"] = str(repo)
+        if args.name:
+            cfg["name"] = args.name
+    else:
+        cfg = dict(DEFAULT_CONFIG)
+        cfg.update(repo=str(repo), name=args.name or repo.name)
+    write_json(cfg_path, cfg)
+    try:
+        out.relative_to(repo)
+        print(f"note: the output folder is inside the repo; add `{out.relative_to(repo)}/` to its .gitignore", file=sys.stderr)
+    except ValueError:
+        pass
+    print(f"initialised {out} for {repo} (bundle name {cfg['name']})")
+    return 0
+
+
+def cmd_inventory(args, out: Path) -> int:
+    cfg = load_config(out)
+    inv = run_inventory(out, cfg)
+    status = Counter(f["status"] for f in inv["files"])
+    langs = Counter(f["language"] for f in extractable(inv))
+    print(f"{len(inv['files'])} files: " + ", ".join(f"{v} {k}" for k, v in sorted(status.items())))
+    print("languages: " + ", ".join(f"{k} {v}" for k, v in langs.most_common()))
+    if inv["deleted"]:
+        print(f"{len(inv['deleted'])} files deleted since last run; their fragments were removed")
+    gen = [f["path"] for f in inv["files"] if f["status"] == "generated"]
+    if gen:
+        # A generated-file marker is just text in the file: say which files it kept out, so a person can check.
+        print(f"{len(gen)} file(s) skipped as generated (header marker); check none is hand-written code:")
+        for p in gen[:25]:
+            print(f"  {p}")
+        if len(gen) > 25:
+            print(f"  ... and {len(gen) - 25} more (see inventory.json)")
+    return 0
+
+
+def cmd_shard(args, out: Path) -> int:
+    cfg = load_config(out)
+    data = run_shard(out, cfg, redo_all=args.all)
+    print_shards(data)
+    return 0
+
+
+def cmd_brief(args, out: Path) -> int:
+    cfg = load_config(out)
+    if args.kind == "extract" and re.fullmatch(r"[Ww]\d+", args.target):
+        for sid in wave_shards(out, args.target.upper()):
+            print(brief_extract(out, cfg, sid))
+        return 0
+    if args.kind == "extract":
+        path = brief_extract(out, cfg, args.target)
+    elif args.kind in ("lift", "security"):
+        path = brief_pass(out, cfg, args.kind, args.target)
+    elif args.kind == "audit":
+        path = brief_audit(out, cfg, int(args.target))
+    elif args.kind == "fix":
+        path = brief_fix(out, cfg, int(args.target), args.workdir, args.run_tests)
+    else:
+        path = brief_verify(out, cfg, int(args.target), second=args.second)
+    print(path)
+    return 0
+
+
+def cmd_validate(args, out: Path) -> int:
+    if args.verdicts or args.fixes:
+        cfg = load_config(out)
+        src = bundle_paths(out, cfg["name"])["source"]
+        ids = {f["id"] for f in read_json(src).get("findings", [])} if src.exists() else None
+        folder, checker = ("fixes", check_fix) if args.fixes else ("verdicts", check_verdict)
+        bad = 0
+        for path in sorted((out / folder).glob("*.json")):
+            try:
+                errors = checker(read_json(path), ids)
+            except ValueError as exc:
+                errors = [f"cannot read JSON: {exc}"]
+            bad += len(errors)
+            print(("FAIL " if errors else "ok ") + str(path))
+            for e in errors:
+                print(f"  error: {e}")
+        return 1 if bad else 0
+    paths = [Path(p) for p in args.paths] or sorted((out / "fragments").glob("*.json"))
+    if not paths:
+        print("no fragments to validate")
+        return 0
+    errors, report = validate_paths(out, paths)
+    print("\n".join(report))
+    print(f"{len(paths)} fragment(s), {errors} error(s)", file=sys.stderr)
+    return 1 if errors else 0
+
+
+def _save(out: Path, cfg: dict[str, Any], model: dict[str, Any]) -> Path:
+    path = bundle_paths(out, cfg["name"])["source"]
+    write_json(path, model)
+    return path
+
+
+def _load(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    path = bundle_paths(out, cfg["name"])["source"]
+    if not path.exists():
+        raise StatemapError("no model: run `statemap build` first")
+    return read_json(path)
+
+
+def cmd_build(args, out: Path) -> int:
+    cfg = load_config(out)
+    model = build(out, cfg)
+    path = _save(out, cfg, model)
+    layers = Counter(m["layer"] for m in model["machines"])
+    print(f"built {path.name}: {len(model['machines'])} machines (" + ", ".join(f"{k} {v}" for k, v in sorted(layers.items()))
+          + f"), {len(model['events'])} events, {len(model['problems'])} problem(s)")
+    return 0
+
+
+def cmd_analyse(args, out: Path) -> int:
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    only = set(args.only.split(",")) if args.only else None
+    counts = analyse(model, only)
+    _save(out, cfg, model)
+    sev = Counter(f["severity"] for f in model["findings"] if f["status"] in ("candidate", "confirmed", "uncertain"))
+    print(f"{len(model['findings'])} findings (" + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) + "); open by severity: "
+          + ", ".join(f"{sev[s]} {s}" for s in ("critical", "high", "medium", "low", "info") if sev[s]))
+    batches = verify_batches(model)
+    if batches:
+        print(f"{len(batches)} verify batch(es): `statemap brief verify 1` .. `{len(batches)}`")
+    return 0
+
+
+def _archive(path: Path) -> None:
+    """Move an applied record into applied/ so a later run does not apply it again."""
+    dest_dir = path.parent / "applied"
+    dest_dir.mkdir(exist_ok=True)
+    dest = dest_dir / path.name
+    n = 1
+    while dest.exists():
+        dest = dest_dir / f"{path.stem}.{n}{path.suffix}"
+        n += 1
+    path.rename(dest)
+
+
+LOCKED_STATUSES = ("fixed", "reopened", "resolved")
+
+
+def _finding_files(f: dict[str, Any]) -> set[str]:
+    return {e["file"] for e in (f.get("evidence") or []) + (f.get("verdict_evidence") or []) if e.get("file")}
+
+
+def cmd_verdicts(args, out: Path) -> int:
+    """Apply new verdict files, then move them to verdicts/applied/.
+
+    Each finding keeps its verdict records keyed by file stem (F-x, F-x.2), so a second
+    opinion that arrives on a later run is still weighed with the first. Where the rulings
+    disagree the finding becomes uncertain. A verdict never overrides fixed, reopened or
+    resolved: those follow the fix loop. Records carry the hashes of the files they judged,
+    so `analyse` can drop them when the code changes.
+    """
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    hashes = model.get("file_hashes", {})
+    index = {f["id"]: f for f in model.get("findings", [])}
+    new: dict[str, dict[str, dict[str, Any]]] = {}
+    refused = skipped = 0
+    vdir = out / "verdicts"
+    for path in sorted(vdir.glob("*.json")) if vdir.exists() else []:
+        try:
+            v = read_json(path)
+        except ValueError as exc:
+            warn(f"{path.name}: unreadable ({exc})")
+            refused += 1
+            continue
+        errors = check_verdict(v, set(index))
+        if errors:
+            warn(f"{path.name}: {errors[0]}")
+            refused += 1
+            continue
+        if index[v["finding"]].get("status") in LOCKED_STATUSES:
+            warn(f"{path.name}: {v['finding']} is {index[v['finding']]['status']}; verdict not applied")
+            skipped += 1
+            _archive(path)
+            continue
+        new.setdefault(v["finding"], {})[path.stem] = v
+        _archive(path)
+    disagreements = 0
+    order = ["critical", "high", "medium", "low", "info"]
+    for fid, fresh in new.items():
+        f = index[fid]
+        records = dict(f.get("verdict_records") or {})
+        records.update(fresh)
+        f["verdict_records"] = records
+        vs = [records[k] for k in sorted(records)]
+        rulings = {v["verdict"] for v in vs}
+        if len(rulings) > 1:
+            disagreements += 1
+            f["status"] = "uncertain"
+            f["verdict_reason"] = "Verifiers disagree. " + " / ".join(
+                f"{v.get('verifier', 'verifier')}: {v['verdict']}: {v['reason']}" for v in vs)
+        else:
+            f["status"] = vs[0]["verdict"]
+            f["verdict_reason"] = " / ".join(v["reason"] for v in vs)
+        f["verifier"] = ", ".join(v.get("verifier", "?") for v in vs)
+        evs = [e for v in vs for e in v.get("evidence", [])]
+        if evs:
+            f["verdict_evidence"] = evs
+        sevs = [v["severity"] for v in vs if v.get("severity") and v["verdict"] == "confirmed"]
+        f.pop("verdict_severity", None)
+        if sevs:
+            f["verdict_severity"] = min(sevs, key=order.index)
+            f["severity"] = f["verdict_severity"]
+        f["verdict_hashes"] = {p: hashes[p] for p in sorted(_finding_files(f)) if p in hashes}
+    _save(out, cfg, model)
+    print(f"applied verdicts to {len(new)} finding(s), {disagreements} disagreement(s) marked uncertain, "
+          f"{skipped} skipped (finding in the fix loop), refused {refused}")
+    return 1 if refused else 0
+
+
+def cmd_fixes(args, out: Path) -> int:
+    """Apply new fix records, then move them to fixes/applied/. A fixed finding stays open until a re-run shows it gone."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    index = {f["id"]: f for f in model.get("findings", [])}
+    applied = refused = 0
+    fdir = out / "fixes"
+    for path in sorted(fdir.glob("*.json")) if fdir.exists() else []:
+        try:
+            rec = read_json(path)
+        except ValueError as exc:
+            warn(f"{path.name}: unreadable ({exc})")
+            refused += 1
+            continue
+        errors = check_fix(rec, set(index))
+        if errors:
+            warn(f"{path.name}: {errors[0]}")
+            refused += 1
+            continue
+        f = index[rec["finding"]]
+        f["fix"] = rec
+        if rec["status"] == "fixed":
+            f["status"] = "fixed"
+        applied += 1
+        _archive(path)
+    _save(out, cfg, model)
+    print(f"applied {applied} fix record(s), refused {refused}. Re-run inventory, extraction of changed files, "
+          "build and analyse to confirm each fix removed its finding.")
+    return 1 if refused else 0
+
+
+def cmd_tasks(args, out: Path) -> int:
+    """Write <name>.tasks.md: the confirmed and uncertain findings as an action list."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    order = ["critical", "high", "medium", "low", "info"]
+    rows = [f for f in model.get("findings", []) if f.get("status") in ("confirmed", "uncertain", "reopened", "fixed")]
+    rows.sort(key=lambda f: (f["status"] != "reopened", order.index(f["severity"]), f["id"]))
+    paths = bundle_paths(out, cfg["name"])
+    lines = [
+        "---", f"bundle: {cfg['name']}", "bundle_role: tasks", "---", "",
+        f"<!-- Generated by statemap from {paths['source'].name}. Do not hand-edit: run `statemap tasks`. -->", "",
+        f"# {cfg['name']}: actions from the state machine review", "",
+    ]
+    if not rows:
+        lines.append("No confirmed or uncertain findings.")
+    for f in rows:
+        evs = f.get("verdict_evidence") or f.get("evidence") or []
+        where = ", ".join(f"{e['file']}:{e['line']}" for e in evs[:3]) or "no evidence line"
+        box = "x" if f["status"] == "fixed" else " "
+        lines.append(f"- [{box}] **{f['severity']} · {f['check']}** ({f['status']}, {f['id']}): {f['message']}")
+        lines.append(f"  - Where: {where}")
+        if f.get("suggestion"):
+            lines.append(f"  - Fix: {f['suggestion']}")
+        if f.get("verdict_reason"):
+            lines.append(f"  - Verifier: {f['verdict_reason']}")
+        if f.get("fix"):
+            lines.append(f"  - Fix record: {f['fix']['status']}: {f['fix']['summary']}")
+            if f["fix"].get("decision_needed"):
+                lines.append(f"  - Decision needed: {f['fix']['decision_needed']}")
+            if f["fix"].get("follow_up"):
+                lines.append(f"  - Follow-up: {f['fix']['follow_up']}")
+    path = paths["tasks"]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(path)
+    return 0
+
+
+def cmd_plan(args, out: Path) -> int:
+    cfg = load_config(out)
+    lines = dispatch_plan(out, cfg)
+    print("\n".join(lines) if lines else "nothing left to dispatch; run `statemap status`")
+    print("model tiers: " + ", ".join(f"{k}={v}" for k, v in cfg["models"].items()), file=sys.stderr)
+    return 0
+
+
+def cmd_render(args, out: Path) -> int:
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    path = render(model, out, args.link_template or cfg["link_template"])
+    print(path)
+    return 0
+
+
+def cmd_finish(args, out: Path) -> int:
+    for fn in (cmd_build, cmd_analyse):
+        fn(args, out)
+    if (out / "verdicts").exists():
+        cmd_verdicts(args, out)
+    if (out / "fixes").exists():
+        cmd_fixes(args, out)
+    cmd_tasks(args, out)
+    return cmd_render(args, out)
+
+
+def cmd_status(args, out: Path) -> int:
+    cfg = load_config(out)
+    print(f"repo {cfg['repo']} · bundle {cfg['name']} · out {out}")
+    inv_path = out / "inventory.json"
+    if not inv_path.exists():
+        print("next: statemap inventory")
+        return 0
+    inv = read_json(inv_path)
+    files = extractable(inv)
+    states = Counter(fragment_state(out, f) for f in files)
+    print(f"files to model: {len(files)} · fragments done {states['done']}, stale {states['stale']}, missing {states['missing']}")
+    src = bundle_paths(out, cfg["name"])["source"]
+    if src.exists():
+        model = read_json(src)
+        st = Counter(f.get("status", "candidate") for f in model.get("findings", []))
+        print(f"model: {len(model['machines'])} machines · findings: " + (", ".join(f"{v} {k}" for k, v in sorted(st.items())) or "none"))
+        print(f"verify batches left: {len(verify_batches(model))}")
+    if states["missing"] or states["stale"]:
+        print("next: statemap shard, then extraction briefs")
+    elif not src.exists():
+        print("next: statemap build")
+    return 0
+
+
+def cmd_machines(args, out: Path) -> int:
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    for m in model["machines"]:
+        print(f"{m['id']:<50} {m['layer']:<12} {m['kind']:<10} {len(m['states']):>3} states {len(m['transitions']):>3} transitions")
+    return 0
+
+
+def cmd_checks(args, out: Path) -> int:
+    for check_id, cat, _fn in CHECKS:
+        print(f"{check_id:<30} {cat}")
+    print("details and examples: references/checks.md", file=sys.stderr)
+    return 0
+
+
+def cmd_eval(args, out: Path) -> int:
+    """Score findings against an expected.json of planted defects."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    expected = read_json(Path(args.expected))
+    findings = [f for f in model.get("findings", []) if f.get("status") != "rejected"]
+
+    def matches(f: dict[str, Any], exp: dict[str, Any]) -> bool:
+        """Loose on names, because live extractors choose their own machine and transition ids."""
+        if f["check"] not in exp["check"].split("|"):
+            return False
+        mid = (f.get("machine") or "").lower()
+        if exp.get("machine") and f.get("machine") != exp["machine"]:
+            return False
+        if exp.get("machine_contains") and not any(k.lower() in mid for k in exp["machine_contains"].split("|")):
+            return False
+        text = ((f.get("subject") or "") + " " + f.get("message", "")).lower()
+        if exp.get("subject_contains") and not any(k.lower() in text for k in exp["subject_contains"].split("|")):
+            return False
+        return True
+
+    hit = 0
+    used: set[str] = set()
+    for exp in expected.get("must_find", []):
+        found = [f for f in findings if matches(f, exp)]
+        if found:
+            hit += 1
+            used.update(f["id"] for f in found)
+            print(f"found   {exp['check']} {exp.get('machine', '')} {exp.get('subject_contains', '')}")
+        else:
+            print(f"MISSED  {exp['check']} {exp.get('machine', '')} {exp.get('subject_contains', '')}  ({exp.get('why', '')})")
+    false_pos = 0
+    for exp in expected.get("must_not_find", []):
+        bad = [f for f in findings if matches(f, exp)]
+        if bad:
+            false_pos += 1
+            print(f"FALSE+  {exp['check']} {exp.get('machine', '')} {exp.get('subject_contains', '')}  ({exp.get('why', '')})")
+    total = len(expected.get("must_find", []))
+    extra = [f for f in findings if f["id"] not in used]
+    recall = hit / total if total else 1.0
+    print(f"recall {hit}/{total} = {recall:.2f} · false positives on controls {false_pos} · other findings {len(extra)}")
+    return 0 if recall >= args.min_recall and false_pos == 0 else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="statemap", description="Layered state machine review of a codebase.")
+    p.add_argument("--out", help="output folder (default $STATEMAP_OUT or ./.statemap)")
+    p.add_argument("--version", action="version", version=f"statemap {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("init", help="start a review of REPO")
+    s.add_argument("repo")
+    s.add_argument("--name", help="bundle name (default: the repo folder name)")
+    s.add_argument("--force", action="store_true")
+    sub.add_parser("inventory", help="stage 1: list, hash and index the repo's files")
+    s = sub.add_parser("shard", help="stage 1: pack files needing extraction into shards")
+    s.add_argument("--all", action="store_true", help="re-extract every file, not only new or changed ones")
+    s = sub.add_parser("brief", help="write the brief a subagent follows for one shard, component or batch")
+    s.add_argument("kind", choices=["extract", "audit", "lift", "security", "verify", "fix"])
+    s.add_argument("target", help="shard id (S01), wave (W1: every shard in it), component name, or batch number")
+    s.add_argument("--second", action="store_true", help="verify: brief for the independent second verifier")
+    s.add_argument("--workdir", help="fix: the branch or worktree the fixer works in")
+    s.add_argument("--run-tests", action="store_true",
+                   help="fix: the user agreed the repo's own tests may run here (or it is a sandbox)")
+    s = sub.add_parser("validate", help="check fragments (default all) or verdicts")
+    s.add_argument("paths", nargs="*")
+    s.add_argument("--verdicts", action="store_true")
+    s.add_argument("--fixes", action="store_true")
+    sub.add_parser("build", help="stages 3-4: stitch fragments and lift the architecture layer")
+    s = sub.add_parser("analyse", help="stage 6: run the checks")
+    s.add_argument("--only", help="comma-separated check ids")
+    sub.add_parser("verdicts", help="stage 6: apply verifier verdicts to findings")
+    s = sub.add_parser("render", help="stage 7: write the HTML report")
+    s.add_argument("--link-template", help="evidence link, e.g. vscode://file/{abs}:{line}")
+    s = sub.add_parser("finish", help="build, analyse, apply verdicts and render in one go")
+    s.add_argument("--only", help="comma-separated check ids")
+    s.add_argument("--link-template")
+    sub.add_parser("status", help="where the review stands and what to run next")
+    sub.add_parser("plan", help="every subagent job still to run, with its model tier")
+    sub.add_parser("fixes", help="stage 8: apply fix records to findings")
+    sub.add_parser("tasks", help="write the action list of confirmed findings")
+    sub.add_parser("machines", help="list machines in the model")
+    sub.add_parser("checks", help="list the checks")
+    s = sub.add_parser("eval", help="score findings against an expected.json")
+    s.add_argument("expected")
+    s.add_argument("--min-recall", type=float, default=1.0)
+    args = p.parse_args(argv)
+    if not hasattr(args, "only"):
+        args.only = None
+    if not hasattr(args, "link_template"):
+        args.link_template = None
+    for flag in ("verdicts", "fixes", "second"):
+        if not hasattr(args, flag):
+            setattr(args, flag, False)
+    if not hasattr(args, "workdir"):
+        args.workdir = None
+    out = out_dir(args.out)
+    handler = globals()[f"cmd_{args.cmd}"]
+    try:
+        return handler(args, out)
+    except StatemapError as exc:
+        print(f"statemap: {exc}", file=sys.stderr)
+        return 2

@@ -1,0 +1,527 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.fragment/1",
+  "title": "statemap fragment: the state machines one source file (or one lift/security pass) contributes",
+  "type": "object",
+  "required": [
+    "schema",
+    "file",
+    "machines"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "statemap.fragment/1"
+      ]
+    },
+    "file": {
+      "type": "string",
+      "description": "Repo-relative path, or _lift/<module> or _security/<module> for a pass fragment"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "language": {
+      "type": "string"
+    },
+    "extractor": {
+      "type": "string",
+      "description": "Who wrote it: model id or tool name"
+    },
+    "component": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]+$",
+      "description": "Architecture component this file belongs to: one name, copied from the brief"
+    },
+    "machines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/machine"
+      }
+    },
+    "annotations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/annotation"
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/link"
+      }
+    },
+    "refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ref"
+      }
+    },
+    "secrets_seen": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/secret"
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "skipped": {
+      "type": "string",
+      "description": "Reason the file holds no behaviour worth modelling"
+    },
+    "covers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "description": "Pass fragments only: {repo path: sha256} of every source file the pass read. A pass whose files changed is stale and is not applied."
+    }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": [
+        "file",
+        "line"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "evidence_list": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "machine": {
+      "type": "object",
+      "required": [
+        "id",
+        "layer",
+        "kind",
+        "states",
+        "transitions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/-]+$"
+        },
+        "layer": {
+          "type": "string",
+          "enum": [
+            "architecture",
+            "workflow",
+            "code",
+            "security"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "component",
+            "entity",
+            "workflow",
+            "function",
+            "session",
+            "job",
+            "saga",
+            "protocol",
+            "ui",
+            "other"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "component": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+$"
+        },
+        "initial": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "long_lived": {
+          "type": "boolean",
+          "description": "True when the machine is not expected to finish (a server loop, a session)"
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/state"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/transition"
+          }
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "initial",
+            "terminal",
+            "error",
+            "wait"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "declared": {
+          "type": "boolean",
+          "description": "True when the state comes from a declaration (enum, status column, transition table)"
+        },
+        "trust": {
+          "type": "string",
+          "description": "Trust zone the system is in while in this state"
+        },
+        "privilege": {
+          "type": "string",
+          "description": "Privilege held in this state"
+        },
+        "requires": {
+          "type": "string",
+          "description": "Privilege needed to be in this state"
+        },
+        "has_timeout": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    },
+    "emit": {
+      "type": "object",
+      "required": [
+        "event"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "channel": {
+          "$ref": "#/$defs/channel"
+        }
+      }
+    },
+    "channel": {
+      "type": "string",
+      "enum": [
+        "internal",
+        "call",
+        "http",
+        "queue",
+        "signal",
+        "cron",
+        "cli",
+        "ui",
+        "db",
+        "external"
+      ]
+    },
+    "guard_term": {
+      "type": "object",
+      "required": [
+        "var",
+        "op",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "var": {
+          "type": "string"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "==",
+            "!=",
+            "<",
+            "<=",
+            ">",
+            ">=",
+            "in",
+            "not in"
+          ]
+        },
+        "value": {}
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "event",
+        "source",
+        "confidence",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "channel": {
+          "$ref": "#/$defs/channel"
+        },
+        "guard": {
+          "type": "string",
+          "description": "The guard as written in the code"
+        },
+        "guard_expr": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/guard_term"
+          },
+          "description": "The guard as an AND of simple terms, when it can be put that way"
+        },
+        "auth": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Privileges or checks the transition enforces"
+        },
+        "action": {
+          "type": "string"
+        },
+        "emits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/emit"
+          }
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "declared",
+            "observed",
+            "inferred"
+          ]
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "entry": {
+          "type": "boolean",
+          "description": "Reachable from outside the system (route, CLI, cron, UI, consumer of an external queue)"
+        },
+        "can_fail": {
+          "type": "boolean"
+        },
+        "failure_to": {
+          "type": "string",
+          "description": "State the machine goes to when this transition fails"
+        },
+        "retries": {
+          "type": "boolean"
+        },
+        "idempotent": {
+          "type": "boolean"
+        },
+        "writes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Shared resources written (table, file, cache key, global)"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "concurrent": {
+          "type": "boolean"
+        },
+        "untrusted_input": {
+          "type": "boolean"
+        },
+        "sink": {
+          "type": "string",
+          "enum": [
+            "sql",
+            "shell",
+            "html",
+            "file",
+            "deserialise",
+            "redirect",
+            "eval",
+            "log",
+            "network",
+            "other"
+          ]
+        },
+        "sanitised": {
+          "type": "boolean"
+        },
+        "sanitises": {
+          "type": "boolean"
+        },
+        "crosses_boundary": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    },
+    "annotation": {
+      "type": "object",
+      "required": [
+        "target"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "machine#transition-id or machine@state-id"
+        },
+        "set": {
+          "type": "object",
+          "description": "Fields to set; each value replaces the old one and must match the field's type in the schema"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        },
+        "remove": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fields to delete from the target"
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": [
+        "type",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "refines",
+            "implements",
+            "guards"
+          ]
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    },
+    "ref": {
+      "type": "object",
+      "required": [
+        "symbol",
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "symbol": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "call",
+            "import",
+            "route",
+            "event",
+            "table",
+            "config"
+          ]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    },
+    "secret": {
+      "type": "object",
+      "required": [
+        "kind",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence_list"
+        }
+      }
+    }
+  }
+}

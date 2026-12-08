@@ -1,0 +1,90 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "shop/shipping/tracker.py",
+  "sha256": "a1e03b2cbee4dbf1e39756365d2b5b778c7ace71e6b0f7f7684b817df665b64c",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "shipping",
+  "machines": [
+    {
+      "id": "shop.shipping:tracker",
+      "layer": "code",
+      "kind": "job",
+      "initial": [
+        "polling"
+      ],
+      "states": [
+        {
+          "id": "polling",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "shop/shipping/tracker.py",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "waiting",
+          "kind": "wait",
+          "evidence": [
+            {
+              "file": "shop/shipping/tracker.py",
+              "line": 12
+            }
+          ]
+        },
+        {
+          "id": "delivered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "shop/shipping/tracker.py",
+              "line": 15
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "in_transit",
+          "from": "polling",
+          "to": "waiting",
+          "event": "in_transit",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/shipping/tracker.py",
+              "line": 11,
+              "end_line": 12
+            }
+          ],
+          "guard": "status == \"in_transit\"",
+          "guard_expr": [
+            {
+              "var": "status",
+              "op": "==",
+              "value": "in_transit"
+            }
+          ]
+        },
+        {
+          "id": "poll_again",
+          "from": "waiting",
+          "to": "polling",
+          "event": "timer",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/shipping/tracker.py",
+              "line": 13,
+              "end_line": 14
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
