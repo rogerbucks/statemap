@@ -17,7 +17,7 @@ from .util import bundle_paths, now_iso, read_json, warn
 from .validate import PASS_PREFIXES, annotation_errors, check_fragment, inventory_files
 
 KIND_STRENGTH = ["normal", "wait", "initial", "error", "terminal"]
-CROSS_CHANNELS = {"call", "http", "queue", "signal", "db"}
+CROSS_CHANNELS = {"call", "http", "queue", "signal", "db", "handoff"}
 ENTRY_CHANNELS = {"http", "cli", "cron", "ui", "external"}
 
 STATE_FIELDS = {"label", "declared", "trust", "privilege", "requires", "has_timeout", "kind"}

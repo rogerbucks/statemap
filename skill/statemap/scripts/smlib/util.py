@@ -24,6 +24,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "shard_tokens": 40000,
     "max_parallel": 6,
     "large_file_lines": 2000,
+    # off: code only; include: code and documents (Markdown, BPMN, Mermaid...); only: documents only.
+    "documents": "off",
     "chunk_lines": 600,
     "ignore": [],
     "components": {},

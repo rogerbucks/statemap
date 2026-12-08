@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .util import fragment_name, now_iso, read_json, sha256_file, warn, write_json
+from .util import StatemapError, fragment_name, now_iso, read_json, sha256_file, warn, write_json
 
 LANGUAGES = {
     ".py": "python", ".pyi": "python",
@@ -28,6 +28,17 @@ LANGUAGES = {
     ".sql": "sql", ".proto": "protobuf", ".graphql": "graphql", ".gql": "graphql",
     ".tf": "terraform", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml",
 }
+
+# Documents and process files, read only in documents mode (config `documents`: include or only).
+DOC_LANGUAGES = {
+    ".md": "markdown", ".markdown": "markdown", ".mdx": "markdown", ".rst": "rst", ".adoc": "asciidoc",
+    ".asciidoc": "asciidoc", ".txt": "text", ".org": "org", ".bpmn": "bpmn", ".mmd": "mermaid",
+    ".mermaid": "mermaid", ".puml": "plantuml", ".plantuml": "plantuml",
+}
+# Binary office and drawing formats: say how to read them rather than skipping them silently.
+CONVERT_FIRST = {".docx", ".doc", ".odt", ".pdf", ".pptx", ".xlsx", ".vsdx", ".drawio", ".pages", ".key"}
+DOC_SKIP_NAMES = {"license", "licence", "changelog", "changes", "authors", "contributors", "notice", "copying",
+                  "code_of_conduct"}
 
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", "node_modules", "vendor", "third_party", "third-party",
@@ -117,6 +128,16 @@ CONCURRENCY_WORDS = re.compile(
     r"(?i)\b(?:async|await|thread\w*|lock|mutex|semaphore|queue|retry|retries|backoff|"
     r"transaction|goroutine|chan|celery|consumer|publish|subscribe|worker)\b")
 STATE_WORDS = re.compile(r"(?i)\b(?:status|state|phase|stage|transition\w*|workflow|lifecycle)\b")
+# For documents: obligations, decisions, roles and what is sensitive.
+DOC_SECURITY_WORDS = re.compile(
+    r"(?i)\b(?:approv\w*|sign[- ]?off|authori[sz]\w*|delegat\w*|payment\w*|pay|paid|refund\w*|invoice\w*|"
+    r"bank|expense\w*|personal data|consent|gdpr|privacy|confidential|password\w*|access|permission\w*|"
+    r"retention|delet\w*|audit\w*|complian\w*|fraud|safety|incident\w*|breach\w*)\b")
+DOC_OBLIGATION_WORDS = re.compile(r"(?i)\b(?:must|shall|never|required|mandatory|may not|must not|only if|at least|within)\b")
+DOC_DECISION_WORDS = re.compile(r"(?i)\b(?:if|unless|otherwise|when|reject\w*|escalat\w*|exception\w*|decid\w*|either)\b")
+DOC_STEP_WORDS = re.compile(r"(?i)\b(?:step|then|next|before|after|hand(?:s|ed)? (?:over|off)|submit\w*|review\w*|wait\w*|"
+                            r"deadline|days?|hours?|sla|timeout|expir\w*)\b")
+HEADING = re.compile(r"^(?:#{1,6}|={1,6})\s+(?P<name>\S.*?)\s*#*$")
 
 
 def signals_for(text: str, symbols: list[dict[str, Any]]) -> dict[str, int]:
@@ -131,9 +152,27 @@ def signals_for(text: str, symbols: list[dict[str, Any]]) -> dict[str, int]:
     }
 
 
+def doc_signals(text: str, symbols: list[dict[str, Any]]) -> dict[str, int]:
+    return {
+        "security": len(DOC_SECURITY_WORDS.findall(text)),
+        "obligations": len(DOC_OBLIGATION_WORDS.findall(text)),
+        "decisions": len(DOC_DECISION_WORDS.findall(text)),
+        "steps": len(DOC_STEP_WORDS.findall(text)),
+        "sections": sum(1 for s in symbols if s["kind"] == "section"),
+    }
+
+
 def risk_tier(entry: dict[str, Any]) -> str:
     """light, standard or critical: how much model this file's extraction needs."""
     s = entry.get("signals", {})
+    if entry.get("document"):
+        # Money, access and personal data in a procedure need the careful reader; so does a
+        # long, rule-heavy one, where a missed "unless" is a missed contradiction.
+        if s.get("security", 0) >= 6 or (s.get("security", 0) >= 3 and s.get("obligations", 0) >= 5):
+            return "critical"
+        if entry.get("lines", 0) < 80 and s.get("obligations", 0) < 3 and s.get("decisions", 0) < 4:
+            return "light"
+        return "standard"
     if s.get("sinks", 0) or s.get("security", 0) >= 4 or (s.get("routes", 0) and s.get("security", 0)):
         return "critical"
     simple = entry.get("lines", 0) < 150 and not s.get("routes") and not s.get("enums") \
@@ -222,6 +261,16 @@ def _component_of(rel: str, mapping: dict[str, str], root: str = "") -> str:
     return parts[0] if parts else "root"
 
 
+def doc_sections(text: str, rel: str) -> list[dict[str, Any]]:
+    """Headings, as symbols of kind section, so briefs and evidence can name them."""
+    out = []
+    for i, line in enumerate(text.splitlines(), start=1):
+        m = HEADING.match(line)
+        if m:
+            out.append({"name": m.group("name")[:120], "kind": "section", "file": rel, "line": i})
+    return out[:400]
+
+
 def symbols_for(text: str, lang: str, rel: str) -> list[dict[str, Any]]:
     pats = PATTERNS.get(lang)
     if not pats:
@@ -277,10 +326,14 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     except ValueError:
         pass
 
+    docs_mode = cfg.get("documents", "off")
+    if docs_mode not in ("off", "include", "only"):
+        raise StatemapError(f"config documents must be off, include or only, not {docs_mode!r}")
     files: list[dict[str, Any]] = []
     symbols: list[dict[str, Any]] = []
     listed = _list_files(repo)
-    root = common_root([r for r in listed if LANGUAGES.get(Path(r).suffix.lower()) and not _ignored(r, extra)])
+    known = dict(LANGUAGES, **(DOC_LANGUAGES if docs_mode != "off" else {}))
+    root = common_root([r for r in listed if known.get(Path(r).suffix.lower()) and not _ignored(r, extra)])
     frag_names: dict[str, str] = {}
     for rel in listed:
         if out_rel and (rel == out_rel or rel.startswith(out_rel + "/")):
@@ -288,7 +341,14 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         path = repo / rel
         if not path.is_file() or path.is_symlink():
             continue
-        entry: dict[str, Any] = {"path": rel, "language": LANGUAGES.get(path.suffix.lower(), "other")}
+        suffix = path.suffix.lower()
+        lang = LANGUAGES.get(suffix, "other")
+        doc_lang = DOC_LANGUAGES.get(suffix) if docs_mode != "off" else None
+        if docs_mode == "only" and lang != "other" and not doc_lang:
+            lang = "code"  # a source file, left out in documents-only mode
+        entry: dict[str, Any] = {"path": rel, "language": doc_lang or lang}
+        if doc_lang:
+            entry["document"] = True
         if UNSAFE_PATH.search(rel) or rel.startswith("-") or ".." in rel.split("/"):
             # Shown with repr so control characters stay visible and inert.
             entry.update(path=repr(rel)[1:-1], status="unsafe-name",
@@ -306,8 +366,19 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             entry.update(status="ignored", reason=reason)
             files.append(entry)
             continue
+        if entry["language"] == "code":
+            entry.update(status="ignored", reason="source code (documents-only review)")
+            files.append(entry)
+            continue
+        if entry.get("document") and (path.stem.lower() in DOC_SKIP_NAMES
+                                      or (suffix == ".txt" and path.stem.lower().startswith("requirements"))):
+            entry.update(status="ignored", reason="licence, changelog or credits, not a process")
+            files.append(entry)
+            continue
         if entry["language"] == "other":
-            entry.update(status="ignored", reason="not a source language")
+            convert = docs_mode != "off" and suffix in CONVERT_FIRST
+            entry.update(status="ignored", reason=("binary document: convert it to Markdown (for example with pandoc) "
+                                                  "to include it") if convert else "not a source language")
             files.append(entry)
             continue
         raw = path.read_bytes()
@@ -327,9 +398,9 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             files.append(entry)
             continue
         frag_names[fname] = rel
-        file_syms = symbols_for(text, entry["language"], rel)
+        file_syms = doc_sections(text, rel) if entry.get("document") else symbols_for(text, entry["language"], rel)
         symbols.extend(file_syms)
-        entry["signals"] = signals_for(text, file_syms)
+        entry["signals"] = doc_signals(text, file_syms) if entry.get("document") else signals_for(text, file_syms)
         entry["risk"] = risk_tier(entry)
         if entry["lines"] > cfg["large_file_lines"]:
             entry["chunks"] = _chunks(file_syms, entry["lines"], cfg["chunk_lines"])

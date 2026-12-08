@@ -42,9 +42,10 @@ def run_shard(out: Path, cfg: dict[str, Any], redo_all: bool = False) -> dict[st
     todo = [f for f in extractable(inv) if redo_all or fragment_state(out, f) != "done"]
     # Group by risk tier, so each shard goes to the model its files need. Within a tier,
     # files stay in component order so a shard mostly covers one component.
-    groups: dict[str, list[dict[str, Any]]] = {}
+    # Documents and code never share a shard: each has its own extraction brief.
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for f in todo:
-        groups.setdefault(f.get("risk", "standard"), []).append(f)
+        groups.setdefault((f.get("risk", "standard"), "document" if f.get("document") else "code"), []).append(f)
     models = cfg["models"]
     comp_risk: dict[str, str] = {}
     for f in extractable(inv):
@@ -53,33 +54,35 @@ def run_shard(out: Path, cfg: dict[str, Any], redo_all: bool = False) -> dict[st
 
     shards: list[dict[str, Any]] = []
 
-    def close(tier: str, files: list[dict[str, Any]]) -> None:
+    def close(tier: str, kind: str, files: list[dict[str, Any]]) -> None:
         if not files:
             return
         shards.append({
             "id": f"S{len(shards) + 1:02d}",
             "component": ", ".join(sorted({f["component"] for f in files})),
             "tier": tier,
+            "kind": kind,
             "model": models[f"extract_{tier}"],
             "tokens": sum(f["tokens"] for f in files),
             "files": [
-                {k: f[k] for k in ("path", "language", "lines", "tokens", "sha256", "chunks", "risk", "component") if k in f}
+                {k: f[k] for k in ("path", "language", "lines", "tokens", "sha256", "chunks", "risk", "component", "document")
+                 if k in f}
                 for f in files
             ],
         })
 
     # Critical shards first: they are the most valuable and the slowest.
-    for tier in sorted(groups, key=lambda t: -RISK_ORDER.index(t)):
+    for tier, kind in sorted(groups, key=lambda g: (-RISK_ORDER.index(g[0]), g[1])):
         current: list[dict[str, Any]] = []
         used = 0
         budget_here = budget // 2 if tier == "critical" else budget
-        for f in sorted(groups[tier], key=lambda x: (x["component"], x["path"])):
+        for f in sorted(groups[(tier, kind)], key=lambda x: (x["component"], x["path"])):
             if current and used + f["tokens"] > budget_here:
-                close(tier, current)
+                close(tier, kind, current)
                 current, used = [], 0
             current.append(f)
             used += f["tokens"]
-        close(tier, current)
+        close(tier, kind, current)
 
     par = max(1, int(cfg["max_parallel"]))
     waves = [[s["id"] for s in shards[i:i + par]] for i in range(0, len(shards), par)]
@@ -212,7 +215,8 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
             ranges = ", ".join(f"{a}-{b}" for a, b in f["chunks"])
             line += f"\n  Large file: read it in these line ranges, one at a time: {ranges}"
         file_lines.append(line)
-    text = _fill(_template("extract"), {
+    doc = shard.get("kind") == "document"
+    text = _fill(_template("extract-doc" if doc else "extract"), {
         "SHARD": shard_id,
         "COMPONENT": shard["component"],
         "REPO": str(repo),
@@ -222,6 +226,8 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
         "KNOWN_MACHINES": fence(_known_machines(out, components=comps)),
         "SCHEMA": str(SCHEMA_DIR / "fragment.schema.json"),
         "GUIDE": str(REFERENCES_DIR / "extraction-guide.md"),
+        "DOC_GUIDE": str(REFERENCES_DIR / "document-guide.md"),
+        "PRIVILEGES": " < ".join(cfg["privilege_order"]),
         "VALIDATE": _cmd(out) + " validate " + " ".join(
             _q(out / "fragments" / fragment_name(f["path"])) for f in shard["files"]),
     })
@@ -435,6 +441,7 @@ def brief_audit(out: Path, cfg: dict[str, Any], batch: int) -> Path:
         "FILES": "\n".join(lines),
         "SCHEMA": str(SCHEMA_DIR / "fragment.schema.json"),
         "GUIDE": str(REFERENCES_DIR / "extraction-guide.md"),
+        "DOC_GUIDE": str(REFERENCES_DIR / "document-guide.md"),
         "VALIDATE": _cmd(out) + " validate " + " ".join(
             _q(out / "fragments" / fragment_name(f["path"])) for f in batches[batch - 1]),
     })

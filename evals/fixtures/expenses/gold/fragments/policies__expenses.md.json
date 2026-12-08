@@ -1,0 +1,438 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "policies/expenses.md",
+  "sha256": "c2f3dc31b47a4e4e80907dddfbc1421659f014137f10d14006b5f5a58b38a386",
+  "language": "markdown",
+  "extractor": "gold (hand-written)",
+  "component": "root",
+  "machines": [
+    {
+      "id": "policies.expenses:Claim",
+      "layer": "workflow",
+      "kind": "entity",
+      "initial": [
+        "draft"
+      ],
+      "states": [
+        {
+          "id": "draft",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 7,
+              "section": "Submitting a claim"
+            }
+          ]
+        },
+        {
+          "id": "awaiting_approval",
+          "kind": "wait",
+          "has_timeout": false,
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 8,
+              "section": "Submitting a claim"
+            }
+          ]
+        },
+        {
+          "id": "approved",
+          "kind": "normal",
+          "requires": "manager",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 12,
+              "section": "Approval"
+            }
+          ]
+        },
+        {
+          "id": "returned",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 13,
+              "section": "Approval"
+            }
+          ]
+        },
+        {
+          "id": "queried",
+          "kind": "wait",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 22,
+              "end_line": 23,
+              "section": "Questions about a claim"
+            }
+          ]
+        },
+        {
+          "id": "awaiting_director",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 18,
+              "section": "Large claims"
+            }
+          ]
+        },
+        {
+          "id": "director_approved",
+          "kind": "normal",
+          "requires": "finance_director",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 18,
+              "section": "Large claims"
+            }
+          ]
+        },
+        {
+          "id": "paid",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 27,
+              "section": "Payment"
+            }
+          ]
+        },
+        {
+          "id": "closed",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 29,
+              "section": "Payment"
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "submit",
+          "from": "draft",
+          "to": "awaiting_approval",
+          "event": "submit",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 7,
+              "end_line": 8,
+              "section": "Submitting a claim"
+            }
+          ],
+          "channel": "ui",
+          "entry": true,
+          "auth": [
+            "employee"
+          ],
+          "guard": "claim.amount >= 50",
+          "guard_expr": [
+            {
+              "var": "claim.amount",
+              "op": ">=",
+              "value": 50
+            }
+          ]
+        },
+        {
+          "id": "auto_approve",
+          "from": "draft",
+          "to": "approved",
+          "event": "submit",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 14,
+              "section": "Approval"
+            }
+          ],
+          "channel": "ui",
+          "entry": true,
+          "auth": [
+            "employee"
+          ],
+          "guard": "claim.amount < 50",
+          "guard_expr": [
+            {
+              "var": "claim.amount",
+              "op": "<",
+              "value": 50
+            }
+          ]
+        },
+        {
+          "id": "approve",
+          "from": "awaiting_approval",
+          "to": "approved",
+          "event": "manager_approve",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 12,
+              "section": "Approval"
+            }
+          ],
+          "auth": [
+            "manager"
+          ]
+        },
+        {
+          "id": "reject",
+          "from": "awaiting_approval",
+          "to": "returned",
+          "event": "manager_reject",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 12,
+              "end_line": 13,
+              "section": "Approval"
+            }
+          ],
+          "auth": [
+            "manager"
+          ]
+        },
+        {
+          "id": "query",
+          "from": "awaiting_approval",
+          "to": "queried",
+          "event": "manager_query",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 22,
+              "section": "Questions about a claim"
+            }
+          ],
+          "auth": [
+            "manager"
+          ]
+        },
+        {
+          "id": "pay",
+          "from": "approved",
+          "to": "paid",
+          "event": "payment_run",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 27,
+              "section": "Payment"
+            }
+          ],
+          "guard": "claim.amount <= 5000",
+          "guard_expr": [
+            {
+              "var": "claim.amount",
+              "op": "<=",
+              "value": 5000
+            }
+          ]
+        },
+        {
+          "id": "to_director",
+          "from": "approved",
+          "to": "awaiting_director",
+          "event": "payment_run",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 18,
+              "section": "Large claims"
+            }
+          ],
+          "guard": "claim.amount > 1000",
+          "guard_expr": [
+            {
+              "var": "claim.amount",
+              "op": ">",
+              "value": 1000
+            }
+          ]
+        },
+        {
+          "id": "director_approve",
+          "from": "awaiting_director",
+          "to": "director_approved",
+          "event": "director_approve",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 18,
+              "section": "Large claims"
+            }
+          ],
+          "auth": [
+            "finance_director"
+          ]
+        },
+        {
+          "id": "pay_large",
+          "from": "director_approved",
+          "to": "paid",
+          "event": "payment_run",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 27,
+              "section": "Payment"
+            }
+          ]
+        },
+        {
+          "id": "close",
+          "from": "paid",
+          "to": "closed",
+          "event": "close",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 29,
+              "section": "Payment"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "policies.expenses:payment_run",
+      "layer": "workflow",
+      "kind": "workflow",
+      "initial": [
+        "scheduled"
+      ],
+      "states": [
+        {
+          "id": "scheduled",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 27,
+              "section": "Payment"
+            }
+          ]
+        },
+        {
+          "id": "waiting_for_batch",
+          "kind": "wait",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 28,
+              "section": "Payment"
+            }
+          ]
+        },
+        {
+          "id": "paying",
+          "kind": "normal",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 28,
+              "section": "Payment"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 27,
+              "section": "Payment"
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "start",
+          "from": "scheduled",
+          "to": "waiting_for_batch",
+          "event": "next_payment_run",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 27,
+              "section": "Payment"
+            }
+          ],
+          "channel": "cron",
+          "entry": true
+        },
+        {
+          "id": "batch_received",
+          "from": "waiting_for_batch",
+          "to": "paying",
+          "event": "payroll.monthly_batch",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 28,
+              "section": "Payment"
+            }
+          ],
+          "channel": "handoff"
+        },
+        {
+          "id": "pay_claims",
+          "from": "paying",
+          "to": "done",
+          "event": "pay_approved_claims",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "policies/expenses.md",
+              "line": 27,
+              "section": "Payment"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Must: claims over £1,000 are approved by the finance director before payment (line 18)."
+  ]
+}

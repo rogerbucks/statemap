@@ -60,6 +60,8 @@ def cmd_init(args, out: Path) -> int:
     else:
         cfg = dict(DEFAULT_CONFIG)
         cfg.update(repo=str(repo), name=args.name or repo.name)
+    if getattr(args, "documents", None):
+        cfg["documents"] = args.documents
     # The bundle name becomes file names: keep it to a plain word.
     cfg["name"] = re.sub(r"[^A-Za-z0-9_.-]", "_", cfg["name"]).strip(".") or "review"
     write_json(cfg_path, cfg)
@@ -650,6 +652,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("repo")
     s.add_argument("--name", help="bundle name (default: the repo folder name)")
     s.add_argument("--force", action="store_true")
+    s.add_argument("--documents", choices=["off", "include", "only"],
+                   help="also model documents and process files (Markdown, BPMN, Mermaid...), or only them")
     sub.add_parser("inventory", help="stage 1: list, hash and index the repo's files")
     s = sub.add_parser("shard", help="stage 1: pack files needing extraction into shards")
     s.add_argument("--all", action="store_true", help="re-extract every file, not only new or changed ones")

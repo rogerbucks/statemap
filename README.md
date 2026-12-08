@@ -69,6 +69,14 @@ Checks flag states that behave the same, duplicate handlers, copied machines and
 privilege checks. `$S brief simplify <component>` has a subagent read a component and its
 tests and propose deletions and merges, each verified before anyone acts on it.
 
+### Documents and process flows
+
+`$S init <folder> --documents only` reviews procedures, policies, runbooks and text
+process diagrams instead of code (or `include` for both). Steps, decisions, roles,
+deadlines and handoffs become states and transitions, and the same checks find dead ends,
+missed deadlines, contradictory rules and skippable approvals. `evals/fixtures/expenses/`
+is a small expenses procedure with six planted gaps.
+
 ## Develop
 
 ```
