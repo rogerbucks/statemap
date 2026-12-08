@@ -179,6 +179,64 @@ class VerdictsAndFixes(unittest.TestCase):
         self.assertEqual(set(after), set(before))
         self.assertEqual(after[f["id"]], "confirmed")
 
+    def test_missed_defects_become_gaps_until_a_finding_covers_them(self):
+        f = self.finding("orphan-emit")
+        miss = {"summary": "Login has no lockout after failed attempts.", "check": "no-failure-state", "severity": "medium",
+                "evidence": [{"file": "shop/api/routes.py", "line": 29}]}
+        self.verdict(f["id"], "confirmed", missed=[miss])
+        self.verdict(f["id"], "confirmed", name=f"{f['id']}.2.json", missed=[miss])  # same miss twice: one gap
+        self.assertEqual(run(self.out, "verdicts"), 0)
+        gaps = read(self.out / "shop.statemap.json")["gaps"]
+        self.assertEqual([(g["status"], g["while_verifying"]) for g in gaps], [("open", f["id"])])
+        run(self.out, "tasks")
+        self.assertIn("Reported as missed by verifiers", (self.out / "shop.tasks.md").read_text())
+        # The gap's file leads the audit batches.
+        run(self.out, "brief", "audit", "1")
+        audit = (self.out / "briefs" / "audit-01.md").read_text()
+        self.assertIn(gaps[0]["id"], audit)
+        # Once a finding of that check points at those lines, the gap is covered, and stays so across a rebuild.
+        m = read(self.out / "shop.statemap.json")
+        m["findings"].append({"id": "F-00000000aa", "check": "no-failure-state", "category": "missing-state", "severity": "medium",
+                              "status": "candidate", "message": "x", "subject": "x", "evidence": [{"file": "shop/api/routes.py", "line": 31}]})
+        from smlib.checks import match_gaps
+        match_gaps(m)
+        self.assertEqual(m["gaps"][0]["covered_by"], "F-00000000aa")
+
+    def test_missed_needs_evidence(self):
+        f = self.finding("orphan-emit")
+        self.verdict(f["id"], "confirmed", missed=[{"summary": "a hunch", "evidence": []}])
+        self.assertEqual(run(self.out, "verdicts"), 1)
+
+    def test_fix_review_loop(self):
+        f = self.finding("auth-bypass-path")
+        self.verdict(f["id"], "confirmed")
+        run(self.out, "verdicts")
+        write(self.out / "fixes" / f"{f['id']}.json", {
+            "schema": "statemap.fix/1", "finding": f["id"], "status": "fixed", "summary": "added an admin check to export",
+            "files_changed": ["shop/api/routes.py"], "tests": {"result": "not_run", "command": "pytest"}})
+        run(self.out, "fixes")
+        self.assertEqual(self.get(f["id"])["fix"]["review"], "pending")
+        self.assertEqual(run(self.out, "brief", "review", "1", "--workdir", "/tmp/wt"), 0)
+        brief = (self.out / "briefs" / "review-01.md").read_text()
+        self.assertIn(f["id"], brief)
+        self.assertIn("fragile", brief)
+        self.assertNotIn("{{", brief)
+        # An accepted review cannot carry a blocking fragility issue.
+        bad = {"schema": "statemap.review/1", "finding": f["id"], "verdict": "accepted", "fixes_defect": True, "reason": "ok",
+               "fragility": [{"kind": "special-case", "detail": "matches one route", "blocking": True}]}
+        write(self.out / "reviews" / f"{f['id']}.json", bad)
+        self.assertEqual(run(self.out, "validate", "--reviews"), 1)
+        # A rejection sends the finding back to the fixers with the reasons.
+        write(self.out / "reviews" / f"{f['id']}.json", dict(bad, verdict="rejected", fixes_defect=False,
+                                                              reason="bulk-cancel still has no check"))
+        self.assertEqual(run(self.out, "reviews"), 0)
+        self.assertEqual(self.get(f["id"])["status"], "confirmed")
+        self.assertFalse(list((self.out / "reviews").glob("*.json")))
+        run(self.out, "brief", "fix", "1")
+        self.assertIn("rejected by the reviewer", (self.out / "briefs" / "fix-01.md").read_text())
+        run(self.out, "tasks")
+        self.assertIn("Fragility (special-case, blocking)", (self.out / "shop.tasks.md").read_text())
+
     def test_bad_verdict_refused(self):
         f = self.finding("orphan-emit")
         self.verdict(f["id"], "confirmed", evidence=[])

@@ -31,6 +31,8 @@ scope, reads subagent reports, retries failures and writes the summary.
 | 5 | **security** overlay | `strong`; `deepest` for components with critical files | Working out which checks really apply to a route (middleware, router guards, method-specific decorators) is where weaker models over-trust names like `require_user`. |
 | 6b | **verify** every candidate finding | `strong` | Adversarial reading against the code. Rejecting false positives well is what makes the report trustworthy. |
 | 6b | **second verify**: critical findings and high security findings | `deepest`, independently | Two independent rulings; if they disagree the finding becomes `uncertain` for a person to settle. Catches both a false alarm and a wrongly dismissed real one on the findings that matter most. |
+| 6c | **audit again** on files where verifiers saw a missed defect | `strong` | Verifiers notice real defects while reading around a finding. Feeding those back to a re-read fixes the miss in the model, so it is checked and verified like any other finding. |
+| 8b | **adversarial fix review**: does the fix remove the defect, and is the code more fragile? | `strong`; `deepest` for critical or security fixes | Fixers are on the cheaper tier and grade their own work. A hostile, read-only reviewer on a stronger tier catches fixes that patch one path, hide the symptom or add brittle special cases, before the re-run. A rejected fix goes back with reasons. |
 | 8 | **fix** confirmed findings | `mid`; `strong` for critical, security or paradox findings | Most fixes are small and local. Security fixes and contradictions between layers need judgement about intent, so they get the stronger tier. |
 
 ## Why not one model for everything

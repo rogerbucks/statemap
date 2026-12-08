@@ -24,6 +24,15 @@ each file independently and add what was missed, so the review's recall can be t
 
 {{FILES}}
 
+## Gaps a verifier reported in these files
+
+Verifiers reading the code saw these defects, and no finding reported them. For each one,
+make sure the fragment now holds what a check needs to catch it (the missing transition,
+the `auth` list, the `requires` on the protected state, the failure path). If you find the
+gap is not real, say so in `notes` with the gap id and the reason.
+
+{{GAPS}}
+
 ## For each file
 
 1. Read the source file first, **before** the fragment, and list for yourself the states,
@@ -47,4 +56,4 @@ Fix every error until it prints 0 errors.
 ## Report back (short)
 
 Per file: what was missed (count by kind). This is the measure of extraction quality, so
-be exact.
+be exact. For each gap above: what you added so a check catches it, or why it is not real.

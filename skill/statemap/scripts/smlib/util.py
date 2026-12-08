@@ -41,6 +41,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "verify_second": "deepest",
         "fix": "mid",
         "fix_critical": "strong",
+        "review": "strong",
+        "review_critical": "deepest",
     },
 }
 

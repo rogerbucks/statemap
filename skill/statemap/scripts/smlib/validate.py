@@ -220,6 +220,20 @@ def check_fix(rec: Any, finding_ids: set[str] | None = None) -> list[str]:
     return errors
 
 
+def check_review(rec: Any, finding_ids: set[str] | None = None) -> list[str]:
+    errors = schema_validate(rec, _schema("review"))
+    if not errors and finding_ids is not None and rec["finding"] not in finding_ids:
+        errors.append(f"finding {rec['finding']} is not in the current model")
+    if not errors and rec["verdict"] == "accepted":
+        if not rec["fixes_defect"]:
+            errors.append("an accepted review must find that the change fixes the defect (fixes_defect true)")
+        if any(f["blocking"] for f in rec.get("fragility", [])):
+            errors.append("an accepted review cannot list a blocking fragility issue: reject it instead")
+    if secret_hits(rec):
+        errors.append("review contains what looks like a secret value")
+    return errors
+
+
 def inventory_files(out: Path) -> dict[str, dict] | None:
     path = out / "inventory.json"
     if not path.exists():

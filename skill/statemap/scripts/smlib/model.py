@@ -373,7 +373,9 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     src = bundle_paths(out, cfg["name"])["source"]
     if src.exists():
         try:
-            model["findings"] = read_json(src).get("findings", [])
+            old = read_json(src)
         except ValueError:
-            model["findings"] = []
+            old = {}
+        model["findings"] = old.get("findings", [])
+        model["gaps"] = old.get("gaps", [])
     return model

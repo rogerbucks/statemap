@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.review/1",
+  "title": "statemap fix review: a hostile reviewer's ruling on one fix",
+  "type": "object",
+  "required": [
+    "schema",
+    "finding",
+    "verdict",
+    "fixes_defect",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "statemap.review/1"
+      ]
+    },
+    "finding": {
+      "type": "string",
+      "pattern": "^F-[0-9a-f]{10}$"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "rejected"
+      ]
+    },
+    "fixes_defect": {
+      "type": "boolean",
+      "description": "True only if the change removes the defect on every path, not just the one in the evidence"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "fragility": {
+      "type": "array",
+      "description": "Ways the change makes the code more fragile",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "detail",
+          "blocking"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "special-case",
+              "duplicated-logic",
+              "hard-coded",
+              "swallowed-error",
+              "broad-change",
+              "hidden-coupling",
+              "race",
+              "test-coupled",
+              "no-regression-test",
+              "weakened-check",
+              "other"
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "blocking": {
+            "type": "boolean",
+            "description": "True when it must be fixed before the fix is accepted"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "file",
+                "line"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "end_line": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "file",
+          "line"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "end_line": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "reviewer": {
+      "type": "string"
+    }
+  }
+}

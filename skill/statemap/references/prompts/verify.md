@@ -46,7 +46,12 @@ For each finding:
      file and line.
    - `uncertain`: you could not settle it from the code available (it depends on
      infrastructure, another repo, runtime config). Say what would settle it.
-4. Write the verdict:
+4. **Note what the model missed.** While reading, you will often see a real defect that no
+   finding reports (an admin route with no check, a loop with no exit). Add each one to
+   `missed`, with its evidence lines and, if one fits, the check from the catalogue that
+   should have caught it. These go to the audit stage, so the miss is fixed at its source.
+   Only defects you saw in the code; not guesses.
+5. Write the verdict:
 
 ```json
 {
@@ -56,6 +61,9 @@ For each finding:
   "reason": "One or two plain sentences a developer can act on.",
   "severity": "high",
   "evidence": [{"file": "path/in/repo.py", "line": 42, "end_line": 48}],
+  "missed": [{"summary": "POST /impersonate sets the role to admin after checking only that the caller is signed in.",
+              "check": "privilege-escalation", "severity": "critical",
+              "evidence": [{"file": "path/in/repo.py", "line": 34, "end_line": 39}]}],
   "verifier": "<your model name>"
 }
 ```
@@ -70,5 +78,5 @@ Fix every error until it prints only `ok` lines.
 
 ## Report back (short)
 
-Counts of confirmed, rejected and uncertain, and the most serious confirmed finding in
-one line.
+Counts of confirmed, rejected and uncertain, the most serious confirmed finding in one
+line, and how many missed defects you recorded.

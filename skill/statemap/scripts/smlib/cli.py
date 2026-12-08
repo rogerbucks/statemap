@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .checks import CHECKS, analyse
+from .checks import CHECKS, analyse, match_gaps
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
 from .render import render
@@ -19,6 +19,7 @@ from .shard import (
     brief_extract,
     brief_fix,
     brief_pass,
+    brief_review,
     brief_verify,
     dispatch_plan,
     print_shards,
@@ -30,13 +31,14 @@ from .util import (
     DEFAULT_CONFIG,
     StatemapError,
     bundle_paths,
+    fingerprint,
     load_config,
     out_dir,
     read_json,
     warn,
     write_json,
 )
-from .validate import check_fix, check_verdict, validate_paths
+from .validate import check_fix, check_review, check_verdict, validate_paths
 
 
 def cmd_init(args, out: Path) -> int:
@@ -104,6 +106,8 @@ def cmd_brief(args, out: Path) -> int:
         path = brief_pass(out, cfg, args.kind, args.target)
     elif args.kind == "audit":
         path = brief_audit(out, cfg, int(args.target))
+    elif args.kind == "review":
+        path = brief_review(out, cfg, int(args.target), args.workdir)
     elif args.kind == "fix":
         path = brief_fix(out, cfg, int(args.target), args.workdir, args.run_tests)
     else:
@@ -113,11 +117,12 @@ def cmd_brief(args, out: Path) -> int:
 
 
 def cmd_validate(args, out: Path) -> int:
-    if args.verdicts or args.fixes:
+    if args.verdicts or args.fixes or args.reviews:
         cfg = load_config(out)
         src = bundle_paths(out, cfg["name"])["source"]
         ids = {f["id"] for f in read_json(src).get("findings", [])} if src.exists() else None
-        folder, checker = ("fixes", check_fix) if args.fixes else ("verdicts", check_verdict)
+        folder, checker = (("fixes", check_fix) if args.fixes else ("reviews", check_review) if args.reviews
+                           else ("verdicts", check_verdict))
         bad = 0
         for path in sorted((out / folder).glob("*.json")):
             try:
@@ -196,6 +201,22 @@ def _finding_files(f: dict[str, Any]) -> set[str]:
     return {e["file"] for e in (f.get("evidence") or []) + (f.get("verdict_evidence") or []) if e.get("file")}
 
 
+def _add_gaps(model: dict[str, Any], v: dict[str, Any]) -> int:
+    """Keep what a verifier says the model missed, once per place in the code."""
+    gaps = model.setdefault("gaps", [])
+    have = {(g.get("check", ""), g["evidence"][0]["file"], g["evidence"][0]["line"]) for g in gaps}
+    added = 0
+    for m in v.get("missed", []):
+        key = (m.get("check", ""), m["evidence"][0]["file"], m["evidence"][0]["line"])
+        if key in have:
+            continue
+        have.add(key)
+        gaps.append(dict(m, id="G-" + fingerprint("gap", *map(str, key))[2:], status="open",
+                         reported_by=v.get("verifier", "?"), while_verifying=v["finding"]))
+        added += 1
+    return added
+
+
 def cmd_verdicts(args, out: Path) -> int:
     """Apply new verdict files, then move them to verdicts/applied/.
 
@@ -210,7 +231,7 @@ def cmd_verdicts(args, out: Path) -> int:
     hashes = model.get("file_hashes", {})
     index = {f["id"]: f for f in model.get("findings", [])}
     new: dict[str, dict[str, dict[str, Any]]] = {}
-    refused = skipped = 0
+    refused = skipped = gaps_added = 0
     vdir = out / "verdicts"
     for path in sorted(vdir.glob("*.json")) if vdir.exists() else []:
         try:
@@ -230,6 +251,7 @@ def cmd_verdicts(args, out: Path) -> int:
             _archive(path)
             continue
         new.setdefault(v["finding"], {})[path.stem] = v
+        gaps_added += _add_gaps(model, v)
         _archive(path)
     disagreements = 0
     order = ["critical", "high", "medium", "low", "info"]
@@ -258,9 +280,13 @@ def cmd_verdicts(args, out: Path) -> int:
             f["verdict_severity"] = min(sevs, key=order.index)
             f["severity"] = f["verdict_severity"]
         f["verdict_hashes"] = {p: hashes[p] for p in sorted(_finding_files(f)) if p in hashes}
+    match_gaps(model)
     _save(out, cfg, model)
     print(f"applied verdicts to {len(new)} finding(s), {disagreements} disagreement(s) marked uncertain, "
           f"{skipped} skipped (finding in the fix loop), refused {refused}")
+    open_gaps = [g for g in model.get("gaps", []) if g["status"] == "open"]
+    if gaps_added or open_gaps:
+        print(f"{gaps_added} new gap(s) reported by verifiers; {len(open_gaps)} open: `statemap plan` lists the audit batches that re-read them")
     return 1 if refused else 0
 
 
@@ -284,14 +310,48 @@ def cmd_fixes(args, out: Path) -> int:
             refused += 1
             continue
         f = index[rec["finding"]]
-        f["fix"] = rec
+        f["fix"] = dict(rec, review="pending") if rec["status"] in ("fixed", "partial") else rec
         if rec["status"] == "fixed":
             f["status"] = "fixed"
         applied += 1
         _archive(path)
     _save(out, cfg, model)
-    print(f"applied {applied} fix record(s), refused {refused}. Re-run inventory, extraction of changed files, "
-          "build and analyse to confirm each fix removed its finding.")
+    print(f"applied {applied} fix record(s), refused {refused}. Next: the adversarial fix review "
+          "(`statemap plan`), then re-run inventory, extraction of changed files, build and analyse.")
+    return 1 if refused else 0
+
+
+def cmd_reviews(args, out: Path) -> int:
+    """Apply fix reviews. A rejected fix sends its finding back to confirmed, with the reviewer's reasons for the next fixer."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    index = {f["id"]: f for f in model.get("findings", [])}
+    accepted = rejected = refused = 0
+    rdir = out / "reviews"
+    for path in sorted(rdir.glob("*.json")) if rdir.exists() else []:
+        try:
+            rec = read_json(path)
+        except ValueError as exc:
+            warn(f"{path.name}: unreadable ({exc})")
+            refused += 1
+            continue
+        errors = check_review(rec, set(index))
+        f = index.get(rec.get("finding", ""), {})
+        if not errors and not f.get("fix"):
+            errors = [f"{rec['finding']} has no fix record to review"]
+        if errors:
+            warn(f"{path.name}: {errors[0]}")
+            refused += 1
+            continue
+        f["fix"]["review"] = rec
+        if rec["verdict"] == "rejected":
+            f["status"] = "confirmed"  # back to the fixers; brief fix shows them this review
+            rejected += 1
+        else:
+            accepted += 1
+        _archive(path)
+    _save(out, cfg, model)
+    print(f"fix reviews: {accepted} accepted, {rejected} rejected (back to fix), refused {refused}")
     return 1 if refused else 0
 
 
@@ -322,10 +382,25 @@ def cmd_tasks(args, out: Path) -> int:
             lines.append(f"  - Verifier: {f['verdict_reason']}")
         if f.get("fix"):
             lines.append(f"  - Fix record: {f['fix']['status']}: {f['fix']['summary']}")
+            rv = f["fix"].get("review")
+            if rv == "pending":
+                lines.append("  - Fix review: pending")
+            elif isinstance(rv, dict):
+                lines.append(f"  - Fix review: {rv['verdict']}: {rv['reason']}")
+                for fr in rv.get("fragility", []):
+                    lines.append(f"    - Fragility ({fr['kind']}{', blocking' if fr['blocking'] else ''}): {fr['detail']}")
             if f["fix"].get("decision_needed"):
                 lines.append(f"  - Decision needed: {f['fix']['decision_needed']}")
             if f["fix"].get("follow_up"):
                 lines.append(f"  - Follow-up: {f['fix']['follow_up']}")
+    open_gaps = [g for g in model.get("gaps", []) if g["status"] == "open"]
+    if open_gaps:
+        lines += ["", "## Reported as missed by verifiers", "",
+                  "No check has caught these yet. The audit stage re-reads their files; until then, treat each as unverified.", ""]
+        for g in sorted(open_gaps, key=lambda g: (order.index(g.get("severity", "info")), g["id"])):
+            e = g["evidence"][0]
+            lines.append(f"- [ ] **{g.get('severity', '?')}{' · ' + g['check'] if g.get('check') else ''}** ({g['id']}): "
+                         f"{g['summary']} ({e['file']}:{e['line']}; seen while verifying {g['while_verifying']})")
     path = paths["tasks"]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(path)
@@ -355,6 +430,8 @@ def cmd_finish(args, out: Path) -> int:
         cmd_verdicts(args, out)
     if (out / "fixes").exists():
         cmd_fixes(args, out)
+    if (out / "reviews").exists():
+        cmd_reviews(args, out)
     cmd_tasks(args, out)
     return cmd_render(args, out)
 
@@ -376,6 +453,9 @@ def cmd_status(args, out: Path) -> int:
         st = Counter(f.get("status", "candidate") for f in model.get("findings", []))
         print(f"model: {len(model['machines'])} machines · findings: " + (", ".join(f"{v} {k}" for k, v in sorted(st.items())) or "none"))
         print(f"verify batches left: {len(verify_batches(model))}")
+        gaps = Counter(g["status"] for g in model.get("gaps", []))
+        if gaps:
+            print("gaps reported by verifiers: " + ", ".join(f"{v} {k}" for k, v in sorted(gaps.items())))
     if states["missing"] or states["stale"]:
         print("next: statemap shard, then extraction briefs")
     elif not src.exists():
@@ -455,16 +535,17 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("shard", help="stage 1: pack files needing extraction into shards")
     s.add_argument("--all", action="store_true", help="re-extract every file, not only new or changed ones")
     s = sub.add_parser("brief", help="write the brief a subagent follows for one shard, component or batch")
-    s.add_argument("kind", choices=["extract", "audit", "lift", "security", "verify", "fix"])
+    s.add_argument("kind", choices=["extract", "audit", "lift", "security", "verify", "fix", "review"])
     s.add_argument("target", help="shard id (S01), wave (W1: every shard in it), component name, or batch number")
     s.add_argument("--second", action="store_true", help="verify: brief for the independent second verifier")
-    s.add_argument("--workdir", help="fix: the branch or worktree the fixer works in")
+    s.add_argument("--workdir", help="fix, review: the branch or worktree the fixes are in")
     s.add_argument("--run-tests", action="store_true",
                    help="fix: the user agreed the repo's own tests may run here (or it is a sandbox)")
     s = sub.add_parser("validate", help="check fragments (default all) or verdicts")
     s.add_argument("paths", nargs="*")
     s.add_argument("--verdicts", action="store_true")
     s.add_argument("--fixes", action="store_true")
+    s.add_argument("--reviews", action="store_true")
     sub.add_parser("build", help="stages 3-4: stitch fragments and lift the architecture layer")
     s = sub.add_parser("analyse", help="stage 6: run the checks")
     s.add_argument("--only", help="comma-separated check ids")
@@ -477,6 +558,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status", help="where the review stands and what to run next")
     sub.add_parser("plan", help="every subagent job still to run, with its model tier")
     sub.add_parser("fixes", help="stage 8: apply fix records to findings")
+    sub.add_parser("reviews", help="stage 8: apply adversarial fix reviews (a rejected fix goes back to the fixers)")
     sub.add_parser("tasks", help="write the action list of confirmed findings")
     sub.add_parser("machines", help="list machines in the model")
     sub.add_parser("checks", help="list the checks")
@@ -488,7 +570,7 @@ def main(argv: list[str] | None = None) -> int:
         args.only = None
     if not hasattr(args, "link_template"):
         args.link_template = None
-    for flag in ("verdicts", "fixes", "second"):
+    for flag in ("verdicts", "fixes", "reviews", "second", "run_tests"):
         if not hasattr(args, flag):
             setattr(args, flag, False)
     if not hasattr(args, "workdir"):

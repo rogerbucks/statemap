@@ -9,7 +9,8 @@ findings become an action list and, on request, fixes.
 ```
 inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
    ─▶ build (stitch + architecture) ─▶ lift ─▶ security overlay
-   ─▶ analyse (23 checks) ─▶ verify (+ second opinion) ─▶ report + tasks ─▶ fix (on request)
+   ─▶ analyse (23 checks) ─▶ verify (+ second opinion, + gaps to audit) ─▶ report + tasks
+   ─▶ fix (on request) ─▶ adversarial fix review (defect gone? code more fragile?)
 ```
 
 - **Models read; scripts decide.** Subagents read one shard of files and write small JSON
@@ -27,7 +28,7 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
 - `skill/statemap/`: the skill itself (what gets installed)
   - `SKILL.md`: the workflow Claude follows
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
-  - `schema/`: fragment, verdict and fix record schemas
+  - `schema/`: fragment, verdict, fix record and fix review schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
 - `evals/fixtures/shop/`: a small app with 23 planted defects and 8 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
@@ -60,5 +61,5 @@ No cloud CI: `main` takes only changes whose `make check` passes locally.
 ## Status
 
 The deterministic pipeline is tested end to end on the fixture's gold fragments. The
-model stages (extract, audit, lift, security, verify, fix) are specified by their briefs
+model stages (extract, audit, lift, security, verify, fix, review) are specified by their briefs
 but have **not yet had a live run on a real repo**.

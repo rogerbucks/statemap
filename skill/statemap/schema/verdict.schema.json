@@ -3,27 +3,127 @@
   "$id": "statemap.verdict/1",
   "title": "statemap verdict: a verifier's ruling on one candidate finding",
   "type": "object",
-  "required": ["schema", "finding", "verdict", "reason"],
+  "required": [
+    "schema",
+    "finding",
+    "verdict",
+    "reason"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema": {"type": "string", "enum": ["statemap.verdict/1"]},
-    "finding": {"type": "string", "pattern": "^F-[0-9a-f]{10}$"},
-    "verdict": {"type": "string", "enum": ["confirmed", "rejected", "uncertain"]},
-    "reason": {"type": "string"},
-    "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
+    "schema": {
+      "type": "string",
+      "enum": [
+        "statemap.verdict/1"
+      ]
+    },
+    "finding": {
+      "type": "string",
+      "pattern": "^F-[0-9a-f]{10}$"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "confirmed",
+        "rejected",
+        "uncertain"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "severity": {
+      "type": "string",
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low",
+        "info"
+      ]
+    },
     "evidence": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["file", "line"],
+        "required": [
+          "file",
+          "line"
+        ],
         "additionalProperties": false,
         "properties": {
-          "file": {"type": "string"},
-          "line": {"type": "integer", "minimum": 1},
-          "end_line": {"type": "integer", "minimum": 1}
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "end_line": {
+            "type": "integer",
+            "minimum": 1
+          }
         }
       }
     },
-    "verifier": {"type": "string"}
+    "verifier": {
+      "type": "string"
+    },
+    "missed": {
+      "type": "array",
+      "description": "Defects the verifier saw in the code that no finding reports: the model missed them",
+      "items": {
+        "type": "object",
+        "required": [
+          "summary",
+          "evidence"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "check": {
+            "type": "string",
+            "description": "The check that should have caught it, if one fits (see checks.md)"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "info"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "file",
+                "line"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "end_line": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "minItems": 1
+          }
+        }
+      }
+    }
   }
 }

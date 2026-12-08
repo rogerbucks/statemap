@@ -384,6 +384,13 @@ def audit_batches(out: Path, cfg: dict[str, Any]) -> list[list[dict[str, Any]]]:
     if not done:
         return []
     want = min(max(5, len(done) // 10), int(cfg.get("audit_max", 40)), len(done))
+    # Files where a verifier saw a defect the model missed come first, on top of the sample.
+    gap_files = set()
+    src = bundle_paths(out, cfg["name"])["source"]
+    if src.exists():
+        gap_files = {e["file"] for g in read_json(src).get("gaps", []) if g.get("status") == "open" for e in g["evidence"]}
+    first = [f for f in done if f["path"] in gap_files]
+    done = [f for f in done if f["path"] not in gap_files]
     tiers = {t: sorted((f for f in done if f.get("risk", "standard") == t),
                        key=lambda f: hashlib.sha256((f.get("sha256", "") + f["path"]).encode()).hexdigest())
              for t in ("critical", "standard", "light")}
@@ -393,7 +400,7 @@ def audit_batches(out: Path, cfg: dict[str, Any]) -> list[list[dict[str, Any]]]:
         sample += tiers[t][:max(1, round(want * share))] if tiers[t] else []
     # Fill any shortfall (an empty tier) from what is left, riskiest tier first.
     rest = [f for t in shares for f in tiers[t] if f not in sample]
-    sample = (sample + rest)[:want]
+    sample = first + (sample + rest)[:want]
     return [sample[i:i + AUDIT_BATCH] for i in range(0, len(sample), AUDIT_BATCH)]
 
 
@@ -405,7 +412,15 @@ def brief_audit(out: Path, cfg: dict[str, Any], batch: int) -> Path:
         raise StatemapError(f"batch must be 1..{len(batches)}")
     lines = [f"- `{safe_path(f['path'])}` ({f.get('risk', '?')} risk, {f['lines']} lines) · fragment "
              f"`{out / 'fragments' / fragment_name(f['path'])}`" for f in batches[batch - 1]]
+    src = bundle_paths(out, cfg["name"])["source"]
+    paths = {f["path"] for f in batches[batch - 1]}
+    gaps = [g for g in (read_json(src).get("gaps", []) if src.exists() else [])
+            if g.get("status") == "open" and any(e["file"] in paths for e in g["evidence"])]
+    gap_text = "\n".join(
+        f"- {g['id']}: {g['summary']} ({', '.join(e['file'] + ':' + str(e['line']) for e in g['evidence'][:3])}"
+        + (f"; should be caught by `{g['check']}`" if g.get("check") else "") + ")" for g in gaps)
     text = _fill(_template("audit"), {
+        "GAPS": fence(gap_text) if gaps else "(none for these files)",
         "BATCH": str(batch),
         "REPO": str(cfg["repo"]),
         "FILES": "\n".join(lines),
@@ -445,6 +460,59 @@ def fix_tier(batch: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
     return cfg["models"]["fix_critical" if hard else "fix"]
 
 
+def _review_note(f: dict[str, Any]) -> str:
+    rv = (f.get("fix") or {}).get("review")
+    if not isinstance(rv, dict) or rv.get("verdict") != "rejected":
+        return ""
+    issues = "; ".join(f"{x['kind']}: {x['detail']}" for x in rv.get("fragility", []))
+    return (f"\n- **An earlier fix was rejected by the reviewer:** {rv['reason']}"
+            + (f" Fragility: {issues}" if issues else "") + " Do not repeat that approach.")
+
+
+def review_batches(model: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """Fixed or partial findings whose fix has not been reviewed, grouped like fix batches."""
+    todo = [f for f in model.get("findings", []) if (f.get("fix") or {}).get("review") == "pending"]
+    todo.sort(key=lambda f: (SEVERITY_ORDER.index(f["severity"]), f["id"]))
+    return [todo[i:i + FIX_BATCH] for i in range(0, len(todo), FIX_BATCH)]
+
+
+def review_tier(batch: list[dict[str, Any]], cfg: dict[str, Any]) -> str:
+    hard = any(f["severity"] == "critical" or f["category"] == "security" for f in batch)
+    return cfg["models"]["review_critical" if hard else "review"]
+
+
+def brief_review(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None) -> Path:
+    model = _load_model(out, cfg)
+    batches = review_batches(model)
+    if not batches:
+        raise StatemapError("no fixes waiting for review: apply fix records first (`statemap fixes`)")
+    if not 1 <= batch <= len(batches):
+        raise StatemapError(f"batch must be 1..{len(batches)}")
+    items = []
+    for f in batches[batch - 1]:
+        fx = f["fix"]
+        evs = f.get("verdict_evidence") or f.get("evidence") or []
+        ev = "; ".join(f"{e['file']}:{e['line']}" for e in evs[:6]) or "(no evidence lines)"
+        tests = fx.get("tests") or {}
+        items.append(
+            f"### {f['id']} · {f['check']} · {f['severity']}\n- Problem: {f['message']}\n"
+            f"- Verifier: {f.get('verdict_reason', '-')}\n- Evidence before the fix: {ev}\n"
+            f"- Fixer says ({fx['status']}): {fx['summary']}\n- Files changed: {', '.join(fx.get('files_changed', [])) or '-'}\n"
+            f"- Tests: {tests.get('result', 'none recorded')}{' · ' + tests['command'] if tests.get('command') else ''}"
+            f"{' · added ' + ', '.join(tests['added']) if tests.get('added') else ''}\n"
+            f"- Record: `{out / 'reviews' / (f['id'] + '.json')}`"
+        )
+    text = _fill(_template("review"), {
+        "BATCH": str(batch),
+        "WORKDIR": workdir or str(cfg["repo"]),
+        "FINDINGS": fence("\n\n".join(items)),
+        "SCHEMA": str(SCHEMA_DIR / "review.schema.json"),
+        "CHECKS": str(REFERENCES_DIR / "checks.md"),
+        "VALIDATE": _cmd(out) + " validate --reviews",
+    })
+    return _write_brief(out, f"review-{batch:02d}.md", text)
+
+
 def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, run_tests: bool = False) -> Path:
     model = _load_model(out, cfg)
     batches = fix_batches(model)
@@ -460,6 +528,7 @@ def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, r
             f"### {f['id']} · {f['check']} · {f['severity']}\n- Problem: {f['message']}\n"
             f"- Verifier: {f.get('verdict_reason', '-')}\n- Suggested fix: {f.get('suggestion', '-')}\n"
             f"- Evidence: {ev}\n- Record: `{out / 'fixes' / (f['id'] + '.json')}`"
+            + _review_note(f)
         )
     text = _fill(_template("fix"), {
         "BATCH": str(batch),
@@ -519,6 +588,13 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
             lines.append(f"verify: {len(v1)} batch(es) on {m['verify']}  ({S} brief verify <n>)")
         if v2:
             lines.append(f"verify second opinion: {len(v2)} batch(es) on {m['verify_second']}  ({S} brief verify <n> --second)")
+        rb = review_batches(model)
+        if rb:
+            lines.append("fix review (adversarial; fixes and fragility): " + ", ".join(
+                f"{i}={review_tier(b, cfg)}" for i, b in enumerate(rb, start=1)) + f"  ({S} brief review <n> --workdir <worktree>)")
+        gaps = [g for g in model.get("gaps", []) if g.get("status") == "open"]
+        if gaps:
+            lines.append(f"gaps: {len(gaps)} open, reported by verifiers; their files lead the audit batches")
         fb = fix_batches(model)
         if fb:
             lines.append("fix (only with the user's go-ahead): " + ", ".join(
