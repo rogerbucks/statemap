@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, delta, mission, opportunities, simplify
-from .checks import CHECKS, analyse, match_gaps
+from .checks import CHECKS, FIX_ROUND_CAP, analyse, check_gap_move, check_move, lifecycle_row, match_gaps, move, statuses
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
 from .render import render
@@ -258,10 +258,9 @@ def _save_then_archive(out: Path, cfg: dict[str, Any], model: dict[str, Any], do
         _archive(p)
 
 
-LOCKED_STATUSES = ("fixed", "reopened", "resolved")
-# A fix review applies only while the fix loop is open: a fixed finding, or a partial fix on a
-# confirmed or reopened one. Never to a resolved finding, which a rejection would reopen.
-REVIEWABLE_STATUSES = ("fixed", "confirmed", "reopened")
+# Which statuses lock a verdict, take a fix or take a review, and which moves are legal, is the
+# lifecycle table in checks.py. A fix review applies only while the fix loop is open; never to a
+# resolved finding, which a rejection would reopen.
 
 
 def _finding_files(f: dict[str, Any]) -> set[str]:
@@ -312,7 +311,7 @@ def cmd_verdicts(args, out: Path) -> int:
             warn(f"{path.name}: {errors[0]}")
             refused += 1
             continue
-        if index[v["finding"]].get("status") in LOCKED_STATUSES:
+        if lifecycle_row(index[v["finding"]].get("status"))["locked"]:
             warn(f"{path.name}: {v['finding']} is {index[v['finding']]['status']}; verdict not applied")
             skipped += 1
             done.append(path)
@@ -329,13 +328,19 @@ def cmd_verdicts(args, out: Path) -> int:
         f["verdict_records"] = records
         vs = [records[k] for k in sorted(records)]
         rulings = {v["verdict"] for v in vs}
+        try:
+            check_move(f, "uncertain" if len(rulings) > 1 else vs[0]["verdict"])
+        except StatemapError as exc:
+            warn(f"verdict for {fid} not applied: {exc}")
+            refused += 1
+            continue
         if len(rulings) > 1:
             disagreements += 1
-            f["status"] = "uncertain"
+            move(f, "uncertain")
             f["verdict_reason"] = "Verifiers disagree. " + " / ".join(
                 f"{v.get('verifier', 'verifier')}: {v['verdict']}: {v['reason']}" for v in vs)
         else:
-            f["status"] = vs[0]["verdict"]
+            move(f, vs[0]["verdict"])
             f["verdict_reason"] = " / ".join(v["reason"] for v in vs)
         f["verifier"] = ", ".join(v.get("verifier", "?") for v in vs)
         evs = [e for v in vs for e in v.get("evidence", [])]
@@ -377,13 +382,16 @@ def cmd_fixes(args, out: Path) -> int:
             refused += 1
             continue
         f = index[rec["finding"]]
-        if f.get("status") not in ("confirmed", "reopened", "fixed"):
-            warn(f"{path.name}: {rec['finding']} is {f.get('status', 'candidate')}, not confirmed; fix record not applied")
+        try:
+            check_move(f, "fixed")  # a fix record, even a partial one, needs a finding the fix loop is open on
+        except StatemapError as exc:
+            warn(f"{path.name}: {exc}; fix record not applied")
             refused += 1
             continue
         f["fix"] = dict(rec, review="pending") if rec["status"] in ("fixed", "partial") else rec
+        f["fix_rounds"] = f.get("fix_rounds", 0) + 1
         if rec["status"] == "fixed":
-            f["status"] = "fixed"
+            move(f, "fixed")
         applied += 1
         done.append(path)
     _save_then_archive(out, cfg, model, done)
@@ -398,7 +406,7 @@ def cmd_reviews(args, out: Path) -> int:
     model = _load(out, cfg)
     index = {f["id"]: f for f in model.get("findings", [])}
     done: list[Path] = []
-    accepted = rejected = refused = 0
+    accepted = rejected = refused = capped = 0
     rdir = out / "reviews"
     for path in sorted(rdir.glob("*.json")) if rdir.exists() else []:
         rec, err = _read_record(path)
@@ -411,7 +419,7 @@ def cmd_reviews(args, out: Path) -> int:
             f = index[rec["finding"]]
             if not f.get("fix"):
                 errors = [f"{rec['finding']} has no fix record to review"]
-            elif f["fix"].get("review") != "pending" or f.get("status") not in REVIEWABLE_STATUSES:
+            elif f["fix"].get("review") != "pending" or not lifecycle_row(f.get("status"))["reviewable"]:
                 errors = [f"{rec['finding']} is {f.get('status', 'candidate')} and its fix is not waiting for review; "
                           "review not applied"]
         if errors:
@@ -420,14 +428,38 @@ def cmd_reviews(args, out: Path) -> int:
             continue
         f["fix"]["review"] = rec
         if rec["verdict"] == "rejected":
-            f["status"] = "confirmed"  # back to the fixers; brief fix shows them this review
+            f["fix_rejections"] = f.get("fix_rejections", 0) + 1
+            if f["fix_rejections"] >= FIX_ROUND_CAP + f.get("fix_rounds_extra", 0):
+                move(f, "needs_decision")  # the cap: no fourth round unless a person asks (`statemap retry`)
+                capped += 1
+            else:
+                move(f, "confirmed")  # back to the fixers; brief fix shows them this review
             rejected += 1
         else:
             accepted += 1
         done.append(path)
     _save_then_archive(out, cfg, model, done)
-    print(f"fix reviews: {accepted} accepted, {rejected} rejected (back to fix), refused {refused}")
+    print(f"fix reviews: {accepted} accepted, {rejected} rejected ({rejected - capped} back to fix), refused {refused}")
+    if capped:
+        print(f"{capped} finding(s) rejected {FIX_ROUND_CAP} times now need a decision from a person: see `statemap plan`. "
+              "`statemap retry <id>` allows one more round.")
     return 1 if refused else 0
+
+
+def cmd_retry(args, out: Path) -> int:
+    """A person lifts the fix-round cap for one finding: it goes back to confirmed with one more round allowed."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    f = next((x for x in model.get("findings", []) if x["id"] == args.id), None) if args.id else None
+    if f is None:
+        raise StatemapError("retry needs the id of a finding that needs a decision (`statemap plan` lists them)")
+    if f.get("status") != "needs_decision":
+        raise StatemapError(f"{f['id']} is {f.get('status', 'candidate')}; only a finding that needs a decision can be retried")
+    move(f, "confirmed")
+    f["fix_rounds_extra"] = f.get("fix_rounds_extra", 0) + 1
+    _save(out, cfg, model)
+    print(f"{f['id']} is confirmed again with one more fix round allowed")
+    return 0
 
 
 def cmd_gap(args, out: Path) -> int:
@@ -452,9 +484,12 @@ def cmd_gap(args, out: Path) -> int:
         reason = (args.reason or "").strip()
         if not reason:
             raise StatemapError("dismissing a gap needs --reason: say why it is not a real miss")
+        check_gap_move(g, "dismissed")
         g.update(status="dismissed", dismissed_reason=reason[:500], dismissed_at=now_iso())
         g.pop("covered_by", None)
     else:
+        if g["status"] != "dismissed":
+            raise StatemapError(f"gap {g['id']} is {g['status']}, not dismissed: only a dismissed gap can be reopened")
         g.pop("dismissed_reason", None)
         g.pop("dismissed_at", None)
         g["status"] = "open"
@@ -469,8 +504,8 @@ def cmd_tasks(args, out: Path) -> int:
     cfg = load_config(out)
     model = _load(out, cfg)
     order = ["critical", "high", "medium", "low", "info"]
-    rows = [f for f in model.get("findings", []) if f.get("status") in ("confirmed", "uncertain", "reopened", "fixed")]
-    rows.sort(key=lambda f: (f["status"] != "reopened", order.index(f["severity"]), f["id"]))
+    rows = [f for f in model.get("findings", []) if f.get("status") in statuses("real") + ("uncertain", "fixed")]
+    rows.sort(key=lambda f: (f["status"] not in ("needs_decision", "reopened"), order.index(f["severity"]), f["id"]))
     paths = bundle_paths(out, cfg["name"])
     lines = [
         "---", f"bundle: {cfg['name']}", "bundle_role: tasks", "---", "",
@@ -493,6 +528,9 @@ def cmd_tasks(args, out: Path) -> int:
         where = ", ".join(f"{e['file']}:{e['line']}" for e in evs[:3]) or "no evidence line"
         box = "x" if f["status"] == "fixed" else " "
         lines.append(f"- [{box}] **{f['severity']} · {f['check']}** ({f['status']}, {f['id']}): {f['message']}")
+        if f["status"] == "needs_decision":
+            lines.append(f"  - **Needs a decision from a person:** the fix was rejected {f.get('fix_rejections', 0)} times "
+                         f"(the cap is {FIX_ROUND_CAP}), so no further fix is briefed. `statemap retry {f['id']}` allows one more round.")
         lines.append(f"  - Where: {where}")
         if f.get("suggestion"):
             lines.append(f"  - Fix: {f['suggestion']}")
@@ -837,6 +875,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("status", help="where the review stands and what to run next")
     sub.add_parser("plan", help="every subagent job still to run, with its model tier")
     sub.add_parser("fixes", help="stage 8: apply fix records to findings")
+    s = sub.add_parser("retry", help="allow one more fix round for a finding that hit the cap and needs a decision")
+    s.add_argument("id", help="finding id, F-...")
     sub.add_parser("reviews", help="stage 8: apply adversarial fix reviews (a rejected fix goes back to the fixers)")
     s = sub.add_parser("gap", help="list the gaps verifiers reported, or dismiss one with a reason")
     s.add_argument("action", choices=["list", "dismiss", "reopen"])

@@ -1,6 +1,6 @@
 {
   "bundle_role": "style",
-  "about": "Presentation sidecar for the statemap report. Edit this, never the HTML. Colour carries meaning only; each colour below has a legend entry in the report.",
+  "about": "Presentation sidecar for the statemap report. Edit this, never the HTML. Colour carries meaning only; each colour below has a legend entry in the report. Colour is never the only cue: every colour here is paired with a text label in the report, and the test suite checks the contrast ratios (4.5:1 for text on a colour, 3:1 for lines and outlines).",
   "font": "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif",
   "mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
   "state_kinds": {
@@ -12,7 +12,7 @@
     },
     "normal": {
       "fill": "#F1EFE8",
-      "stroke": "#888780",
+      "stroke": "#6F6E69",
       "text": "#2C2C2A",
       "label": "Normal"
     },
@@ -41,25 +41,25 @@
       "label": "Critical"
     },
     "high": {
-      "colour": "#D85A30",
+      "colour": "#B8420F",
       "label": "High"
     },
     "medium": {
-      "colour": "#BA7517",
+      "colour": "#8A5A0B",
       "label": "Medium"
     },
     "low": {
-      "colour": "#378ADD",
+      "colour": "#1F5FA8",
       "label": "Low"
     },
     "info": {
-      "colour": "#888780",
+      "colour": "#5F5E5A",
       "label": "Info"
     }
   },
   "status": {
     "candidate": {
-      "colour": "#888780",
+      "colour": "#5F5E5A",
       "label": "Not yet verified"
     },
     "confirmed": {
@@ -67,7 +67,7 @@
       "label": "Confirmed"
     },
     "uncertain": {
-      "colour": "#BA7517",
+      "colour": "#8A5A0B",
       "label": "Uncertain"
     },
     "reopened": {
@@ -85,6 +85,10 @@
     "resolved": {
       "colour": "#0F6E56",
       "label": "Resolved since last run"
+    },
+    "needs_decision": {
+      "colour": "#7A2E8E",
+      "label": "Needs a decision"
     }
   },
   "categories": {
@@ -116,7 +120,7 @@
     }
   },
   "edges": {
-    "default": "#888780",
+    "default": "#6F6E69",
     "inferred_dash": "5 4",
     "entry": "#534AB7"
   },
@@ -135,7 +139,7 @@
     },
     "partial": {
       "label": "Partly there",
-      "colour": "#BA7517"
+      "colour": "#8A5A0B"
     },
     "missing": {
       "label": "Missing",
@@ -143,7 +147,7 @@
     },
     "unbound": {
       "label": "Not bound yet",
-      "colour": "#888780"
+      "colour": "#5F5E5A"
     },
     "held": {
       "label": "Holds",
@@ -164,11 +168,11 @@
         "label": "Low risk"
       },
       "medium": {
-        "colour": "#BA7517",
+        "colour": "#8A5A0B",
         "label": "Medium risk"
       },
       "high": {
-        "colour": "#D85A30",
+        "colour": "#B8420F",
         "label": "High risk"
       }
     },
@@ -185,11 +189,11 @@
       "label": "New"
     },
     "reopened": {
-      "colour": "#D85A30",
+      "colour": "#B8420F",
       "label": "Reopened"
     },
     "severity_changed": {
-      "colour": "#BA7517",
+      "colour": "#8A5A0B",
       "label": "Severity changed"
     },
     "resolved": {
@@ -201,7 +205,7 @@
       "label": "Sent back to verification"
     },
     "still_open": {
-      "colour": "#888780",
+      "colour": "#5F5E5A",
       "label": "Still open"
     }
   }

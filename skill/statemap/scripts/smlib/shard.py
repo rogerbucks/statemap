@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .checks import FIX_ROUND_CAP, statuses
 from .inventory import extractable, fragment_state
 from .util import (
     REFERENCES_DIR,
@@ -153,7 +154,12 @@ def _workdir(workdir: str | None, cfg: dict[str, Any], kind: str) -> str:
     if not workdir:
         raise StatemapError(f"brief {kind} needs --workdir: a branch or worktree made for the fixes, "
                             "so nothing is changed in the reviewed repo by accident")
-    return str(Path(workdir).expanduser().resolve())
+    wd = Path(workdir).expanduser().resolve()  # follows symlinks
+    repo = Path(cfg["repo"]).expanduser().resolve()
+    if wd == repo:
+        raise StatemapError(f"brief {kind}: --workdir {wd} is the reviewed repo itself. Fixes never run there: make a "
+                            f"git worktree on a new branch (`git -C {repo} worktree add <path> -b <branch>`) and pass its path")
+    return str(wd)
 
 
 def _fill(text: str, values: dict[str, str]) -> str:
@@ -507,7 +513,7 @@ FIX_BATCH = 6
 def fix_batches(model: dict[str, Any]) -> list[list[dict[str, Any]]]:
     """Confirmed findings grouped by the file they start in, so one agent owns each file."""
     # A simplification held by an experience item waits for a person to change the mission.
-    todo = [f for f in model.get("findings", []) if f.get("status") in ("confirmed", "reopened")
+    todo = [f for f in model.get("findings", []) if f.get("status") in statuses("fixable")
             and not f.get("protected_by")]
     by_file: dict[str, list[dict[str, Any]]] = {}
     for f in todo:
@@ -741,7 +747,7 @@ def brief_opportunities(out: Path, cfg: dict[str, Any], component: str) -> Path:
     from .simplify import file_hash
     covers = {f: h for f in files if (h := file_hash(model, f))}
     mine = {m["id"] for m in model["machines"] if m.get("component") == component}
-    found = [f for f in model.get("findings", []) if f.get("status") in ("confirmed", "reopened", "uncertain")
+    found = [f for f in model.get("findings", []) if f.get("status") in statuses("real") + ("uncertain",)
              and (f.get("machine") in mine or any(e.get("file") in covers for e in f.get("evidence") or []))]
     exp = [f for f in model.get("findings", []) if f["category"] == "experience" and f.get("status") != "rejected"
            and f.get("machine") in mine and f not in found]
@@ -837,6 +843,10 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
         if fb:
             lines.append("fix (only with the user's go-ahead): " + ", ".join(
                 f"{i}={fix_tier(b, cfg)}" for i, b in enumerate(fb, start=1)) + f"  ({S} brief fix <n> --workdir <worktree>)")
+        stuck = [f for f in model.get("findings", []) if f.get("status") == "needs_decision"]
+        if stuck:
+            lines.append(f"needs a decision from a person (fix rejected {FIX_ROUND_CAP} times; no further fix is briefed): "
+                         + ", ".join(f["id"] for f in stuck) + f"  (`{S} retry <id>` allows one more round)")
     cost = _cost_line(out, lines, data if shards_path.exists() else None)
     if cost:
         lines.insert(0, cost)

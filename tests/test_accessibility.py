@@ -1,0 +1,257 @@
+"""The report meets WCAG 2.2 AA: contrast of the style file and page colours, and the page's structure."""
+
+import json
+import re
+import shutil
+import unittest
+from html.parser import HTMLParser
+
+from helpers import FIXTURE, ROOT, gold_out, run
+from smlib import render
+
+STYLE = json.loads((ROOT / "skill" / "statemap" / "style" / "statemap.style.json").read_text())
+WHITE = "#ffffff"  # pills carry white text
+
+
+def luminance(hex_colour: str) -> float:
+    h = hex_colour.lstrip("#")
+    chan = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in chan]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def contrast(a: str, b: str) -> float:
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+class Contrast(unittest.TestCase):
+    def need(self, fg, bg, ratio, what):
+        self.assertGreaterEqual(contrast(fg, bg), ratio, f"{what}: {fg} on {bg} is {contrast(fg, bg):.2f}:1, needs {ratio}:1")
+
+    def test_the_formula_matches_known_values(self):
+        self.assertAlmostEqual(contrast("#000000", "#ffffff"), 21, places=1)
+        self.assertAlmostEqual(contrast("#777777", "#ffffff"), 4.48, places=1)
+
+    def test_every_pill_colour_carries_white_text_at_4_5(self):
+        groups = {"severity": STYLE["severity"], "status": STYLE["status"], "mission_status": STYLE["mission_status"],
+                  "layers": STYLE["layers"], "risk": STYLE["opportunity"]["risk"],
+                  "delta": {k: v for k, v in STYLE["delta"].items() if isinstance(v, dict)}}
+        for group, items in groups.items():
+            for key, v in items.items():
+                self.need(WHITE, v["colour"], 4.5, f"{group}.{key} pill text")
+                self.assertTrue(v.get("label"), f"{group}.{key} has no text label, so colour would be the only cue")
+        self.need(WHITE, STYLE["opportunity"]["accent"], 4.5, "opportunity accent pill text")
+
+    def test_every_status_has_a_colour_and_a_label(self):
+        from smlib.checks import LIFECYCLE
+        self.assertEqual(set(STYLE["status"]), set(LIFECYCLE))
+
+    def test_state_kinds_text_on_fill_and_outline_on_the_drawing(self):
+        for key, k in STYLE["state_kinds"].items():
+            self.need(k["text"], k["fill"], 4.5, f"state kind {key} label")
+            self.need(k["stroke"], render.DIAGRAM_BG, 3, f"state kind {key} outline")
+
+    def test_lines_in_the_drawing_are_3_to_1(self):
+        self.need(STYLE["edges"]["default"], render.DIAGRAM_BG, 3, "default edge")
+        self.need(STYLE["edges"]["entry"], render.DIAGRAM_BG, 3, "entry edge")
+        for key, v in STYLE["severity"].items():
+            self.need(v["colour"], render.DIAGRAM_BG, 4.5, f"severity {key} flag text and outline on the drawing")
+        self.need(render.DIAGRAM_TEXT, render.DIAGRAM_BG, 4.5, "edge labels")
+
+    def test_page_colours_in_both_schemes(self):
+        for scheme, t in render.TOKENS.items():
+            for fg in ("fg", "muted", "ok", "warn"):
+                self.need(t[fg], t["bg"], 4.5, f"{scheme} {fg} on page")
+                self.need(t[fg], t["card"], 4.5, f"{scheme} {fg} on card")
+            self.need(t["banner_fg"], t["banner_bg"], 4.5, f"{scheme} banner")
+            self.need(t["line"], t["bg"], 3, f"{scheme} control and card outlines")
+            self.need(t["focus"], t["bg"], 3, f"{scheme} focus ring on page")
+            self.need(t["focus"], t["card"], 3, f"{scheme} focus ring on card")
+            self.need(STYLE["opportunity"]["accent"], t["bg"], 3, f"{scheme} opportunity outline") if scheme == "light" else None
+
+
+class Page(HTMLParser):
+    """Collects what the structural tests need from the rendered report."""
+
+    def __init__(self):
+        super().__init__()
+        self.headings, self.ids, self.links, self.svgs, self.tables = [], [], [], [], []
+        self.tags, self.attrs = [], []
+        self._link = None
+        self._svg = None
+        self._table = None
+        self._head = None
+        self._title = None
+        self.focusable = []
+        self.title_text = ""
+        self.body_seen = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        self.tags.append(tag)
+        self.attrs.append((tag, a))
+        if "id" in a:
+            self.ids.append(a["id"])
+        if tag == "body":
+            self.body_seen = True
+        if tag in ("a", "input", "summary") and self.body_seen:
+            self.focusable.append((tag, a))
+        if re.fullmatch(r"h[1-6]", tag):
+            self._head = [int(tag[1]), ""]
+        if tag == "a":
+            self._link = [a.get("href", ""), ""]
+        if tag == "svg":
+            self._svg = {"attrs": a, "title": False, "desc": False}
+            self.svgs.append(self._svg)
+        if tag == "title" and self._svg is not None:
+            self._svg["title"] = True
+        if tag == "title" and self._svg is None:
+            self._title = ""
+        if tag == "desc" and self._svg is not None:
+            self._svg["desc"] = True
+        if tag == "table":
+            self._table = {"caption": False, "th": []}
+            self.tables.append(self._table)
+        if tag == "caption" and self._table is not None:
+            self._table["caption"] = True
+        if tag == "th" and self._table is not None:
+            self._table["th"].append(a.get("scope"))
+
+    def handle_endtag(self, tag):
+        if re.fullmatch(r"h[1-6]", tag) and self._head:
+            self.headings.append(tuple(self._head))
+            self._head = None
+        if tag == "a" and self._link:
+            self.links.append(tuple(self._link))
+            self._link = None
+        if tag == "svg":
+            self._svg = None
+        if tag == "table":
+            self._table = None
+        if tag == "title" and self._title is not None:
+            self.title_text, self._title = self._title, None
+
+    def handle_data(self, data):
+        if self._head:
+            self._head[1] += data
+        if self._link:
+            self._link[1] += data
+        if self._title is not None:
+            self._title += data
+
+
+class RenderedReport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.out = gold_out()
+        # With the shop's mission accepted, so the mission table and its sub-headings are on the page too.
+        for name in ("mission.json", "expectations.json"):
+            shutil.copy(FIXTURE / name, cls.out / name)
+        assert run(cls.out, "analyse") == 0
+        assert run(cls.out, "render") == 0
+        cls.raw = next(cls.out.glob("*.report.html")).read_text()
+        cls.page = Page()
+        cls.page.feed(cls.raw)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.out, ignore_errors=True)
+
+    def test_document_language_title_and_viewport(self):
+        self.assertIn('<html lang="en">', self.raw)
+        self.assertTrue(self.page.title_text.strip())
+        self.assertIn("width=device-width,initial-scale=1", self.raw)
+        self.assertNotIn("user-scalable=no", self.raw)
+
+    def test_landmarks_and_a_skip_link_first_in_the_tab_order(self):
+        tags = self.page.tags
+        for landmark in ("header", "nav", "main"):
+            self.assertEqual(tags.count(landmark), 1, landmark)
+        tag, attrs = self.page.focusable[0]
+        self.assertEqual((tag, attrs.get("class"), attrs.get("href")), ("a", "skip", "#main"))
+        self.assertIn("main", self.page.ids)
+        nav = next(a for t, a in self.page.attrs if t == "nav")
+        self.assertTrue(nav.get("aria-label"))
+
+    def test_the_altitude_switch_works_from_the_keyboard_and_shows_focus(self):
+        radios = [a for t, a in self.page.attrs if t == "input"]
+        self.assertEqual(len(radios), 3)
+        for a in radios:
+            self.assertTrue(a.get("aria-label"))
+            self.assertNotIn("tabindex", a)
+        self.assertIn(":focus-visible", self.raw)
+        self.assertRegex(self.raw, r"#alt-o:focus-visible~nav label\[for=alt-o\]")
+
+    def test_one_h1_and_no_skipped_heading_levels(self):
+        levels = [lvl for lvl, _ in self.page.headings]
+        self.assertEqual(levels.count(1), 1)
+        self.assertEqual(levels[0], 1)
+        for prev, cur in zip(levels, levels[1:]):
+            self.assertLessEqual(cur, prev + 1, f"heading level jumps from h{prev} to h{cur}")
+        self.assertTrue(all(text.strip() for _, text in self.page.headings), "an empty heading")
+
+    def test_every_section_is_named_by_its_heading(self):
+        sections = [a for t, a in self.page.attrs if t == "section" and a.get("id")]
+        self.assertGreaterEqual(len(sections), 5)
+        for a in sections:
+            labelled = a.get("aria-labelledby")
+            self.assertTrue(labelled, f"section {a['id']} has no accessible name")
+            self.assertIn(labelled, self.page.ids)
+
+    def test_ids_are_unique_and_every_in_page_link_lands(self):
+        ids = self.page.ids
+        self.assertEqual(len(ids), len(set(ids)), sorted({i for i in ids if ids.count(i) > 1}))
+        for href, text in self.page.links:
+            if href.startswith("#") and len(href) > 1:
+                self.assertIn(href[1:], ids, f"{text!r} links to a missing target")
+
+    def test_link_text_makes_sense_out_of_context(self):
+        vague = {"", "here", "click here", "more", "link", "read more", "this", "go"}
+        for href, text in self.page.links:
+            self.assertNotIn(text.strip().lower(), vague, f"link to {href} has the text {text!r}")
+        self.assertTrue(any(t.startswith("finding ") for _, t in self.page.links) or any(t.startswith("machine ") for _, t in self.page.links))
+
+    def test_every_drawing_is_an_image_with_a_name_and_a_description(self):
+        self.assertTrue(self.page.svgs)
+        for s in self.page.svgs:
+            self.assertEqual(s["attrs"].get("role"), "img")
+            self.assertTrue(s["title"] and s["desc"])
+            for ref in s["attrs"]["aria-labelledby"].split():
+                self.assertIn(ref, self.page.ids + re.findall(r'<(?:title|desc) id="([^"]+)"', self.raw))
+
+    def test_severity_and_status_are_words_as_well_as_colours(self):
+        pills = re.findall(r'<span class="pill" style="background:#[0-9A-Fa-f]{6}">([^<]*)</span>', self.raw)
+        self.assertTrue(pills)
+        self.assertTrue(all(p.strip() for p in pills), "a coloured pill with no text")
+        cards = re.findall(r'<article class="finding sev-(\w+)[^"]*"[^>]*><div class="fh"><span class="pill"[^>]*>([^<]+)</span>', self.raw)
+        self.assertTrue(cards)
+        for sev, label in cards:
+            self.assertEqual(label.lower(), sev)
+        # A flagged state or transition in a drawing also carries a shape and the severity word.
+        self.assertRegex(self.raw, r'<text [^>]*class="fl"[^>]*>▲ (critical|high|medium|low|info)</text>')
+
+    def test_tables_have_captions_and_column_headers(self):
+        self.assertTrue(self.page.tables)
+        for t in self.page.tables:
+            self.assertTrue(t["caption"])
+            self.assertTrue(t["th"] and all(s == "col" for s in t["th"]))
+
+    def test_the_mission_section_is_on_the_page(self):
+        self.assertIn('id="mission"', self.raw)
+        self.assertTrue(any("Mission capabilities" in c or "Mission" in c for _, c in self.page.headings))
+
+    def test_it_stays_offline_with_no_scripts(self):
+        self.assertNotRegex(self.raw, r"(?i)<script|\son\w+=|javascript:")
+        self.assertNotRegex(self.raw, r"(?i)(src|href)=\"https?://|@import|url\(\s*['\"]?https?:")
+        self.assertNotIn("<link", self.raw)
+
+    def test_a_print_stylesheet_hides_chrome_and_forces_a_light_page(self):
+        css = re.search(r"@media print\{(.*)\}\s*</style>", self.raw, re.S).group(1)
+        self.assertIn(".skip,nav.alts{display:none}", css)
+        self.assertIn("--bg:#ffffff", css)
+        self.assertIn("break-inside:avoid", css)
+
+
+if __name__ == "__main__":
+    unittest.main()

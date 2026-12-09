@@ -280,6 +280,8 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
    fixers write the tests and record them `not_run`. Pass `--run-tests` only on the user's
    yes, or when the worktree runs in a sandbox.
 2. Make a branch or worktree for the fixes (in a git repo: a new worktree on a new branch).
+   **Never the reviewed repo itself:** `brief fix` and `brief review` refuse a `--workdir`
+   that resolves (symlinks followed) to the repo `S init` was given.
 3. `S plan` lists fix batches; each batch owns the files its findings start in. Run
    batches **one after another** unless their files are disjoint. For each:
    `S brief fix <n> --workdir <worktree> [--run-tests]` and a subagent on the tier `S plan` gives.
@@ -291,15 +293,39 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
    special cases, duplicated or hard-coded logic, swallowed errors, races, tests tied to
    the implementation, no regression test, or loosened checks. `S reviews` applies the
    rulings. A rejected fix goes back to `confirmed`, and the next fix brief shows the
-   reviewer's reasons. Loop steps 3 to 5 until every fix is accepted or needs a decision,
-   for **at most 3 rounds**. A fix still rejected after the third goes to the user with the
-   reviewer's reasons; do not start a fourth unless they ask.
+   reviewer's reasons. Loop steps 3 to 5 until every fix is accepted or needs a decision.
+   **The cap is in the code:** `S reviews` counts the rejections per finding, and on the
+   third the finding becomes `needs_decision`. `brief fix` leaves it out, and `S plan`,
+   tasks.md and the report list it with the reviewer's reasons. Take it to the user; only
+   if they ask for another round, `S retry <id>` puts it back to `confirmed` with one more
+   round allowed.
 6. **Prove the fixes in the same OUT**, so the fix records and statuses carry over:
    `S init <worktree> --force` (re-points the review at the worktree and keeps its settings),
    then stages 1, 2 (only changed files are re-extracted), 3 and 7. A fix counts only when
    its finding is gone (`resolved`); a finding still present is `reopened`. Verdicts on
    files that changed go back to candidate and are verified again.
 7. Report the diff to the user, with any non-blocking fragility notes; they review and commit.
+
+### The finding lifecycle
+
+| Status | Meaning | Moves to (and what moves it) |
+|---|---|---|
+| `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict) |
+| `confirmed` | a verifier agrees it is real | `fixed` (a fix record), `needs_decision` (the fix cap), `uncertain` or `rejected` (a later verdict), `resolved` (the code no longer has it), `candidate` (the code it rests on changed) |
+| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `resolved`, `candidate` |
+| `rejected` | a verifier says it is a false positive | `confirmed`, `uncertain` (a later verdict), `candidate` (the code changed) |
+| `fixed` | a fix record was applied and waits for a re-run, and for its fix review while `fix.review` is `pending` | `resolved` (a re-run shows it gone), `reopened` (a re-run shows it still there), `confirmed` (the review rejected the fix), `needs_decision` (the review rejected it for the third time) |
+| `reopened` | a fix was applied and the finding is still there | `fixed`, `confirmed` (the review rejected the fix), `needs_decision`, `resolved` |
+| `needs_decision` | the fix was rejected three times: no further fix is briefed | `confirmed` (`S retry <id>`, one more round) or `resolved` |
+| `resolved` | gone from the code since the last run | `reopened` (it came back) |
+
+A finding with no status is `candidate`. Verdicts are not applied to `fixed`, `reopened`,
+`needs_decision` or `resolved` findings: the fix loop owns them. Only `confirmed` and
+`reopened` findings are briefed for fixing; a fix review applies only to `fixed`,
+`confirmed` and `reopened` findings with a fix waiting. Any other move is refused with a
+message saying where the finding is and where it may go. The code is the source of this
+table: `LIFECYCLE` in `scripts/smlib/checks.py`; gaps (`open`, `covered`, `dismissed`) have
+their own small table next to it.
 
 ### Summarise for the user
 

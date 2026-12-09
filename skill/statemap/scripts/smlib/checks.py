@@ -12,7 +12,7 @@ from collections import defaultdict, deque
 from typing import Any, Callable, Iterator
 
 from .model import CROSS_CHANNELS, event_key
-from .util import fingerprint
+from .util import StatemapError, fingerprint
 
 Finding = dict[str, Any]
 CHECKS: list[tuple[str, str, Callable[[dict[str, Any]], Iterator[Finding]]]] = []
@@ -20,6 +20,88 @@ CHECKS: list[tuple[str, str, Callable[[dict[str, Any]], Iterator[Finding]]]] = [
 FAILURE_WORDS = re.compile(r"(?i)fail|error|reject|exception|abort|timeout|timed_out|denied|invalid|retry")
 EXIT_WORDS = re.compile(r"(?i)timeout|expire|cancel|abort|deadline|give_?up|ttl")
 DANGEROUS_SINKS = {"sql", "shell", "eval", "deserialise"}
+
+
+# ---------- the finding lifecycle: defined once, here ----------
+#
+# Every status a finding can hold, what each one means for the rest of the code, and the moves
+# between them. cli.py, render.py, mission.py, delta.py and the docs read this table; none keeps
+# its own list. A finding with no status is `candidate`.
+#
+#   real       a verifier confirmed it (confirmed, and still so while it is fixed again or waits for a person)
+#   open       still counts as a defect to deal with (mission, delta and the task list use this)
+#   shown      drawn on the diagrams and counted in the report (open, plus fixed until a re-run shows it gone)
+#   locked     a new verdict is not applied: the fix loop owns it
+#   fixable    `brief fix` picks it up
+#   reviewable a pending fix review may be applied to it
+#   done       hidden at the Working altitude (nothing left to do)
+#   moves      the statuses it may move to
+FIX_ROUND_CAP = 3  # a fix rejected this many times goes to a person (status needs_decision)
+
+LIFECYCLE: dict[str, dict[str, Any]] = {
+    "candidate":      {"real": False, "open": True,  "shown": True,  "locked": False, "fixable": False, "reviewable": False, "done": False,
+                       "moves": ("confirmed", "rejected", "uncertain")},
+    "confirmed":      {"real": True, "open": True,  "shown": True,  "locked": False, "fixable": True,  "reviewable": True,  "done": False,
+                       "moves": ("confirmed", "rejected", "uncertain", "fixed", "needs_decision", "resolved", "candidate")},
+    "uncertain":      {"real": False, "open": True,  "shown": True,  "locked": False, "fixable": False, "reviewable": False, "done": False,
+                       "moves": ("confirmed", "rejected", "uncertain", "resolved", "candidate")},
+    "rejected":       {"real": False, "open": False, "shown": False, "locked": False, "fixable": False, "reviewable": False, "done": True,
+                       "moves": ("confirmed", "rejected", "uncertain", "candidate")},
+    "fixed":          {"real": False, "open": False, "shown": True,  "locked": True,  "fixable": False, "reviewable": True,  "done": False,
+                       "moves": ("fixed", "confirmed", "needs_decision", "reopened", "resolved")},
+    "reopened":       {"real": True, "open": True,  "shown": True,  "locked": True,  "fixable": True,  "reviewable": True,  "done": False,
+                       "moves": ("fixed", "confirmed", "needs_decision", "resolved", "candidate")},
+    "needs_decision": {"real": True, "open": True,  "shown": True,  "locked": True,  "fixable": False, "reviewable": False, "done": False,
+                       "moves": ("confirmed", "resolved")},
+    "resolved":       {"real": False, "open": False, "shown": False, "locked": True,  "fixable": False, "reviewable": False, "done": True,
+                       "moves": ("reopened", "resolved")},
+}
+# `fixed` means a fix record was applied; whether its review is still waiting is f["fix"]["review"] == "pending".
+# A fix rejected by its reviewer goes back to `confirmed` until FIX_ROUND_CAP rejections, then `needs_decision`.
+# A person lifts needs_decision with `statemap retry` (back to confirmed, one more round allowed).
+
+
+def statuses(flag: str) -> tuple[str, ...]:
+    """The statuses whose table row has this flag set, in table order."""
+    return tuple(s for s, row in LIFECYCLE.items() if row[flag])
+
+
+def lifecycle_row(status: str | None) -> dict[str, Any]:
+    return LIFECYCLE[status or "candidate"]
+
+
+def check_move(f: dict[str, Any], new: str) -> None:
+    """Refuse a move the table does not allow, saying where the finding is and where it may go."""
+    old = f.get("status") or "candidate"
+    if old not in LIFECYCLE:
+        raise StatemapError(f"{f.get('id', '?')} has unknown status {old!r}; known: {', '.join(LIFECYCLE)}")
+    if new not in LIFECYCLE:
+        raise StatemapError(f"{f.get('id', '?')}: {new!r} is not a finding status; known: {', '.join(LIFECYCLE)}")
+    if new not in LIFECYCLE[old]["moves"]:
+        raise StatemapError(f"{f.get('id', '?')} cannot move from {old} to {new}; from {old} it may go to: "
+                            + ", ".join(LIFECYCLE[old]["moves"]))
+
+
+def move(f: dict[str, Any], new: str) -> dict[str, Any]:
+    """Set a finding's status through the table."""
+    check_move(f, new)
+    f["status"] = new
+    return f
+
+
+# Verifier-reported gaps have their own small table.
+GAP_MOVES: dict[str, tuple[str, ...]] = {
+    "open": ("open", "covered", "dismissed"),
+    "covered": ("open", "covered", "dismissed"),
+    "dismissed": ("open",),
+}
+
+
+def check_gap_move(g: dict[str, Any], new: str) -> None:
+    old = g.get("status", "open")
+    if new not in GAP_MOVES.get(old, ()):
+        raise StatemapError(f"gap {g.get('id', '?')} cannot move from {old} to {new}"
+                            + (f"; from {old} it may go to: {', '.join(GAP_MOVES[old])}" if old in GAP_MOVES else ""))
 
 
 def check(check_id: str, category: str):
@@ -1066,7 +1148,8 @@ def run_checks(model: dict[str, Any], only: set[str] | None = None) -> list[Find
     return sorted(found.values(), key=lambda f: (["critical", "high", "medium", "low", "info"].index(f["severity"]), f["check"], f["id"]))
 
 
-VERDICT_KEYS = ("status", "verdict_reason", "verifier", "verdict_evidence", "verdict_records", "verdict_hashes", "verdict_severity", "fix")
+VERDICT_KEYS = ("status", "verdict_reason", "verifier", "verdict_evidence", "verdict_records", "verdict_hashes", "verdict_severity", "fix",
+                "fix_rejections", "fix_rounds_extra")
 
 
 def _code_changed(model: dict[str, Any], old: dict[str, Any]) -> bool:
@@ -1094,6 +1177,7 @@ def match_gaps(model: dict[str, Any]) -> None:
                 continue
             if any(e["file"] == ge["file"] and abs(e.get("line", 0) - ge["line"]) <= GAP_LINE_SLACK
                    for e in (f.get("evidence") or []) + (f.get("verdict_evidence") or []) for ge in g["evidence"]):
+                check_gap_move(g, "covered")
                 g["status"], g["covered_by"] = "covered", f["id"]
                 break
 
@@ -1164,8 +1248,10 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             continue
         if old.get("status") in ("fixed", "resolved"):
             # The finding is still there after a fix: reopen it.
-            f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "fix") if k in old})
-            f["status"] = "reopened"
+            f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "fix", "fix_rejections", "fix_rounds_extra")
+                      if k in old})
+            f["status"] = old["status"]
+            move(f, "reopened")
         elif old.get("status", "candidate") != "candidate":
             if old.get("status") in ("confirmed", "rejected", "uncertain") and _code_changed(model, old):
                 f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
@@ -1186,8 +1272,8 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             fresh.append(old)  # its mission or simplify record could not be read: hold it as it was
         elif _source_withdrawn(model, old):
             continue  # the person dropped that capability, invariant or simplify pass: not a fix
-        elif old.get("status") in ("confirmed", "fixed", "reopened", "uncertain"):
-            fresh.append(dict(old, status="resolved"))
+        elif old.get("status") in statuses("real") + ("uncertain", "fixed"):  # a candidate nobody judged just drops away
+            fresh.append(move(dict(old), "resolved"))
     model["findings"] = fresh
     mission.adjust_findings(model)
     fresh = model["findings"]

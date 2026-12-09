@@ -24,7 +24,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from .checks import _rank, _successors, check, ev, expanded, finding, proven_rank, states_of
+from .checks import _rank, _successors, check, ev, expanded, finding, proven_rank, states_of, statuses
 from .shard import safe_path
 from .util import read_json, warn
 
@@ -35,7 +35,7 @@ EXPECT_PROPOSED = "expectations.proposed.json"
 
 PRIORITY_SEVERITY = {"must": "high", "should": "medium", "could": "low"}
 PARTIAL_SEVERITY = {"must": "medium", "should": "low", "could": "info"}
-OPEN = ("candidate", "confirmed", "uncertain", "reopened")
+OPEN = statuses("open")  # the lifecycle table in checks.py
 SEARCH_LIMIT = 20000
 
 
@@ -368,7 +368,7 @@ def trace(model: dict[str, Any]) -> list[dict[str, Any]]:
         hits = [f for f in findings if _on_path(f, row["path"], pev)]
         if hits:
             row["findings_on_path"] = [f["id"] for f in hits]
-            confirmed = [f for f in hits if f["status"] in ("confirmed", "reopened")
+            confirmed = [f for f in hits if f["status"] in statuses("real")
                          and f["severity"] in ("critical", "high")]
             if confirmed and row["status"] == "met":
                 row["status"] = "partial"

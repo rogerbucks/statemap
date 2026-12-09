@@ -14,11 +14,12 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from .checks import statuses
 from .inventory import extractable, fragment_state, repo_commit
 from .util import StatemapError, now_iso, read_json, write_json
 
 SCHEMA = "statemap.snapshot/1"
-OPEN = ("candidate", "confirmed", "uncertain", "reopened")
+OPEN = statuses("open")  # the lifecycle table in checks.py
 GONE = ("resolved",)
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 HASH_LEN = 16
