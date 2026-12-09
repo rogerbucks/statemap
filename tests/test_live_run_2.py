@@ -215,6 +215,43 @@ class LockAndSnapshots(unittest.TestCase):
         finally:
             shutil.rmtree(out, ignore_errors=True)
 
+    def test_a_takeover_never_removes_a_live_lock_that_replaced_the_stale_one(self):
+        out = Path(tempfile.mkdtemp(prefix="statemap-lock-"))
+        lock = out / util.LOCK_NAME
+        try:
+            lock.write_text("99999999")
+            stale = util._stale_owner(lock)  # contender A judges the lock stale ...
+            self.assertEqual(stale, "99999999")
+            lock.unlink()  # ... contender B takes it over and writes its own live lock ...
+            lock.write_text(str(os.getpid()))
+            util._take_over(lock, stale, "A")  # ... then A acts on its old judgement
+            self.assertEqual(lock.read_text(), str(os.getpid()))
+            self.assertEqual([p.name for p in out.iterdir()], [util.LOCK_NAME])  # nothing left behind
+            lock.write_text("99999999")  # a lock still stale is removed
+            util._take_over(lock, "99999999", "A")
+            self.assertFalse(lock.exists())
+            lock.write_text("")  # a fresh, still-empty lock is a run about to fill it in: not stale
+            util._take_over(lock, "", "A")
+            self.assertTrue(lock.exists())
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_release_only_removes_a_lock_that_still_holds_our_token(self):
+        out = Path(tempfile.mkdtemp(prefix="statemap-lock-"))
+        lock = out / util.LOCK_NAME
+        try:
+            lock.write_text("someone-else")
+            util._release(lock, str(os.getpid()))
+            self.assertEqual(lock.read_text(), "someone-else")
+            util._release(lock, "someone-else")
+            self.assertFalse(lock.exists())
+            self.assertEqual(list(out.iterdir()), [])
+            with util.out_lock(out):
+                lock.write_text("intruder")  # replaced while we ran: our release leaves it alone
+            self.assertEqual(lock.read_text(), "intruder")
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
     def test_two_snapshots_in_one_second_get_two_names(self):
         out = gold_out()
         try:

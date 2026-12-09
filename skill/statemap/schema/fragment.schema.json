@@ -357,6 +357,7 @@
           "enum": [
             "declared",
             "observed",
+            "both",
             "inferred"
           ]
         },
@@ -371,6 +372,10 @@
         "entry": {
           "type": "boolean",
           "description": "Reachable from outside the system (route, CLI, cron, UI, consumer of an external queue)"
+        },
+        "registered": {
+          "type": "boolean",
+          "description": "Called by name through a registry the code walks (a decorator that appends to a list, a dispatch table), so no direct caller exists. A `call` transition so marked is not an orphan"
         },
         "can_fail": {
           "type": "boolean"

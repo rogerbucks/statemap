@@ -36,6 +36,20 @@ rules that contradict each other, an approval that can be skipped.
 | Systems named: "the expenses system", "the bank" | `channel: "external"` on the steps that reach them |
 | "Must", "must never", "only if" | guards and `auth`; also add the sentence to `notes` so the mission can use it |
 
+## A document that describes code is not a second reader or writer
+
+A procedure, README or SKILL.md that explains what a command does, which files it reads or what
+a lifecycle table says is **describing** the code, not acting on it. Do not give it a transition
+that consumes the same event or file as the code that really reads it: that makes two components
+"handle" one event and the checks report a conflict between a program and its own manual. When
+the document is the only description of a process (no code), model it as the guide says. When
+code in the repo does the same thing, model the document's steps only as far as they add
+something the code does not say, and use `notes` for the rest.
+
+Prose such as "a gap closes", "the loop ends" or "the case is closed" about a thing other than the
+process itself is not an end state of the process: mark `kind: terminal` only for where the
+process finishes.
+
 ## Evidence
 
 - `line` is the line in the file where the step, rule or state is stated; `end_line` if it

@@ -57,7 +57,9 @@ that held or was violated, a landed or drift mark, a plan that is `accepted`, an
 opportunity that is `promoted`. They are written once, or worked out again on every run
 from scratch, and nothing moves them on.
 
-- Mark the final ones `kind: terminal`. A state a run only ever ends in is a resting place,
+- Mark the final ones `kind: terminal`. A final state is one the thing stays in for good; prose
+  that merely uses the word ("a gap closes", "the loop ends", "the file is closed") is not a
+  terminal mark and does not make a state final. A state a run only ever ends in is a resting place,
   and `dead-end-state` and `cannot-finish` then leave it alone.
 - Mark the machine `long_lived: true` when the statuses are recomputed each run, or kept
   in a store that other runs read, so the entity as a whole is never "finished".
@@ -65,6 +67,30 @@ from scratch, and nothing moves them on.
   (`f["status"] = "resolved"`) or by not copying the old status forward (a fresh record
   replaces the old one). Both are transitions: record them as `observed`, with the
   assignment or the replacing line as evidence, so the state is not seen as unreachable.
+
+## Bind a lifecycle to the code that moves it
+
+When a doc, table or enum describes a status lifecycle (`LIFECYCLE`, a transitions table, a
+"Moves to" column), the machine is the code's, not the document's. Find the code that makes the
+moves and record it, or the review reports every move as "declared but not implemented" and every
+state as having no way out.
+
+- **Search for the writers**: every place that assigns the status field or calls the function that
+  does (`f["status"] = x`, `move(f, x)`, `setStatus(x)`, a state-machine library's `transition()`).
+  A generic writer in one function (`move(f, verdict)`) is the observed move for every caller
+  that passes a value through it; the callers that pick the target (`cmd_verdicts`, `cmd_reviews`,
+  `analyse`) are the transitions' evidence too.
+- **A moving target covers every allowed move.** When the new status is a variable, not a
+  literal, the writer can make any move the table allows from the current status: record an
+  `observed` transition for each allowed `from -> to` pair, with the writing line as evidence.
+  Do not record only the one literal you happened to see.
+- **A table and its writer in one file**: declare the move and observe it in one transition with
+  `"source": "both"` (a fragment cannot hold the same transition id twice). Use `declared` or
+  `observed` alone only when that is all this file does; the merge adds up what other files say.
+- **Leaving the status unset is a move too**: a record rebuilt without its old status falls back
+  to the default (`candidate`); record that as an observed move to the default.
+- Mark a state `terminal` only if the table gives it no way out. Every state a table lets move
+  on is `normal`.
 
 ## What to look for, by layer
 
@@ -177,7 +203,9 @@ Most false "nothing calls this" findings are calls the extractor read past.
     dispatches. A function registered in a table (a decorator such as `@check(...)` that
     appends to `CHECKS`, a `COMMANDS = {...}` map) is called through that table: it is not
     an orphan, so do not leave its `call` transition without a caller. Emit from the loop
-    that walks the table.
+    that walks the table (`run_checks` for `CHECKS`), **and** set `"registered": true` on the
+    registered function's own `call` transition, so it is not reported even when the loop is in a
+    file nobody extracted with it.
 
   The brief lists the imports in your files that point at other files in the repo.
 - **Calls inside one file count too.** If a function has its own machine or `call`
@@ -221,6 +249,11 @@ Ops: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in` (value a list). Leave `gua
 out for anything with OR, function calls or side effects. When branches are an `if/elif`
 chain, each later branch's guard includes the negation of the earlier ones (that is what
 makes them exclusive); write it that way.
+
+**A try/except pair is exclusive, not a choice.** The code after a `try` body that finished and
+the `except` handler never both run. Give the success branch the guard `no exception` and the
+handler the guard `exception raised` (or the exception's name), or record the handler as the
+`failure_to` of the step; do not leave two unguarded moves from one state on one event.
 
 **Never leave the guard off a branch.** Two transitions from one state on one event with
 no guard on either look like a contradiction to the checks. If the code picks one with

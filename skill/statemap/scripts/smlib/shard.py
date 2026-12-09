@@ -449,6 +449,16 @@ def _write_brief(out: Path, name: str, text: str) -> Path:
     return path
 
 
+SECOND_NOTE = """## You are the second, independent verifier
+
+Another verifier has ruled on these findings and you have not seen the ruling. It may have been run on the same
+model tier as you, so independence has to come from how you work: do not look for the first ruling, start from
+the opposite of the claim (what would have to be true of the code for this finding to be false?), search for
+that evidence first, and confirm only when you cannot find it.
+
+"""
+
+
 def brief_verify(out: Path, cfg: dict[str, Any], batch: int, second: bool = False) -> Path:
     model = _load_model(out, cfg)
     batches = verify_batches(model, second)
@@ -472,6 +482,7 @@ def brief_verify(out: Path, cfg: dict[str, Any], batch: int, second: bool = Fals
         "BATCH": str(batch) + (" (independent second opinion)" if second else ""),
         "REPO": str(cfg["repo"]),
         "OUT": str(out),
+        "SECOND_NOTE": SECOND_NOTE if second else "",
         "FINDINGS": fence("\n\n".join(items)),
         "SCHEMA": str(SCHEMA_DIR / "verdict.schema.json"),
         "CHECKS": str(REFERENCES_DIR / "checks.md"),

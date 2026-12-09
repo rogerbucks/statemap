@@ -153,14 +153,9 @@ def out_lock(out: Path, wait: float = LOCK_WAIT):
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         except FileExistsError:
-            if _lock_is_stale(path):
-                # Take it over atomically: only the run whose rename succeeds goes on to remove it.
-                grave = path.with_name(f"{LOCK_NAME}.{mine}.stale")
-                try:
-                    os.rename(path, grave)
-                    grave.unlink()
-                except OSError:
-                    pass
+            stale = _stale_owner(path)
+            if stale is not None:
+                _take_over(path, stale, mine)
                 continue
             if time.monotonic() >= deadline:
                 raise StatemapError(f"another statemap run holds {path}; wait for it, or delete that file if it is stale") from None
@@ -174,27 +169,91 @@ def out_lock(out: Path, wait: float = LOCK_WAIT):
     try:
         yield
     finally:
+        _release(path, mine)
+
+
+def _grave(path: Path, mine: str) -> Path:
+    return path.with_name(f"{LOCK_NAME}.{mine}.{os.urandom(4).hex()}.grave")
+
+
+def _restore(grave: Path, path: Path) -> None:
+    """Put a lock we moved aside by mistake back. link() fails rather than overwrite a lock taken since."""
+    try:
+        os.link(grave, path)
+    except OSError:
+        pass
+    try:
+        grave.unlink()
+    except OSError:
+        pass
+
+
+def _take_over(path: Path, stale: str, mine: str) -> None:
+    """Remove a lock judged stale, without ever removing a live run's lock that replaced it.
+
+    Reading the lock and removing it are two steps, and another run may take it over in between. So move it to a
+    name only this call uses, read what was moved, and delete it only if it still holds the owner judged stale;
+    otherwise it is a live lock that was swapped in meanwhile, and it goes back.
+    """
+    import time
+    grave = _grave(path, mine)
+    try:
+        os.rename(path, grave)
+    except OSError:
+        return  # someone else got there first
+    try:
+        moved = grave.read_text().strip()
+    except OSError:
+        return
+    try:
+        fresh = stale == "" and time.time() - grave.stat().st_mtime <= LOCK_EMPTY_GRACE
+    except OSError:
+        return
+    if moved == stale and not fresh:
         try:
-            if path.read_text().strip() == mine:  # never remove a lock another run now holds
-                path.unlink()
+            grave.unlink()
         except OSError:
             pass
+    else:
+        _restore(grave, path)
 
 
-def _lock_is_stale(path: Path) -> bool:
-    """Held by a process that is gone; or a file never filled in (its writer died first) that is a few seconds old.
+def _release(path: Path, mine: str) -> None:
+    """Remove our lock only if the file still holds our token, moving it aside first so the check and the delete
+    cannot straddle another run's takeover."""
+    grave = _grave(path, mine)
+    try:
+        os.rename(path, grave)
+    except OSError:
+        return
+    try:
+        held = grave.read_text().strip()
+    except OSError:
+        return
+    if held == mine:
+        try:
+            grave.unlink()
+        except OSError:
+            pass
+    else:
+        _restore(grave, path)  # never remove a lock another run now holds
 
-    A live holder keeps the lock however long it runs.
+
+def _stale_owner(path: Path) -> str | None:
+    """The text of a lock that is stale, else None.
+
+    Stale: held by a process that is gone; or a file never filled in (its writer died first) that is a few seconds
+    old. A live holder keeps the lock however long it runs.
     """
     import time
     try:
         text = path.read_text().strip()
         age = time.time() - path.stat().st_mtime
     except OSError:
-        return False
+        return None
     if text.isdigit() and int(text) > 0:
-        return not _pid_alive(int(text))
-    return age > LOCK_EMPTY_GRACE
+        return text if not _pid_alive(int(text)) else None
+    return text if age > LOCK_EMPTY_GRACE else None
 
 
 def sha256_file(path: Path) -> str:

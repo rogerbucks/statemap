@@ -92,9 +92,11 @@ Read `references/model-routing.md` before dispatching. In short:
   its files contain (sinks, auth and payment words, routes, enums, concurrency) and sets
   `model` to the tier for it: `fast`, `mid` or `strong`. Use the shard's `model`.
 - **`strong`** for audit, lift, security, verification and the orchestrating session.
-- **`deepest`** for the security pass on components with critical files, and as the
-  independent second verifier on critical findings and high security findings.
-- **`deepest`** also for the opportunities pass (5d), where taste and breadth matter most.
+- **`deepest`** for exactly four jobs: the security pass on components with critical files, the
+  independent second verifier on critical findings and high security findings, the fix review of
+  critical or security fixes, and the opportunities pass (5d). If `deepest` is unavailable, they run
+  on `strong` at high effort; the second verifier then stays independent as
+  `references/model-routing.md` says (fresh subagent, refute-first brief).
 - **`strong`** for the feature and work-back planners (5e); the anchors, milestones,
   checks and confidence are scripts.
 - **Fix:** `mid`, or `strong` for critical, security and paradox findings.

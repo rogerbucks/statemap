@@ -49,6 +49,12 @@ each):
 - work handed to a person, subagent or other program uses channel `external`
 - a person saying yes or no is a guard with both answers, not `auth` and not a `wait`
 - a shell script with `set -e` marks its failing steps `propagates`
+- a lifecycle described in a doc or table is bound to the code that makes its moves (every
+  allowed move recorded as observed when the target status is a variable; `"source": "both"`
+  when one file declares and makes a move)
+- a function registered through a decorator or table (`@check`) has `"registered": true`
+- a try body and its except handler have exclusive guards, and a doc that describes a file is
+  not recorded as a second reader of it
 - a known machine id is reused, and `terminal` is only for states that are final for good
 
 Then run:

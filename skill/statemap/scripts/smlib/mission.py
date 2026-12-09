@@ -113,7 +113,8 @@ def _starts(model: dict[str, Any], index: dict, refs: list[str] | None) -> list[
             if (m, x) in index:
                 out.append((m, x))
         return out
-    return [n for n, (m, t) in index.items() if t.get("entry") and not m.get("generated")]
+    # A function registered in a table the code walks is started by that walk: it is a start too.
+    return [n for n, (m, t) in index.items() if (t.get("entry") or t.get("registered")) and not m.get("generated")]
 
 
 def search(model: dict[str, Any], starts: list, goal, index: dict, succ: dict) -> dict[str, Any]:
