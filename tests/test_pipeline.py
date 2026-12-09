@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from helpers import FIXTURE, gold_out, run
+from smlib import plain
 from smlib.inventory import common_root, component_of, risk_tier, signals_for
 from smlib.model import stitch
 from smlib.shard import fence, safe_path
@@ -315,6 +316,34 @@ class ValidateTests(unittest.TestCase):
         errors, warnings = check_fragment(f, self.files)
         self.assertEqual(errors, [])
         self.assertTrue(any("only repeats the code name" in w for w in warnings))
+
+    def test_a_stage_label_that_restates_its_id_is_dropped_and_the_rest_of_the_fragment_is_kept(self):
+        f = self.frag()
+        f["machines"][0]["states"][1]["label"] = "T"
+        errors, warnings = check_fragment(f, self.files)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("dropped" in w and "auto-worded" in w for w in warnings))
+        self.assertNotIn("label", f["machines"][0]["states"][1])  # the stage is worded from its id and marked auto-worded
+        self.assertEqual(f["machines"][0]["states"][0]["label"], "where it begins")
+        self.assertEqual(len(f["machines"][0]["transitions"]), 1)
+        self.assertTrue(plain.state_auto(f["machines"][0]["states"][1]))
+
+    def test_a_label_over_the_length_the_schema_gives_warns_and_is_kept(self):
+        f = self.frag()
+        f["machines"][0]["states"][0]["label"] = "w" * 91
+        f["machines"][0]["transitions"][0]["label"] = "when " + "x" * 120
+        errors, warnings = check_fragment(f, self.files)
+        self.assertEqual(errors, [])
+        self.assertEqual(sum("is longer than" in w for w in warnings), 2)
+        self.assertEqual(f["machines"][0]["states"][0]["label"], "w" * 91)
+
+    def test_the_schema_checker_knows_maxlength_and_minlength(self):
+        from smlib.jsonschema_lite import validate as schema_validate
+        schema = {"type": "string", "maxLength": 3, "minLength": 2}
+        self.assertEqual(schema_validate("abc", schema), [])
+        self.assertIn("longer than 3", schema_validate("abcd", schema)[0])
+        self.assertIn("shorter than 2", schema_validate("a", schema)[0])
+        self.assertTrue(schema_validate({"call": ""}, {"type": "object", "properties": {"call": {"type": "string", "minLength": 1}}}))
 
     def test_a_label_note_naming_an_unknown_machine_warns(self):
         f = self.frag()

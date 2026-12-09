@@ -1,7 +1,7 @@
 """A small JSON Schema validator: the subset statemap's own schemas use.
 
 Supports type, enum, required, properties, additionalProperties (false),
-items, pattern, minimum, minItems and local $ref (#/$defs/name).
+items, pattern, minimum, minItems, maxLength, minLength and local $ref (#/$defs/name).
 Anything else in a schema is ignored, so keep the schemas inside this subset.
 """
 
@@ -52,6 +52,11 @@ def validate(instance: Any, schema: dict, root: dict | None = None, path: str = 
     if isinstance(instance, str) and "pattern" in schema:
         if not re.search(schema["pattern"], instance):
             errors.append(f"{path}: {instance!r} does not match {schema['pattern']}")
+    if isinstance(instance, str):
+        if "maxLength" in schema and len(instance) > schema["maxLength"]:
+            errors.append(f"{path}: is longer than {schema['maxLength']} characters ({len(instance)})")
+        if "minLength" in schema and len(instance) < schema["minLength"]:
+            errors.append(f"{path}: is shorter than {schema['minLength']} characters ({len(instance)})")
     if isinstance(instance, (int, float)) and not isinstance(instance, bool) and "minimum" in schema:
         if instance < schema["minimum"]:
             errors.append(f"{path}: {instance} is below {schema['minimum']}")

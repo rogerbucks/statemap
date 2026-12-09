@@ -391,7 +391,9 @@ own capability.
   builds its sentences from them and keeps the code name in small print. A stage or move without one is
   worded from its code name and marked "auto-worded" (`validate` only warns). **Full condition logic:**
   a move's `guard_expr` is a tree (`all`, `any`, `not`, comparisons, and `call` for a function call or side
-  effect), and the report shows it as a nested list ("All of these", "Any one of these", "Not"). The
+  effect; one variable can be compared with another using `var2`, and a count or length is marked
+  `"int": true` so `n > 0 and n < 1` is ruled out), and the report shows it as a nested list ("All of
+  these", "Any one of these", "Not"). The
   overlap, impossible-branch and uncovered-case checks reason over the tree and say "could not decide"
   (sent to a verifier) when it is too big or too odd, never "no overlap". Beside every move, "Check this" shows the evidence line and a link to the code; with scripting
   on, a "looks right / looks wrong" tick is saved in this browser only and never sent anywhere.

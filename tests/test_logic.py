@@ -140,7 +140,7 @@ class Overlap(unittest.TestCase):
         self.assertEqual(self.found(m), [])
 
     def test_a_tree_too_big_or_too_odd_is_undecided_and_goes_to_a_verifier_never_no_overlap(self):
-        odd = self.moves(t("when", "<", "noon"), t("when", ">=", "noon"))
+        odd = self.moves(t("when", "<", "noon"), t("when", ">", "9am"))
         self.assertEqual(guard_overlap_detail(*odd["transitions"])[0], "undecided")
         found = self.found(odd)
         self.assertEqual(len(found), 1)
@@ -165,7 +165,7 @@ class NeverASilentNo(Overlap):
         self.assertEqual(len(self.found(m)), 1)
 
     def test_two_inferred_moves_with_an_undecidable_tree_are_still_reported(self):
-        m = self.moves(t("when", "<", "noon"), t("when", ">=", "noon"))
+        m = self.moves(t("when", "<", "noon"), t("when", ">", "9am"))
         for tr in m["transitions"]:
             tr["sources"] = ["inferred"]
         self.assertEqual(len(self.found(m)), 1)
@@ -237,6 +237,243 @@ class NeverASilentNo(Overlap):
                 for x, y, f, g in itertools.product(range(-1, 6), range(-1, 6), (False, True), (False, True)):
                     self.assertFalse(holds(expr, {"x": x, "y": y, "\1f()": f, "\1g()": g}), expr)
         self.assertGreater(checked, 40)
+
+
+def two_moves(ga, gb):
+    return machine("m", [{"id": "a", "kind": "initial"}, "b", "c"], [
+        {"id": "t1", "from": "a", "event": "go", "to": "b", "guard": "g1", "guard_expr": ga, "evidence": [{"file": "f.py", "line": 1}]},
+        {"id": "t2", "from": "a", "event": "go", "to": "c", "guard": "g2", "guard_expr": gb, "evidence": [{"file": "f.py", "line": 2}]}])
+
+
+def rel(var, op, var2, **more):
+    return {"var": var, "op": op, "var2": var2, **more}
+
+
+def whole(var, op, value):
+    return {"var": var, "op": op, "value": value, "int": True}
+
+
+class QuickContradictions(unittest.TestCase):
+    def test_a_condition_with_its_own_negation_is_impossible_even_beside_a_huge_tree(self):
+        huge = {"all": [{"any": [t("a", "==", i) for i in range(20)]} for _ in range(3)]}
+        for expr in ({"all": [t("x", ">", 5), {"not": t("x", ">", 5)}]},
+                     {"all": [t("x", ">", 5), t("x", "<=", 5)]},
+                     {"all": [huge, call("f()"), {"not": call("f()")}]},
+                     {"all": [huge, {"var": "u", "op": "<", "var2": "v"}, {"var": "u", "op": ">=", "var2": "v"}]},
+                     {"any": []},
+                     {"not": {"any": [t("x", ">", 5), {"not": t("x", ">", 5)}]}}):
+            self.assertEqual(logic.solve(expr)[0], logic.UNSAT, expr)
+
+    def test_the_quick_check_never_claims_more_than_it_proves(self):
+        for expr in ({"any": [t("x", ">", 5), {"not": t("x", ">", 5)}]}, {"all": [t("x", ">", 5), t("x", "<", 9)]},
+                     {"all": [call("f()"), call("g()")]}, {"not": {"all": [t("x", ">", 5), t("y", "<", 1)]}}):
+            self.assertFalse(logic.quick_unsat(expr), expr)
+            self.assertEqual(logic.solve(expr)[0], logic.SAT, expr)
+
+    def test_a_branch_is_impossible_when_every_value_that_could_fit_is_ruled_out_even_if_a_term_is_undecidable(self):
+        self.assertEqual(logic.solve({"all": [t("x", ">=", 5), t("x", "<=", 5), t("x", "!=", 5)]})[0], logic.UNSAT)
+        self.assertEqual(logic.solve({"all": [t("x", "==", "a"), t("x", "!=", "a"), t("x", "<", "m")]})[0], logic.UNSAT)
+        self.assertEqual(logic.solve({"all": [t("x", "==", "a"), t("x", "<", "m")]})[0], logic.UNKNOWN)  # a real unknown stays one
+
+
+class WholeNumbers(unittest.TestCase):
+    def test_a_count_cannot_sit_strictly_between_neighbours(self):
+        self.assertEqual(logic.solve({"all": [whole("n", ">", 0), whole("n", "<", 1)]})[0], logic.UNSAT)
+        self.assertEqual(logic.solve({"all": [t("n", ">", 0), t("n", "<", 1)]})[0], logic.SAT)  # a price could be 0.5
+        self.assertEqual(logic.solve({"all": [whole("n", ">", 0), whole("n", "<", 3), whole("n", "!=", 1), whole("n", "!=", 2)]})[0], logic.UNSAT)
+        self.assertEqual(logic.solve({"all": [whole("n", "==", 1.5)]})[0], logic.UNSAT)
+        self.assertEqual(logic.solve({"all": [whole("n", "in", [0.5, 1.5])]})[0], logic.UNSAT)
+
+    def test_examples_are_whole_numbers(self):
+        for expr in ({"all": [whole("n", ">", 0.2), whole("n", "<", 5)]}, whole("n", ">", 2.5), whole("n", "<", -0.5),
+                     {"all": [whole("n", ">=", 1), whole("n", "!=", 1)]}, whole("n", "!=", 0)):
+            verdict, wit = logic.solve(expr)
+            self.assertEqual(verdict, logic.SAT, expr)
+            self.assertEqual(wit["n"], int(wit["n"]), expr)
+        self.assertEqual(logic.solve({"all": [whole("n", ">", 0.2), whole("n", "<", 5)]})[1]["n"], 1)
+
+    def test_the_int_mark_on_one_move_reaches_the_overlap_of_two_moves(self):
+        # one move says n > 0, the other n < 1: only fractions are in both, and a count has none
+        m = two_moves(whole("n", ">", 0), t("n", "<", 1))
+        self.assertIsNone(guard_overlap_detail(*m["transitions"])[0])
+        m = two_moves(t("n", ">", 0), t("n", "<", 1))
+        self.assertEqual(guard_overlap_detail(*m["transitions"])[0], "definite")
+
+    def test_int_must_be_true_or_false(self):
+        self.assertTrue(logic.tree_errors({**t("n", ">", 0), "int": "yes"}))
+        self.assertEqual(logic.tree_errors(whole("n", ">", 0)), [])
+
+
+class TwoVariables(unittest.TestCase):
+    def holds(self, terms, wit):
+        env = {k: v for k, v in wit.items() if not k.startswith("\1")}
+        return all(logic._holds(x["op"], env[x["var"]], env[x["var2"]] if "var2" in x else x["value"]) for x in terms)
+
+    def test_shape(self):
+        self.assertEqual(logic.tree_errors(rel("used", "<", "limit")), [])
+        self.assertEqual(logic.tree_errors(rel("used", "<", "limit", int=True)), [])
+        for bad in ({"var": "x", "op": "<", "var2": "y", "value": 1}, {"var": "x", "op": "<"}, rel("x", "in", "y"),
+                    rel("x", "<", ""), {"var": "x", "op": "<", "var2": "y", "extra": 1}):
+            self.assertTrue(logic.tree_errors(bad), bad)
+
+    def test_a_pair_that_cannot_both_hold_is_impossible(self):
+        for terms in ([rel("a", "<", "b"), rel("a", ">=", "b")], [rel("a", "<", "b"), rel("b", "<", "a")],
+                      [rel("a", "<", "b"), rel("b", "<", "c"), rel("c", "<", "a")], [rel("a", "==", "b"), rel("a", "!=", "b")],
+                      [rel("a", "==", "b"), rel("b", "==", "c"), rel("a", "!=", "c")], [rel("a", "<", "a")], [rel("a", "!=", "a")]):
+            self.assertEqual(logic.solve({"all": terms})[0], logic.UNSAT, terms)
+        for terms in ([rel("a", "<=", "a")], [rel("a", "==", "a")]):
+            self.assertEqual(logic.solve({"all": terms})[0], logic.SAT, terms)
+
+    def test_an_example_is_returned_only_when_it_is_checked(self):
+        for terms in ([rel("a", "<", "b")], [rel("a", "<", "b"), t("b", "<", 5), t("a", ">", 3)],
+                      [rel("a", "<", "b"), rel("b", "<", "c")], [rel("a", "!=", "b"), t("a", "==", "x")],
+                      [rel("used", ">=", "limit"), t("limit", "==", 10)], [rel("a", "<", "b", int=True), t("a", ">", 0), t("b", "<", 3)]):
+            verdict, wit = logic.solve({"all": terms})
+            self.assertEqual(verdict, logic.SAT, terms)
+            self.assertTrue(self.holds(terms, wit), (terms, wit))
+        _, wit = logic.solve({"all": [rel("a", "<", "b", int=True), t("a", ">", 0), t("b", "<", 3)]})
+        self.assertEqual((wit["a"], wit["b"]), (1, 2))
+
+    def test_whole_numbers_leave_no_room_between_neighbours(self):
+        # a < b with both whole, a >= 1 and b <= 1 has no answer; here it is only "could not decide", never "no"
+        verdict, _ = logic.solve({"all": [rel("a", "<", "b", int=True), t("a", ">=", 1), t("b", "<=", 1)]})
+        self.assertNotEqual(verdict, logic.SAT)
+
+    def test_when_no_example_is_found_it_is_could_not_decide_never_no(self):
+        verdict, _ = logic.solve({"all": [rel("a", "==", "b"), t("a", "==", 1), t("b", "==", 2)]})
+        self.assertEqual(verdict, logic.UNKNOWN)
+        m = two_moves(rel("a", "==", "b"), {"all": [t("a", "==", 1), t("b", "==", 2)]})
+        self.assertEqual(guard_overlap_detail(*m["transitions"])[0], "undecided")
+
+    def test_the_overlap_of_two_moves_with_two_variable_conditions(self):
+        m = two_moves(rel("used", "<", "limit"), rel("used", ">=", "limit"))
+        self.assertIsNone(guard_overlap_detail(*m["transitions"])[0])
+        m = two_moves(rel("used", "<", "limit"), t("used", "<", 5))
+        level, wit = guard_overlap_detail(*m["transitions"])
+        self.assertEqual(level, "definite")
+        self.assertIn("used", wit)
+
+    def test_the_report_words_a_two_variable_comparison(self):
+        node = plain.cond_node(rel("used_bytes", "<", "limit"))
+        self.assertEqual(node["code"], "used_bytes < limit")
+        self.assertIn("less than", node["text"])
+        self.assertNotIn("None", node["text"])
+
+    def test_a_literal_that_looks_like_a_name_warns(self):
+        warn = logic.tree_warnings(t("user.id", "==", "order.owner_id"))
+        self.assertEqual(len(warn), 1)
+        self.assertIn("var2", warn[0])
+        self.assertTrue(logic.tree_warnings({"all": [t("a", "==", "b"), t("b", ">", 1)]}))  # "b" is a variable in the same tree
+        self.assertTrue(logic.tree_warnings(t("s", "in", ["paid", "Status.SHIPPED"])))
+        self.assertEqual(logic.tree_warnings({"all": [t("order.region", "==", "EU"), t("status", "==", "paid")]}), [])
+        self.assertEqual(logic.tree_warnings(rel("a", "<", "b")), [])
+
+    def test_validate_warns_about_a_name_in_value_but_keeps_the_fragment(self):
+        f = Shapes().frag(t("user.id", "==", "order.owner_id"))
+        errors, warnings = check_fragment(f, Shapes.files)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("var2" in w for w in warnings))
+        self.assertEqual(check_fragment(Shapes().frag(rel("user.id", "==", "order.owner_id")), Shapes.files), ([], []))
+
+
+class ReviewFindings(unittest.TestCase):
+    def test_true_false_beside_numbers_is_never_a_proved_no(self):
+        for expr in ({"all": [t("x", "==", 1), t("x", "!=", True)]}, {"all": [t("x", "==", 0), t("x", "!=", False)]},
+                     {"all": [t("x", "==", True), t("x", "!=", 1)]}, {"all": [t("x", "in", [1]), t("x", "not in", [True])]},
+                     {"all": [t("x", "in", [1, 2]), t("x", "!=", True), t("x", "!=", 2)]}):
+            self.assertEqual(logic.solve(expr)[0], logic.UNKNOWN, expr)
+
+    def test_a_whole_number_example_never_collides_with_false_or_true(self):
+        self.assertEqual(logic.solve(whole("b", "!=", False))[0], logic.UNKNOWN)
+        self.assertEqual(logic.solve(whole("b", "not in", [False, "a"]))[0], logic.UNKNOWN)
+
+    def test_not_is_pushed_through_only_comparisons_that_have_an_exact_opposite(self):
+        text = {"not": {"any": [t("x", "<", "a"), t("x", ">=", "a")]}}
+        self.assertNotEqual(logic.solve(text)[0], logic.UNSAT)  # x = 5 makes both false
+        self.assertEqual(logic.solve({"not": {"any": [t("x", "<", 3), t("x", ">=", 3)]}})[0], logic.UNSAT)
+        self.assertNotEqual(logic.solve({"all": [{"var": "x", "op": "~", "value": 1}]})[0], logic.UNSAT)
+
+    def test_very_large_whole_numbers_stay_exact(self):
+        big = 2 ** 53
+        self.assertEqual(logic.solve({"all": [whole("x", ">=", big + 1), whole("x", "<=", big + 1), whole("x", "!=", big)]})[1], {"x": big + 1})
+        self.assertEqual(logic.solve({"all": [t("x", "==", big + 1), t("x", ">", big)]})[0], logic.SAT)
+        verdict, wit = logic.solve({"all": [whole("x", ">=", big + 1), whole("x", "<", big + 2)]})
+        self.assertEqual((verdict, wit["x"]), (logic.SAT, big + 1))
+        self.assertNotEqual(logic.solve(t("x", ">", 10 ** 400))[0], logic.UNSAT)  # too big for a decimal: could not decide, no crash
+
+    def test_a_wide_condition_with_a_long_chain_stays_quick(self):
+        import time
+        chain = [rel(f"v{i}", "<", f"v{i + 1}") for i in range(11)]
+        wide = [{"any": [t(f"w{i}", "==", 1), t(f"w{i}", "==", 2)]} for i in range(8)]
+        start = time.time()
+        verdict, wit = logic.solve({"all": chain + wide})
+        self.assertLess(time.time() - start, 2.0)
+        self.assertEqual(verdict, logic.SAT)  # found by following the chain, not in name order
+        self.assertTrue(all(wit[f"v{i}"] < wit[f"v{i + 1}"] for i in range(11)))
+
+
+class RandomTrees(unittest.TestCase):
+    """Every yes comes with an example that makes the condition true; every no holds on a grid of values."""
+    GRID_INT = list(range(-2, 8))
+    GRID_ANY = [x / 2 for x in range(-4, 16)]
+
+    @staticmethod
+    def holds(n, env):
+        if isinstance(n, list):
+            n = {"all": n}
+        if "op" in n:
+            a = env[n["var"]]
+            b = env[n["var2"]] if "var2" in n else n["value"]
+            return logic._holds(n["op"], a, b)
+        if "call" in n:
+            return env["\1" + n["call"]]
+        if "not" in n:
+            return not RandomTrees.holds(n["not"], env)
+        return all(RandomTrees.holds(c, env) for c in n["all"]) if "all" in n else any(RandomTrees.holds(c, env) for c in n["any"])
+
+    def make(self, rng, ints):
+        def term():
+            v = rng.choice("xyz")
+            op = rng.choice(logic.OPS)
+            kind = rng.random()
+            mark = {"int": True} if v in ints else {}
+            if kind < 0.3 and op not in ("in", "not in"):
+                return {"var": v, "op": op, "var2": rng.choice([x for x in "xyz" if x != v] + [v] * (rng.random() < 0.1)), **mark}
+            val = rng.choice([0, 1, 2, 3, 4.5, 0.5])
+            return {"var": v, "op": op, "value": [val, val + 1] if op in ("in", "not in") else val, **mark}
+
+        def rand(d=0):
+            if d > 2 or rng.random() < 0.4:
+                return term() if rng.random() < 0.9 else {"call": rng.choice(["f()", "g()"])}
+            k = rng.choice(["all", "any", "not"])
+            return {"not": rand(d + 1)} if k == "not" else {k: [rand(d + 1) for _ in range(rng.randint(1, 3))]}
+        return rand()
+
+    def test_random_conditions(self):
+        import itertools
+        import random
+        rng = random.Random(2024)
+        counts = {logic.SAT: 0, logic.UNSAT: 0, logic.UNKNOWN: 0}
+        for _ in range(500):
+            expr = self.make(rng, {v for v in "xyz" if rng.random() < 0.4})
+            # a variable is a whole number when any term says so (for a two-variable term, both of its variables)
+            ints = {n for leaf in logic.leaves(expr) if leaf.get("int") for n in (leaf["var"], leaf.get("var2")) if n}
+            verdict, wit = logic.solve(expr)
+            counts[verdict] += 1
+            if verdict == logic.SAT:
+                env = {"x": 0, "y": 1, "z": 2, "\1f()": False, "\1g()": False}
+                if any(isinstance(v, dict) for v in wit.values()):
+                    continue
+                env.update(wit)
+                for v in ints:
+                    self.assertEqual(env[v], int(env[v]), (expr, wit))
+                self.assertTrue(self.holds(expr, env), (expr, wit))
+            elif verdict == logic.UNSAT:
+                grids = [self.GRID_INT if v in ints else self.GRID_ANY for v in "xyz"]
+                for x, y, z, f, g in itertools.product(*grids, (False, True), (False, True)):
+                    self.assertFalse(self.holds(expr, {"x": x, "y": y, "z": z, "\1f()": f, "\1g()": g}), expr)
+        self.assertGreater(counts[logic.SAT], 100)
+        self.assertGreater(counts[logic.UNSAT], 5)
 
 
 class DeadAndUncovered(unittest.TestCase):

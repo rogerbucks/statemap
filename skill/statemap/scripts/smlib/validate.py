@@ -115,6 +115,9 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
     """Return (errors, warnings) for one fragment. files maps path -> inventory entry."""
     errors = schema_validate(frag, _schema("fragment"))
     warnings: list[str] = []
+    # A plain label that runs long is a style problem, not a broken fragment: it warns and the fragment is kept.
+    warnings.extend(e for e in errors if re.search(r"\.label: is longer than \d+ characters", e))
+    errors = [e for e in errors if e not in warnings]
     if errors:
         return errors, warnings
     is_pass = frag["file"].startswith(PASS_PREFIXES)
@@ -174,10 +177,13 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
             if t.get("label") and _restates(t["label"], t["event"], t.get("guard")):  # a new field: refused
                 errors.append(f"{tw}: label {t['label']!r} only repeats the code name; say what it means in plain words")
         for s in m["states"]:
-            # A stage's `label` existed before plain labels, so a restating one only warns: an error here would make `build`
-            # skip the whole fragment and silently drop its machines.
+            # A stage's `label` existed before plain labels, so a restating one is not an error (that would make `build` skip
+            # the whole fragment): the label is dropped, so the stage is worded from its id and marked auto-worded, and
+            # everything else in the fragment is kept.
             if s.get("label") and _restates(s["label"], s["id"]):
-                warnings.append(f"{where} state {s['id']}: label {s['label']!r} only repeats the code name; say what it means in plain words")
+                warnings.append(f"{where} state {s['id']}: label {s['label']!r} only repeats the code name, so it is dropped and "
+                                "the stage is auto-worded; say what it means in plain words")
+                del s["label"]
         unlabelled_s = sum(1 for s in m["states"] if not s.get("label"))
         unlabelled_t = sum(1 for t in m["transitions"] if not t.get("label"))
         if unlabelled_s or unlabelled_t:
@@ -186,6 +192,10 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
         if files is not None:
             for s in m["states"]:
                 errors.extend(_evidence_errors(s.get("evidence", []), files, f"{where} state {s['id']}"))
+    names = {n for m in frag["machines"] for t in m["transitions"] for n in logic.term_names(t.get("guard_expr"))}
+    for m in frag["machines"]:
+        for t in m["transitions"]:
+            warnings.extend(f"machine {m['id']} transition {t.get('id')}: {w}" for w in logic.tree_warnings(t.get("guard_expr"), names))
     mids = {m["id"] for m in frag["machines"]}
     for ln in frag.get("label_notes", []):
         if re.split(r"[#@]", ln["target"], maxsplit=1)[0] not in mids:

@@ -277,10 +277,19 @@ tree, so overlaps, impossible branches and uncovered cases can be checked mechan
 ]}
 ```
 
-A comparison's `value` is a literal (a number, text, true/false or a list of them). When the code compares
-with **another variable or a named constant** (`user.id == order.owner_id`, `status == Status.PAID`), do
-not put that name in `value`, where it would be read as the text "order.owner_id": write the whole
-comparison as a `call` (`{"call": "user.id == order.owner_id"}`), so the checks treat it as unknown.
+A comparison's `value` is a literal (a number, text, true/false or a list of them). Three more rules:
+
+- **Two variables:** when the code compares one variable with another (`used < limit`,
+  `user.id == order.owner_id`), write `{"var": "used", "op": "<", "var2": "limit"}`, with `var2` instead of
+  `value`. Never put the other variable's name in `value`, where it would be read as that text. `in` and
+  `not in` take a list `value`, not `var2`. The checks reason about how the two compare, and say "could not
+  decide" when they cannot, which is safe.
+- **A named constant** (`status == Status.PAID`) is not a literal either: write the whole comparison as a
+  `call` (`{"call": "status == Status.PAID"}`), so the checks treat it as unknown. `validate` warns when a
+  `value` text looks like a variable or constant name.
+- **Whole numbers:** add `"int": true` to a comparison when the code shows the variable is a count, a length, a
+  size or an integer type (`len(items)`, `quantity: int`). Then `n > 0 and n < 1` is impossible and the
+  worked examples are whole numbers. Leave it out when the variable could be fractional (a price, a rate).
 
 Write one move per branch of the code, not one move with an OR hidden in a string: keep an OR
 as `any` inside one `guard_expr` when the code treats it as one branch. Do not drop a part of the

@@ -22,7 +22,9 @@ page says what each word means. Back to the [README](../../../README.md), [SKILL
   these" and "not".
 - **Condition** (code word: `guard_expr`): a guard written as a small tree, so a computer can reason about
   it. Its leaves are comparisons ("total is more than 100") or a call the review cannot look inside
-  ("is_admin(user)"); the branches are *all*, *any* and *not*, nested as deep as the code is.
+  ("is_admin(user)"); the branches are *all*, *any* and *not*, nested as deep as the code is. A comparison
+  can set one variable against another (code word: `var2`, "used is less than limit"), and can say the variable
+  is a whole number (code word: `int`, a count or a length), so "more than 0 and less than 1" is ruled out.
 - **All of these** (code word: `all`): a group of conditions that must every one be true (AND).
 - **Any one of these** (code word: `any`): a group where at least one condition must be true (OR).
 - **Not** (code word: `not`): true exactly when the condition inside it is false.

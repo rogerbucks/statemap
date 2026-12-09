@@ -137,12 +137,13 @@ in a machine where other declared transitions are observed.
 
 **`nondeterministic-transition`** (high when the guards are recorded and overlap; low when a
 guard is missing on either side, since that is usually a dropped if/else; not raised when
-both moves are inferred and the overlap is not certain): the same state and event lead to
+both moves are inferred and the overlap is only likely, never when it could not be decided): the same state and event lead to
 two different states. The guards are compared as condition trees (`all`, `any`, `not`, comparisons
 and opaque calls; see "Guards" in the extraction guide): two moves overlap when both conditions can be
 true at once, and the finding gives an example ("total = 150 and region = EU"). When the trees are too
 big to expand (more than 256 branches) or use a comparison that cannot be decided here (an order test
-on text), the finding says "could not be shown to be exclusive", is low severity, and goes to the
+on text, or two variables compared with each other where no example could be found), or one move has a
+tree and the other only guard text, the finding says "could not be shown to be exclusive", is low severity, and goes to the
 verifier: it is never read as "no overlap".
 - Verify: are both handlers live for the same event? Is there an ordering that makes them
   exclusive (if/elif, priority, first-match router)? If the code makes them exclusive,

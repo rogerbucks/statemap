@@ -548,7 +548,7 @@ class Labels(Drawings):
         self.assertEqual(plain.condition_list({"guard": "a == b", "label": "after it is rebuilt", "event": "e"}), ["a is b"])
         self.assertEqual(plain.condition_list({"event": "e"}), [])
         single = dict(m["transitions"][0], guard_expr=[{"var": "kind", "op": "in", "value": ["x", "y"]}])
-        self.assertEqual(plain.condition_list(single), ["kind is one of x, y"])
+        self.assertEqual(plain.condition_list(single), ["kind is one of “x”, “y”"])
 
     def test_check_this_sits_beside_every_move_with_its_evidence_and_works_without_scripting(self):
         m = self.labelled()
@@ -627,7 +627,9 @@ class Labels(Drawings):
         self.assertNotIn("Split an OR", guide)  # an OR stays inside one condition tree
         self.assertNotIn("Leave `guard_expr`", guide)  # the old rule: no tree for anything with OR or a call
         self.assertNotIn("AND of simple", guide)
-        self.assertIn("another variable or a named constant", guide)  # compared with a name: write it as a call
+        self.assertIn("`var2`", guide)  # one variable against another
+        self.assertIn("A named constant", guide)  # a constant is written as a call
+        self.assertIn('"int": true', guide)  # a count is a whole number
         self.assertIn("a condition tree", (ROOT / "skill/statemap/references/document-guide.md").read_text())
         for word in ('{"any"', '{"all"', '{"not"', '{"call"'):
             self.assertIn(word, guide)

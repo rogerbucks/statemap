@@ -300,7 +300,7 @@
       ]
     },
     "condition": {
-      "description": "The guard as a condition tree. One of: a comparison {var, op, value}; an opaque call {call: \"is_admin(user)\"} (a function call or side effect, in the code's own words, treated as an unknown true/false); {all: [...]} for AND; {any: [...]} for OR; {not: node} for NOT, nested as deep as needed. A bare array is the old flat form and means all. Copy the guard text as written into `guard` as well. The shape is checked by `validate` (logic.tree_errors); the lightweight schema validator only checks the type.",
+      "description": "The guard as a condition tree. One of: a comparison {var, op, value} or {var, op, var2} (two variables; add int: true for whole numbers); an opaque call {call: \"is_admin(user)\"} (a function call or side effect, in the code's own words, treated as an unknown true/false); {all: [...]} for AND; {any: [...]} for OR; {not: node} for NOT, nested as deep as needed. A bare array is the old flat form and means all. Copy the guard text as written into `guard` as well. The shape is checked by `validate` (logic.tree_errors); the lightweight schema validator only checks the type.",
       "type": [
         "array",
         "object"
@@ -316,15 +316,22 @@
     },
     "guard_term": {
       "type": "object",
+      "description": "A comparison: `var` against a literal `value`, or against another variable with `var2` (exactly one of the two; `validate` checks that). `int: true` says the variable is a whole number (a count, a length, an integer type), so n > 0 and n < 1 is impossible and examples are whole numbers. Never put another variable's name or a named constant in `value`: it would be read as that text.",
       "required": [
         "var",
-        "op",
-        "value"
+        "op"
       ],
       "additionalProperties": false,
       "properties": {
         "var": {
           "type": "string"
+        },
+        "var2": {
+          "type": "string",
+          "minLength": 1
+        },
+        "int": {
+          "type": "boolean"
         },
         "op": {
           "type": "string",

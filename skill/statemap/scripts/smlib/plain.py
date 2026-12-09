@@ -192,9 +192,15 @@ def move_auto(t: dict[str, Any]) -> bool:
 
 
 def term_text(g: dict[str, Any]) -> str:
+    name = humanise(g["var"].replace(".", " "))
+    if "var2" in g:
+        return f"{name} {OPS_PLAIN.get(g['op'], g['op'])} {humanise(g['var2'].replace('.', ' '))}"
     val = g["value"]
-    val = ", ".join(map(str, val)) if isinstance(val, list) else (f"“{val}”" if isinstance(val, str) else json.dumps(val))
-    return f"{humanise(g['var'].replace('.', ' '))} {OPS_PLAIN.get(g['op'], g['op'])} {val}"
+    if isinstance(val, list):
+        val = ", ".join(f"“{x}”" if isinstance(x, str) else json.dumps(x) for x in val) or "(nothing)"
+    else:
+        val = f"“{val}”" if isinstance(val, str) else json.dumps(val)
+    return f"{name} {OPS_PLAIN.get(g['op'], g['op'])} {val}"
 
 
 def cond_node(expr: Any, depth: int = 0) -> dict[str, Any]:
@@ -205,7 +211,8 @@ def cond_node(expr: Any, depth: int = 0) -> dict[str, Any]:
     if depth > 24 or not isinstance(expr, dict):
         return {"k": "term", "text": "(too deeply nested to show)", "code": "", "kids": []}
     if "op" in expr:
-        return {"k": "term", "text": term_text(expr), "code": f"{expr['var']} {expr['op']} {json.dumps(expr['value'])}", "kids": []}
+        other = expr["var2"] if "var2" in expr else json.dumps(expr["value"])
+        return {"k": "term", "text": term_text(expr), "code": f"{expr['var']} {expr['op']} {other}", "kids": []}
     if "call" in expr:
         return {"k": "call", "text": f"{expr['call']} is true (a call the review treats as an unknown yes or no)", "code": expr["call"], "kids": []}
     if "not" in expr:
