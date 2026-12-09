@@ -31,6 +31,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "documents": "off",
     "chunk_lines": 600,
     "ignore": [],
+    # How many scan snapshots (history/*.json) to keep for `statemap diff`.
+    "history_keep": 20,
     "components": {},
     # Which model tier does which job: fast < mid < strong < deepest.
     # references/model-routing.md says why, and maps tiers to vendor models.
@@ -137,7 +139,7 @@ def load_config(out: Path) -> dict[str, Any]:
 _CONFIG_TYPES: dict[str, tuple[type, ...]] = {
     "repo": (str,), "name": (str,), "privilege_order": (list,), "link_template": (str,),
     "shard_tokens": (int,), "max_parallel": (int,), "large_file_lines": (int,), "chunk_lines": (int,),
-    "documents": (str,), "ignore": (list,), "components": (dict,), "models": (dict,),
+    "documents": (str,), "history_keep": (int,), "ignore": (list,), "components": (dict,), "models": (dict,),
 }
 
 
@@ -150,7 +152,7 @@ def config_errors(cfg: dict[str, Any]) -> list[str]:
             continue
         if not isinstance(val, types) or (int in types and isinstance(val, bool)):
             errors.append(f"{key} must be {' or '.join(t.__name__ for t in types)}, not {type(val).__name__}")
-    for key in ("shard_tokens", "max_parallel", "large_file_lines", "chunk_lines"):
+    for key in ("shard_tokens", "max_parallel", "large_file_lines", "chunk_lines", "history_keep"):
         if isinstance(cfg.get(key), int) and cfg[key] < 1:
             errors.append(f"{key} must be at least 1")
     for key in ("privilege_order", "ignore"):

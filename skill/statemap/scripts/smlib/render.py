@@ -14,6 +14,7 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
+from . import delta
 from .util import STYLE_FILE, bundle_paths, now_iso, read_json, warn
 
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
@@ -209,6 +210,62 @@ def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
         bits.append(f'<p class="verdict">Verifier: {md(f["verdict_reason"])}</p>')
     bits.append(f'<p class="evs">{ctx.links(f.get("evidence", []))}</p></article>')
     return "".join(bits)
+
+
+def delta_section(ctx: Ctx, out: Path) -> str:
+    """Since the last scan: from the two newest snapshots, so it reads the same however often the page is rendered."""
+    d = delta.current_diff(out)
+    sc = ctx.model.get("scope")
+    scope = ""
+    if sc:
+        scope = (f'<p class="warnline">Scoped review: only files changed since <code>{esc(sc["since"])}</code> ({esc(sc["commit"])}) '
+                 f'were re-read ({sc["files"]} file(s) plus untracked). The rest comes from earlier scans, so a finding missing '
+                 'here is not a clean bill of health.</p>')
+    if d is None:
+        return scope and f'<section id="delta"><h2>Since the last scan</h2>{scope}</section>'
+    if d.get("first"):
+        return (f'<section id="delta"><h2>Since the last scan</h2>{scope}<p class="muted">First recorded scan '
+                f'({esc(d["to"])}): nothing to compare with yet. Run <code>statemap finish</code> again after the next change.</p></section>')
+    style = ctx.style["delta"]
+    fl = d["findings"]
+    keys = ("new", "reopened", "severity_changed", "resolved", "rechecked", "still_open")
+    cards = "".join(
+        f'<div class="card" style="border-top:4px solid {style[k]["colour"]};border-radius:0 0 10px 10px">'
+        f'<div class="big">{len(fl[k])}</div><div>{esc(style[k]["label"])}</div></div>' for k in keys)
+    g, f = d["gaps"], d["files"]
+    cards += (f'<div class="card"><div class="big">{len(f["extracted"])}/{len(f["extracted"]) + f["reused"]}</div>'
+              f'<div>files re-extracted</div><div class="muted">{f["reused"]} reused</div></div>'
+              f'<div class="card"><div class="big">{len(g["opened"])}/{len(g["closed"])}</div><div>gaps opened / closed</div></div>')
+
+    def rows(items: list[dict[str, Any]], kind: str) -> str:
+        if not items:
+            return ""
+        lis = "".join(
+            f'<li><span class="pill" style="background:{ctx.sev_colour(r["severity"]) if r.get("severity") in ctx.style["severity"] else "#888780"}">'
+            f'{esc(r.get("severity", ""))}</span> <code>{esc(r.get("check", ""))}</code> {md(r.get("title", ""))} '
+            f'<span class="muted">{esc(r["id"])}'
+            + (f' · was {esc(r["was"])}' if r.get("was") else "") + (f' · {md(r["reason"])}' if r.get("reason") else "")
+            + "</span></li>" for r in items[:15])
+        more = f'<li class="muted">and {len(items) - 15} more</li>' if len(items) > 15 else ""
+        return (f'<h3 style="color:{style[kind]["colour"]}">{esc(style[kind]["label"])} ({len(items)})</h3><ul>{lis}{more}</ul>')
+
+    lists = "".join(rows(fl[k], k) for k in keys if k != "still_open")
+    mission = ""
+    if d["mission"]:
+        mission = ("<h3>Mission capabilities that changed</h3><ul>" + "".join(
+            f'<li><code>{esc(r["id"])}</code> {md(r.get("title", ""))}: {esc(r["was"])} → <strong>{esc(r["now"])}</strong></li>'
+            for r in d["mission"]) + "</ul>")
+    gaps = ""
+    if g["opened"] or g["closed"]:
+        gaps = "<h3>Gaps</h3><ul>" + "".join(f'<li>opened <code>{esc(r["id"])}</code> {md(r.get("title", ""))}</li>' for r in g["opened"]) \
+            + "".join(f'<li>closed ({esc(r["now"])}) <code>{esc(r["id"])}</code> {md(r.get("title", ""))}</li>' for r in g["closed"]) + "</ul>"
+    commit = ""
+    if d.get("from_commit") or d.get("to_commit"):
+        commit = f' · commit {esc((d["from_commit"] or "none")[:10])} → {esc((d["to_commit"] or "none")[:10])}'
+    legend = " ".join(f'<span class="pill" style="background:{style[k]["colour"]}">{esc(style[k]["label"])}</span>' for k in keys)
+    return (f'<section id="delta"><h2>Since the last scan</h2>{scope}'
+            f'<p class="muted">{esc(d["from"])} → {esc(d["to"])}{commit} · cost: {esc(delta.cost_line(d))}</p>'
+            f'<div class="cards">{cards}</div>{lists}{mission}{gaps}<p class="legend">{legend}</p></section>')
 
 
 def overview(ctx: Ctx) -> str:
@@ -510,7 +567,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         '<input type="radio" name="alt" id="alt-o" class="alt"><input type="radio" name="alt" id="alt-w" class="alt" checked>'
         '<input type="radio" name="alt" id="alt-f" class="alt">'
         '<nav class="alts" aria-label="Altitude"><label for="alt-o">Overview</label><label for="alt-w">Working</label><label for="alt-f">Full</label></nav>'
-        f"<main>{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{full(ctx, paths)}"
+        f"<main>{delta_section(ctx, out)}{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{full(ctx, paths)}"
         "</main></body></html>\n"
     )
     paths["report"].write_text(page, encoding="utf-8")

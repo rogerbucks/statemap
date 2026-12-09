@@ -48,7 +48,10 @@ def run_shard(out: Path, cfg: dict[str, Any], redo_all: bool = False) -> dict[st
         raise StatemapError("no inventory: run `statemap inventory` first")
     inv = read_json(inv_path)
     budget = int(cfg["shard_tokens"])
-    todo = [f for f in extractable(inv) if redo_all or fragment_state(out, f) != "done"]
+    scope = inv.get("scope")
+    in_scope = set(scope["files"]) if scope else None
+    todo = [f for f in extractable(inv) if (redo_all or fragment_state(out, f) != "done")
+            and (in_scope is None or f["path"] in in_scope)]
     # Group by risk tier, so each shard goes to the model its files need. Within a tier,
     # files stay in component order so a shard mostly covers one component.
     # Documents and code never share a shard: each has its own extraction brief.
@@ -99,6 +102,8 @@ def run_shard(out: Path, cfg: dict[str, Any], redo_all: bool = False) -> dict[st
                   for c, r in sorted(comp_risk.items())}
     data = {"schema": "statemap.shards/1", "shards": shards, "waves": waves, "max_parallel": par,
             "components": components}
+    if scope:
+        data["scope"] = {"since": scope["since"], "commit": scope["commit"], "files": len(scope["files"])}
     write_json(out / "shards.json", data)
     return data
 
@@ -414,6 +419,10 @@ def brief_verify(out: Path, cfg: dict[str, Any], batch: int, second: bool = Fals
         items.append(
             f"### {f['id']} · {f['check']} · {f['severity']} · {f['category']}\n"
             f"- Machine: `{f.get('machine', '-')}`\n- Claim: {f['message']}\n- Evidence: {ev}\n"
+            + (f"- Why it is back for checking: {f['recheck']['reason']} (earlier verdict: "
+               f"{(f.get('previous_verdict') or {}).get('status', 'none')}; judge the claim afresh)\n"
+               if f.get("recheck") else "")
+            +
             f"- Write: `{out / 'verdicts' / (f['id'] + suffix)}`"
         )
     text = _fill(_template("verify"), {
@@ -828,10 +837,27 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
         if fb:
             lines.append("fix (only with the user's go-ahead): " + ", ".join(
                 f"{i}={fix_tier(b, cfg)}" for i, b in enumerate(fb, start=1)) + f"  ({S} brief fix <n> --workdir <worktree>)")
+    cost = _cost_line(out, lines, data if shards_path.exists() else None)
+    if cost:
+        lines.insert(0, cost)
     return lines
 
 
+def _cost_line(out: Path, lines: list[str], shards: dict[str, Any] | None) -> str | None:
+    """One line saying what the jobs below cost, so a re-run's size is plain before it starts."""
+    if not (out / "history").is_dir() or not shards or not lines:
+        return None
+    todo = [f for s in shards["shards"] for f in s["files"]
+            if fragment_state(out, {"path": f["path"], "sha256": f["sha256"]}) != "done"]
+    kept = len(extractable(read_json(out / "inventory.json"))) - len(todo)
+    return (f"re-run cost: {len(todo)} file(s) to extract (~{sum(f['tokens'] for f in todo)} tokens), {kept} reused"
+            + (f"; scoped to changes since {shards['scope']['since']}" if shards.get("scope") else ""))
+
+
 def print_shards(data: dict[str, Any]) -> None:
+    if data.get("scope"):
+        sc = data["scope"]
+        print(f"scoped review: only files changed since {sc['since']} ({sc['commit']}), {sc['files']} file(s) plus untracked")
     for s in data["shards"]:
         print(f"{s['id']}  {s['component']:<20} {s['tier']:<9} {s['model']:<8} {len(s['files']):>4} files  ~{s['tokens']} tokens")
     print(f"{len(data['shards'])} shards in {len(data['waves'])} waves of up to {data['max_parallel']}", file=sys.stderr)

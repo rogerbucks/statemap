@@ -215,6 +215,52 @@ def git_command(repo: Path, *args: str) -> list[str]:
     return cmd + ["-C", str(repo), *args]
 
 
+def git_text(repo: Path, *args: str, timeout: int = 120) -> str | None:
+    """Stdout of one hardened git command in REPO, or None when there is no repo or git fails.
+
+    The one place the delta features (commit stamp, --since) call git, so they share the
+    settings above.
+    """
+    if not (repo / ".git").exists():
+        return None
+    try:
+        res = subprocess.run(git_command(repo, *args), check=True, capture_output=True, env=git_env(),
+                             timeout=timeout, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
+    return res.stdout.decode("utf-8", "replace")
+
+
+def repo_commit(repo: Path) -> dict[str, Any] | None:
+    """The reviewed repo's HEAD commit and whether the tree has uncommitted changes, or None."""
+    head = git_text(repo, "rev-parse", "HEAD")
+    if not head or not re.fullmatch(r"[0-9a-f]{40,64}", head.strip()):
+        return None
+    status = git_text(repo, "status", "--porcelain", "-z", "--untracked-files=no")
+    return {"head": head.strip(), "dirty": bool(status)}
+
+
+def changed_since(repo: Path, ref: str) -> tuple[str, list[str]]:
+    """The commit REF names, and the repo-relative files changed since it plus untracked files.
+
+    Compares the working tree with the commit, so staged and unstaged edits count. Deleted
+    files are listed too (they have no file to extract, and their fragments go on their own).
+    """
+    if not ref or ref.startswith("-") or any(c in ref for c in "\0\n"):
+        raise StatemapError(f"--since needs a git ref (a branch, tag or commit), not {ref!r}")
+    if not (repo / ".git").exists():
+        raise StatemapError("--since needs a git repo; this folder has no .git")
+    sha = git_text(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
+    if not sha or not sha.strip():
+        raise StatemapError(f"git does not know the ref {ref!r} in {repo}")
+    sha = sha.strip()
+    diff = git_text(repo, "diff", "--name-only", "--no-renames", "-z", sha, "--")
+    new = git_text(repo, "ls-files", "-o", "--exclude-standard", "-z")
+    if diff is None or new is None:
+        raise StatemapError("git could not list the changes since " + ref)
+    return sha, sorted({p for p in (diff + new).split("\0") if p})
+
+
 def _list_files(repo: Path) -> list[str]:
     """Repo-relative paths; uses git when present so .gitignore is honoured."""
     if (repo / ".git").exists():
@@ -400,8 +446,12 @@ def _chunks(symbols: list[dict[str, Any]], lines: int, chunk_lines: int) -> list
     return ranges
 
 
-def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> dict[str, Any]:
     repo = Path(cfg["repo"])
+    scope: dict[str, Any] | None = None
+    if since:
+        sha, changed = changed_since(repo, since)
+        scope = {"since": since, "commit": sha[:12], "files": changed}
     previous: dict[str, Any] = {}
     inv_path = out / "inventory.json"
     if inv_path.exists():
@@ -524,6 +574,8 @@ def run_inventory(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         "files": files,
         "deleted": deleted,
     }
+    if scope:
+        inv["scope"] = scope
     write_json(inv_path, inv)
     write_json(out / "symbols.json", {"schema": "statemap.symbols/1", "symbols": symbols,
                                       "imports": import_aliases(raw_imports)})

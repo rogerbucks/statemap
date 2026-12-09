@@ -368,6 +368,9 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         "secrets_seen": stitched["secrets_seen"],
         "problems": problems,
     }
+    if inv_path.exists() and read_json(inv_path).get("scope"):
+        sc = read_json(inv_path)["scope"]
+        model["scope"] = {"since": sc["since"], "commit": sc["commit"], "files": len(sc["files"])}
     resolve_links(model, problems)
     model["refs_unresolved"] = resolve_refs(model, out)
     # Keep verdicts from an earlier run: findings are re-derived by `analyse`.

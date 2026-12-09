@@ -16,7 +16,9 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
 - **Models read; scripts decide.** Subagents read one shard of files and write small JSON
   fragments. Stitching, checking and rendering are deterministic Python (standard
   library only), so the same fragments always give the same findings.
-- **Any size.** Files are hashed; a re-run re-reads only changed files. Large files are
+- **Any size, and cheap to repeat.** Files are hashed; a re-run re-reads only changed files,
+  saves a snapshot per scan and shows what changed since the last one (new, resolved,
+  reopened findings, mission changes, files re-extracted against reused). Large files are
   split at function boundaries.
 - **Model by risk.** Files with sinks, auth or payment code go to a stronger model;
   trivial files to a fast one. See `skill/statemap/references/model-routing.md`.
@@ -49,6 +51,20 @@ S="python3 skill/statemap/scripts/statemap.py --out /tmp/review"
 $S init ~/code/some-repo
 $S inventory && $S shard && $S plan
 ```
+
+### Re-running: what changed since last time
+
+```
+$S inventory && $S shard && $S plan   # the plan opens with the cost: files to extract, files reused
+$S finish                             # saves a snapshot in <out>/history/ (config `history_keep`, default 20)
+$S diff                               # new / resolved / reopened / severity changes, gaps, mission, cost
+$S diff --against <snapshot id>       # against an older scan
+$S inventory --since main             # scoped: re-extract only files changed since a git ref, plus untracked
+```
+
+When a machine's fragment changes, findings in unchanged files that depend on it go back to
+candidate with the reason recorded, so they are verified again. A scoped review is marked
+as one in the report and the action list.
 
 ### Mission: does it do what it is for?
 

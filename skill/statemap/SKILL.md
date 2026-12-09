@@ -58,7 +58,8 @@ subagent job still to run with the model tier for it.**
 | 5d | optional diverge lane: `S brief opportunities <component>`; `S opportunity list`, `S opportunity promote <id>` | subagents, the user promotes |
 | 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
 | 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
-| 7 | `S finish` (build, analyse, verdicts, fixes, reviews, tasks, render) | script |
+| 7 | `S finish` (build, analyse, verdicts, fixes, reviews, snapshot, tasks, render) | script |
+| 7b | `S diff [--against <snapshot id or previous>]`; `S inventory --since <git ref>` for a scoped re-run | script |
 | 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, `S brief review <n> --workdir <worktree>`, `S reviews`, re-run 1 to 7 | subagents, script |
 
 ## Model routing
@@ -110,6 +111,30 @@ files, assigns components and risk tiers, and builds a symbol index. `S shard` p
 files that need extraction into shards (critical shards half size, first), grouped by
 component and tier, in waves of `max_parallel`. After code changes, re-running both
 re-extracts only new or changed files.
+
+**Re-running cheaply.** A second review of the same repo is a delta, not a restart:
+
+1. Keep the same `<OUT>`. `S inventory` re-hashes; `S shard` lists only new, changed or
+   missing files; lift, security and simplify re-run only for components whose files
+   changed. `S status` and `S plan` open with the cost: how many files will be re-extracted
+   (and about how many tokens) against how many are reused. Tell the user that number first.
+2. To limit the work to what a branch or a day changed, run `S inventory --since <git ref>`
+   (a branch, tag or commit). It re-extracts only files changed since that ref plus
+   untracked ones, and the report and tasks.md say it is a **scoped review**: findings
+   outside the changed files are carried from earlier scans, not freshly checked, so never
+   describe a scoped run as a clean bill of health. A plain `S inventory` later returns to
+   a full review.
+3. When a machine's fragment changes, findings in unchanged files that depend on it (an
+   orphan-consume whose emitter changed, a broken link to it, a finding whose path runs
+   through it) go back to `candidate` with a `recheck` reason, so the verify batches
+   include them. The verify brief prints the reason. Verdicts on the changed files' own
+   findings were already dropped this way.
+4. `S finish` saves a snapshot to `<OUT>/history/` (the last `history_keep` in config.json,
+   default 20). `S diff` reports against the previous scan: findings new, resolved,
+   reopened, changed in severity and still open; gaps opened and closed; mission
+   capabilities that changed status; files re-extracted against reused. The same block
+   leads the HTML report and tasks.md. `S diff --against <snapshot id>` compares with an
+   older scan (ids are the file names in `history/`).
 
 **Before spending, tell the user the size:** files, shards by tier, waves, components, and
 that each shard is one subagent reading about `shard_tokens` tokens of code.
@@ -242,6 +267,8 @@ working from the running app.
   each with where, what to do, and the verifier's reasoning.
 - `<name>.style.json`: the presentation sidecar.
 
+The report opens with **Since the last scan** (from `history/`; see section 1).
+
 Re-running `S analyse` keeps verdicts for findings that still exist, marks confirmed or
 fixed findings that disappeared as resolved, and reopens fixed findings still present.
 
@@ -284,6 +311,8 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
 - With a mission: each capability and invariant with its status, most important first;
   what is missing, and what is met only on paths with open findings.
 - Where the bundle is, and that a re-run only re-reads changed files.
+- On a re-run, lead with `S diff`: what is new, resolved or reopened, what changed in the
+  mission, and the cost (files re-extracted against reused). Say so if the review was scoped.
 
 ## Files
 
