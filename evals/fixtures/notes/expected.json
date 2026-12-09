@@ -1,0 +1,22 @@
+{
+  "about": "Planted UX gaps in the notes fixture, for the experience checks. must_find: each must be reported. must_not_find: controls that must stay quiet.",
+  "must_find": [
+    {"check": "ui-async-feedback", "subject_contains": "save", "machine_contains": "notes",
+     "why": "save hands the note to the API and shows no busy state, no error and no saved"},
+    {"check": "ui-no-empty-state", "subject_contains": "notes_list|list", "machine_contains": "notes",
+     "why": "the notes list has no empty state"},
+    {"check": "ui-dead-end-screen", "subject_contains": "sync_error|sync", "machine_contains": "notes",
+     "why": "the sync error screen has no way out"},
+    {"check": "ui-destructive-unconfirmed", "subject_contains": "delete", "machine_contains": "notes",
+     "why": "delete removes a note at once, with no confirm and no undo"},
+    {"check": "ui-friction", "subject_contains": "share-note",
+     "why": "sharing a note takes 7 user steps, past the limit of 6"}
+  ],
+  "must_not_find": [
+    {"check": "ui-async-feedback", "subject_contains": "open_app|publish|sync_now", "why": "busy, error and result screens exist"},
+    {"check": "ui-no-empty-state", "machine_contains": "trash", "why": "the trash has an empty state"},
+    {"check": "ui-destructive-unconfirmed", "machine_contains": "trash", "why": "purge is behind a confirm dialog; its cancel is an answer, not a deletion"},
+    {"check": "ui-friction", "subject_contains": "write-note", "why": "writing a note takes 4 steps"},
+    {"check": "ui-dead-end-screen", "subject_contains": "load_failed|publish_failed", "why": "these error screens offer retry"}
+  ]
+}

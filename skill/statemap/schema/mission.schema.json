@@ -45,6 +45,40 @@
         "medium",
         "low"
       ]
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:/-]+[#@][A-Za-z0-9_.:>*-]+$",
+      "description": "A model id: machine#transition or machine@state"
+    },
+    "experience_item": {
+      "type": "object",
+      "required": [
+        "id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        },
+        "confidence": {
+          "$ref": "#/$defs/confidence"
+        },
+        "binds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ref"
+          },
+          "description": "Model states and transitions that carry this item. Simplify never proposes removing or merging them."
+        }
+      }
     }
   },
   "properties": {
@@ -330,6 +364,55 @@
         }
       },
       "description": "External systems the system depends on"
+    },
+    "experience": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional. How the system should feel to the people who use it. A deriver proposes an item only from evidence (README, copy, UI text, design docs); what it cannot support goes in questions.",
+      "properties": {
+        "audience": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/experience_item"
+          },
+          "description": "Who it is for, and what they bring (skill, hurry, device, setting)"
+        },
+        "qualities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/experience_item"
+          },
+          "description": "What it should feel like: brand, tone, pace (calm, quick, playful, trustworthy)"
+        },
+        "signature_moments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/experience_item"
+          },
+          "description": "The moments the product is remembered for; bind them to the states that make them"
+        },
+        "delight": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/experience_item"
+          },
+          "description": "What should delight, beyond working"
+        },
+        "anti_goals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/experience_item"
+          },
+          "description": "How it must never feel (pushy, noisy, confusing), or patterns it must not use"
+        },
+        "accessibility": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/experience_item"
+          },
+          "description": "Accessibility expectations: standard, keyboard, screen reader, contrast, motion"
+        }
+      }
     },
     "questions": {
       "type": "array",

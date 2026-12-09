@@ -1,0 +1,116 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "web/src/api.ts",
+  "sha256": "226719439ea6f3ac4ba2fb237afc7b200c05bbb886b27a95223074f94325b764",
+  "language": "typescript",
+  "extractor": "gold (hand-written)",
+  "component": "api",
+  "machines": [
+    {
+      "id": "web.api:client",
+      "layer": "code",
+      "kind": "component",
+      "name": "Notes service client",
+      "long_lived": true,
+      "initial": [
+        "idle"
+      ],
+      "states": [
+        {
+          "id": "idle",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "web/src/api.ts",
+              "line": 2
+            }
+          ]
+        },
+        {
+          "id": "failed",
+          "kind": "error",
+          "evidence": [
+            {
+              "file": "web/src/api.ts",
+              "line": 4
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "load",
+          "from": "idle",
+          "to": "idle",
+          "event": "GET /notes",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "can_fail": true,
+          "failure_to": "failed",
+          "propagates": true,
+          "evidence": [
+            {
+              "file": "web/src/api.ts",
+              "line": 3
+            }
+          ]
+        },
+        {
+          "id": "save",
+          "from": "idle",
+          "to": "idle",
+          "event": "PUT /notes/{id}",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "can_fail": true,
+          "failure_to": "failed",
+          "propagates": true,
+          "evidence": [
+            {
+              "file": "web/src/api.ts",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "id": "sync",
+          "from": "idle",
+          "to": "idle",
+          "event": "POST /sync",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "can_fail": true,
+          "failure_to": "failed",
+          "propagates": true,
+          "evidence": [
+            {
+              "file": "web/src/api.ts",
+              "line": 14
+            }
+          ]
+        },
+        {
+          "id": "publish",
+          "from": "idle",
+          "to": "idle",
+          "event": "POST /notes/{id}/publish",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "can_fail": true,
+          "failure_to": "failed",
+          "propagates": true,
+          "evidence": [
+            {
+              "file": "web/src/api.ts",
+              "line": 19
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

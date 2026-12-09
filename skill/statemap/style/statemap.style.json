@@ -94,7 +94,8 @@
     "error": "Error handling",
     "security": "Security",
     "mission": "Mission",
-    "simplify": "Could be simpler"
+    "simplify": "Could be simpler",
+    "experience": "Experience"
   },
   "layers": {
     "architecture": {
@@ -151,6 +152,30 @@
     "violated": {
       "label": "Broken",
       "colour": "#A32D2D"
+    }
+  },
+  "opportunity": {
+    "about": "The diverge lane's ideas. Their own accent and a dashed outline, so they never read as findings.",
+    "accent": "#1D7A8C",
+    "label": "Opportunity",
+    "risk": {
+      "low": {
+        "colour": "#0F6E56",
+        "label": "Low risk"
+      },
+      "medium": {
+        "colour": "#BA7517",
+        "label": "Medium risk"
+      },
+      "high": {
+        "colour": "#D85A30",
+        "label": "High risk"
+      }
+    },
+    "effort": {
+      "small": "Small effort",
+      "medium": "Medium effort",
+      "large": "Large effort"
     }
   }
 }

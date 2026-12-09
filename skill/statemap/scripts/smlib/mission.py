@@ -399,6 +399,12 @@ def adjust_findings(model: dict[str, Any]) -> None:
     model["findings"] = kept
 
 
+UI_SUFFIXES = (".html", ".htm", ".jsx", ".tsx", ".vue", ".svelte", ".erb", ".hbs", ".jinja", ".j2", ".twig",
+               ".strings", ".xib", ".storyboard", ".po", ".arb")
+UI_PARTS = ("/templates/", "/components/", "/views/", "/pages/", "/screens/", "/locales/", "/i18n/", "/copy/",
+            "/design/", "/styleguide/")
+
+
 def digest(model: dict[str, Any], inv: dict[str, Any] | None) -> str:
     """A compact view of the model for the deriver and binder: entry points, machines, docs."""
     lines = ["# Model digest", "",
@@ -425,6 +431,10 @@ def digest(model: dict[str, Any], inv: dict[str, Any] | None) -> str:
         docs = [f["path"] for f in inv.get("files", []) if f["path"].lower().endswith((".md", ".rst", ".txt", ".adoc"))
                 or "/docs/" in "/" + f["path"].lower()]
         tests = [f["path"] for f in inv.get("files", []) if "test" in f["path"].lower()]
+        ui = [f["path"] for f in inv.get("files", []) if f["path"].lower().endswith(UI_SUFFIXES)
+              or any(p in "/" + f["path"].lower() for p in UI_PARTS)]
         lines += ["", "## Documentation files", ""] + [f"- `{safe_path(d)}`" for d in docs[:60]]
+        lines += ["", "## UI and copy files (evidence for the experience block)", ""] + \
+            ([f"- `{safe_path(u)}`" for u in ui[:80]] or ["- (none found)"])
         lines += ["", "## Test files", ""] + [f"- `{safe_path(t)}`" for t in tests[:120]]
     return "\n".join(lines) + "\n"

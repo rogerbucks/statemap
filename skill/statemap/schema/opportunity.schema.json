@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.opportunity/1",
+  "title": "statemap opportunities record: bold improvements to one component, kept apart from findings",
+  "description": "Written by the opportunities pass (the diverge lane). An opportunity is an idea, not a defect: it never goes into tasks.md or a fix brief until a person promotes it (`statemap opportunity promote <id>`), which makes it a candidate finding with source `opportunity`.",
+  "type": "object",
+  "required": [
+    "schema",
+    "component",
+    "covers",
+    "opportunities"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "type": "string",
+      "enum": [
+        "statemap.opportunity/1"
+      ]
+    },
+    "component": {
+      "type": "string"
+    },
+    "covers": {
+      "type": "object",
+      "description": "Every file read, path to sha256 from the brief; the pass is stale when one changes"
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "opportunities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "kind",
+          "title",
+          "idea",
+          "rationale",
+          "evidence",
+          "effort",
+          "risk"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "new-state",
+              "new-moment",
+              "remove-friction",
+              "delight",
+              "borrowed-idea",
+              "accessibility",
+              "other"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "description": "The idea in a few words"
+          },
+          "idea": {
+            "type": "string",
+            "description": "What would change for the person using it, concretely"
+          },
+          "rationale": {
+            "type": "string",
+            "description": "Why it is worth doing: which audience, quality, moment or mission capability it serves"
+          },
+          "evidence": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Where in the repo the need shows (a screen, a copy line, a finding's evidence)",
+            "items": {
+              "type": "object",
+              "required": [
+                "file"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "model_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:/-]+(?:[#@][A-Za-z0-9_.:>*-]+)?$"
+            },
+            "description": "Machines, states (m@s) or transitions (m#t) it would change"
+          },
+          "serves": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Mission ids it serves: capabilities and experience items"
+          },
+          "builds_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Finding ids (F-...) it grows from, if any"
+          },
+          "inspired_by": {
+            "type": "string",
+            "description": "The pattern or product in the same domain the idea comes from (required for borrowed-idea)"
+          },
+          "effort": {
+            "type": "string",
+            "enum": [
+              "small",
+              "medium",
+              "large"
+            ],
+            "description": "Estimate: small is a day or less, medium a week or less, large more"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "description": "Estimate of what could go wrong: user confusion, regressions, cost, brand"
+          },
+          "risk_note": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

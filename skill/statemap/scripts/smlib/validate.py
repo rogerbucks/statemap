@@ -247,6 +247,13 @@ def check_mission(mission: Any, privilege_order: list[str] | None = None) -> lis
             if item["id"] in seen:
                 errors.append(f"{section}: id {item['id']!r} is used twice (ids are shared across the whole mission)")
             seen.add(item["id"])
+    for section, item in experience_items(mission):
+        if item["id"] in seen:
+            errors.append(f"experience.{section}: id {item['id']!r} is used twice (ids are shared across the whole mission)")
+        seen.add(item["id"])
+        if mission.get("source") == "derived" and not item.get("evidence"):
+            errors.append(f"experience.{section} {item['id']}: a derived experience item needs evidence (README, copy, "
+                          "UI text, design docs); with none, ask it in questions instead")
     actors = {a["id"] for a in mission.get("actors", [])}
     for cap in mission.get("capabilities", []):
         if cap.get("actor") and cap["actor"] not in actors:
@@ -258,6 +265,15 @@ def check_mission(mission: Any, privilege_order: list[str] | None = None) -> lis
     if secret_hits(mission):
         errors.append("mission contains what looks like a secret value")
     return errors
+
+
+EXPERIENCE_SECTIONS = ("audience", "qualities", "signature_moments", "delight", "anti_goals", "accessibility")
+
+
+def experience_items(mission: dict[str, Any] | None) -> list[tuple[str, dict[str, Any]]]:
+    """(section, item) for every item in the mission's optional experience block."""
+    block = (mission or {}).get("experience") or {}
+    return [(sec, item) for sec in EXPERIENCE_SECTIONS for item in block.get(sec, [])]
 
 
 def check_expectations(doc: Any, mission: dict[str, Any] | None, privilege_order: list[str] | None = None) -> list[str]:
@@ -307,6 +323,25 @@ def check_simplify(rec: Any) -> list[str]:
                     errors.append(f"proposal {i}: evidence file {e['file']} is not in covers (add it with its sha256)")
     if secret_hits(rec):
         errors.append("simplify record contains what looks like a secret value")
+    return errors
+
+
+OPPORTUNITY_KINDS_NEED_REASON = ("borrowed-idea",)
+
+
+def check_opportunities(rec: Any) -> list[str]:
+    """An opportunities record: schema, evidence inside covers, and a source for a borrowed idea."""
+    errors = schema_validate(rec, _schema("opportunity"))
+    if not errors:
+        covers = rec.get("covers") or {}
+        for i, o in enumerate(rec["opportunities"]):
+            for e in o["evidence"]:
+                if e.get("file") and covers and e["file"] not in covers:
+                    errors.append(f"opportunity {i}: evidence file {e['file']} is not in covers (read it, then list it)")
+            if o["kind"] in OPPORTUNITY_KINDS_NEED_REASON and not o.get("inspired_by"):
+                errors.append(f"opportunity {i}: a borrowed idea must say where it comes from (inspired_by)")
+    if secret_hits(rec):
+        errors.append("opportunities record contains what looks like a secret value")
     return errors
 
 
