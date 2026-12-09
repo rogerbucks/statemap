@@ -60,35 +60,35 @@
   "status": {
     "candidate": {
       "colour": "#5F5E5A",
-      "label": "Not yet verified"
+      "label": "Not checked yet"
     },
     "confirmed": {
       "colour": "#A32D2D",
-      "label": "Confirmed"
+      "label": "Checked: real problem"
     },
     "uncertain": {
       "colour": "#8A5A0B",
-      "label": "Uncertain"
+      "label": "Not sure"
     },
     "reopened": {
       "colour": "#A32D2D",
-      "label": "Fix did not remove it"
+      "label": "Fix did not work"
     },
     "fixed": {
       "colour": "#185FA5",
-      "label": "Fixed, awaiting re-check"
+      "label": "Fixed, waiting for re-check"
     },
     "rejected": {
       "colour": "#3B6D11",
-      "label": "Rejected (false positive)"
+      "label": "Ruled out: false alarm"
     },
     "resolved": {
       "colour": "#0F6E56",
-      "label": "Resolved since last run"
+      "label": "Fixed and gone"
     },
     "needs_decision": {
       "colour": "#7A2E8E",
-      "label": "Needs a decision"
+      "label": "A person must decide"
     }
   },
   "categories": {
@@ -130,7 +130,8 @@
     "row_gap": 22,
     "char_width": 7.2,
     "max_states": 60,
-    "label_edges_up_to": 30
+    "label_edges_up_to": 6,
+    "max_edges": 14
   },
   "mission_status": {
     "met": {

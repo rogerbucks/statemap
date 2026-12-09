@@ -14,7 +14,7 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from . import delta
+from . import delta, plain
 from .checks import statuses
 from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn
 
@@ -39,7 +39,7 @@ def esc(text: Any) -> str:
 
 def md(text: str) -> str:
     """Escape, then turn `code` spans into <code>."""
-    return re.sub(r"`([^`]+)`", r"<code>\1</code>", esc(text))
+    return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", re.sub(r"`([^`]+)`", r"<code>\1</code>", esc(text)))
 
 
 def slug(text: str) -> str:
@@ -89,13 +89,30 @@ class Ctx:
 
 # ---------- diagram ----------
 
+def _bez(p0, p1, p2, p3, t):
+    u = 1 - t
+    return (u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0],
+            u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1])
+
+
+def too_busy(m: dict[str, Any], ctx: Ctx) -> bool:
+    """Past this many paths the arrows cannot be told apart: the report gives the from -> condition -> to list instead."""
+    return len(m["transitions"]) > ctx.style["diagram"].get("max_edges", 14)
+
+
 def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
+    """Draw a machine. Every path gets a number that matches the plain list under the drawing, ends are spread
+    along the node so arrows do not pile up, and a path that cannot run between neighbouring columns (a way back,
+    a jump over a column, or a move inside one column) goes round through the empty lanes, never behind a node."""
     d = ctx.style["diagram"]
     states = m["states"]
     if not states:
         return None
     if len(states) > d["max_states"]:
         warn(f"{m['id']}: {len(states)} states is too many to draw; the report shows its transition list instead")
+        return None
+    if too_busy(m, ctx):
+        warn(f"{m['id']}: {len(m['transitions'])} paths is too many to draw readably; the report shows its path list instead")
         return None
     ids = [s["id"] for s in states]
     adj: dict[str, list[str]] = defaultdict(list)
@@ -121,70 +138,104 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
     for s in ids:
         columns[rank[s]].append(s)
     h, cw = d["node_height"], d["char_width"]
-    labels = {s["id"]: s.get("label") or s["id"] for s in states}
+    labels = {s["id"]: plain.state_name(s) for s in states}
     width_of = {s: max(70, int(len(labels[s]) * cw) + 24) for s in ids}
     pos: dict[str, tuple[float, float, float]] = {}
-    x = 30.0
+    col_x: dict[int, tuple[float, float]] = {}
+    x = 40.0
     max_rows = 0
     for r in sorted(columns):
         col = columns[r]
         colw = max(width_of[s] for s in col)
         for i, s in enumerate(col):
             pos[s] = (x + (colw - width_of[s]) / 2, 30 + i * (h + d["row_gap"]), width_of[s])
+        col_x[r] = (x, x + colw)
         max_rows = max(max_rows, len(col))
         x += colw + d["rank_gap"]
-    total_w = int(x - d["rank_gap"] + 40)
-    total_h = int(30 + max_rows * (h + d["row_gap"]) + 50)
-    star = [t for t in m["transitions"] if t["from"] == "*"]
+    nodes_bottom = 30 + max_rows * (h + d["row_gap"]) - d["row_gap"]
+    numbered = list(enumerate(m["transitions"], 1))
+    drawn = [(n, t) for n, t in numbered if t["from"] != "*" and t["from"] in pos and t["to"] in pos]
+
+    def kind_of(t):
+        a, b = rank[t["from"]], rank[t["to"]]
+        if t["from"] == t["to"]:
+            return "self"
+        return "forward" if b == a + 1 else "lane"
+
+    lanes = sum(1 for _, t in drawn if kind_of(t) == "lane")
+    side_loops = sum(1 for _, t in drawn if kind_of(t) == "lane" and rank[t["from"]] == rank[t["to"]])
+    lane_base = nodes_bottom + 22
+    total_w = int(x - d["rank_gap"] + 60 + 8 * side_loops)
+    total_h = int(lane_base + 10 * lanes + 24)
+    out_n, in_n = defaultdict(int), defaultdict(int)  # ports along a node's edge, so arrows leave and arrive apart
+    out_i, in_i = defaultdict(int), defaultdict(int)
+    for _, t in drawn:
+        if kind_of(t) == "forward":
+            out_n[t["from"]] += 1
+            in_n[t["to"]] += 1
 
     sid = slug(m["id"])
-    flagged = [f"{x[1]} ({sev})" for x, sev in ctx.state_flags.items() if x[0] == m["id"] and x[1] in ids] + \
-              [f"transition {x[1]} ({sev})" for x, sev in ctx.edge_flags.items()
-               if x[0] == m["id"] and x[1] in {t["id"] for t in m["transitions"]}]
-    desc = (f'{len(states)} states and {len(m["transitions"])} transitions, drawn left to right from the initial state. '
-            + (("Open findings at: " + ", ".join(flagged) + ". ") if flagged else "No open findings on it. ")
-            + "The transition table below the drawing gives the same information as text.")
+    flagged = [f"{plain.state_name(x[1])} ({sev})" for x, sev in ctx.state_flags.items() if x[0] == m["id"] and x[1] in ids] + \
+              [f"path {n} ({ctx.edge_flags[(m['id'], t['id'])]})" for n, t in numbered if (m["id"], t["id"]) in ctx.edge_flags]
+    desc = (f'{len(states)} stages and {len(m["transitions"])} paths between them, drawn left to right from the start. '
+            + (("Open problems at: " + ", ".join(flagged) + ". ") if flagged else "No open problems on it. ")
+            + "The numbered list below the drawing says the same in words: from which stage, on what condition, to which stage.")
     parts = [f'<svg class="sm" viewBox="0 0 {total_w} {total_h}" width="{total_w}" height="{total_h}" role="img" '
-             f'aria-labelledby="{sid}-t {sid}-d"><title id="{sid}-t">State diagram of {esc(m["id"])}</title>'
+             f'aria-labelledby="{sid}-t {sid}-d"><title id="{sid}-t">Picture of {esc(plain.machine_title(m))}: its stages and the paths between them</title>'
              f'<desc id="{sid}-d">{esc(desc)}</desc>'
              f'<defs><marker id="ah-{sid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
              '<path d="M1 1L9 5L1 9" fill="none" stroke="context-stroke" stroke-width="1.5"/></marker></defs>']
     label_edges = len(m["transitions"]) <= d["label_edges_up_to"]
     edges = ctx.style["edges"]
-    pair_count: dict[tuple[str, str], int] = defaultdict(int)
-    for t in m["transitions"]:
-        if t["from"] == "*" or t["from"] not in pos or t["to"] not in pos:
-            continue
-        k = pair_count[(t["from"], t["to"])]
-        pair_count[(t["from"], t["to"])] += 1
-        bend = (k + 1) // 2 * 16 * (1 if k % 2 else -1)  # spread parallel edges apart
+    lane_i = loop_i = 0
+    for n, t in drawn:
         ax, ay, aw = pos[t["from"]]
         bx, by, bw = pos[t["to"]]
         sev = ctx.edge_flags.get((m["id"], t["id"]))
         colour = ctx.sev_colour(sev) if sev else (edges["entry"] if t.get("entry") else edges["default"])
         dash = f' stroke-dasharray="{edges["inferred_dash"]}"' if t.get("sources") == ["inferred"] else ""
-        width = 2 if sev else 1.2
-        if t["from"] == t["to"]:
-            path = f"M{ax + aw - 14} {ay} C{ax + aw + 10} {ay - 26} {ax + aw + 26} {ay + 6} {ax + aw} {ay + h / 2}"
-            lx, ly = ax + aw + 14, ay - 10
-        elif rank[t["to"]] > rank[t["from"]]:
-            x1, y1, x2, y2 = ax + aw, ay + h / 2, bx, by + h / 2
+        width = 2.2 if sev else 1.4
+        kind = kind_of(t)
+        if kind == "self":
+            path = f"M{ax + aw - 14:.0f} {ay:.0f} C{ax + aw + 10:.0f} {ay - 26:.0f} {ax + aw + 26:.0f} {ay + 6:.0f} {ax + aw:.0f} {ay + h / 2:.0f}"
+            bxy = (ax + aw + 16, ay - 12)
+        elif kind == "forward":
+            k, kn = out_i[t["from"]], out_n[t["from"]]
+            out_i[t["from"]] += 1
+            j, jn = in_i[t["to"]], in_n[t["to"]]
+            in_i[t["to"]] += 1
+            y1 = ay + h * (k + 1) / (kn + 1)
+            y2 = by + h * (j + 1) / (jn + 1)
+            x1, x2 = ax + aw, bx - 2
             mx = (x1 + x2) / 2
-            path = f"M{x1} {y1} C{mx} {y1 + bend} {mx} {y2 + bend} {x2 - 2} {y2}"
-            lx, ly = mx, (y1 + y2) / 2 - 5 + bend
-        else:
-            x1, y1, x2, y2 = ax + aw / 2, ay + h, bx + bw / 2, by + h
-            drop = max(y1, y2) + 30 + abs(x1 - x2) * 0.08 + abs(bend)
-            path = f"M{x1} {y1} C{x1} {drop} {x2} {drop} {x2} {y2 + 2}"
-            lx, ly = (x1 + x2) / 2, drop - 4
-        tip = f"{t['from']} → {t['to']} on {t.get('channel', 'internal')}:{t['event']}" + (f" [{t['guard']}]" if t.get("guard") else "")
-        parts.append(f'<g class="edge"><title>{esc(tip)}</title><path d="{path}" fill="none" stroke="{colour}" '
+            path = f"M{x1:.0f} {y1:.0f} C{mx:.0f} {y1:.0f} {mx:.0f} {y2:.0f} {x2:.0f} {y2:.0f}"
+            bxy = _bez((x1, y1), (mx, y1), (mx, y2), (x2, y2), 0.82 - 0.17 * (j % 4))
+        elif rank[t["from"]] == rank[t["to"]]:  # a move inside one column: out of the right side, round the gutter, back in
+            gx = col_x[rank[t["from"]]][1] + 18 + 8 * loop_i
+            loop_i += 1
+            y1, y2 = ay + h / 2, by + h / 2
+            x1, x2 = ax + aw, bx + bw
+            path = f"M{x1:.0f} {y1:.0f} H{gx:.0f} V{y2:.0f} H{x2 + 2:.0f}"
+            bxy = (gx, (y1 + y2) / 2)
+        else:  # a way back, or a jump over a column: down to a lane under everything, along, and up
+            lane_y = lane_base + 10 * lane_i
+            lane_i += 1
+            y1, y2 = ay + h / 2, by + h / 2
+            x1, x2 = ax + aw, bx - 2
+            g1 = col_x[rank[t["from"]]][1] + d["rank_gap"] / 2 - 12 + 6 * (lane_i % 4)
+            g2 = col_x[rank[t["to"]]][0] - d["rank_gap"] / 2 + 12 - 6 * (lane_i % 4)
+            path = f"M{x1:.0f} {y1:.0f} H{g1:.0f} V{lane_y:.0f} H{g2:.0f} V{y2:.0f} H{x2:.0f}"
+            bxy = (g1, (y1 + lane_y) / 2)
+        tip = f"{n}. {plain.edge_sentence(t, m, states_of(m)).replace('**', '')}" + (f" ({t['guard']})" if t.get("guard") else "")
+        parts.append(f'<g class="edge"><title>{esc(tip)}</title><path d="{path}" fill="none" stroke="{colour}" stroke-linejoin="round" '
                      f'stroke-width="{width}"{dash} marker-end="url(#ah-{sid})"/>')
-        if label_edges:
-            short = re.split(r"[./ ]", t["event"].strip())[-1] or t["event"]
-            parts.append(f'<text x="{lx:.0f}" y="{ly:.0f}" class="el">{esc(short[:18])}</text>')
+        bx0, by0 = bxy
+        parts.append(f'<circle cx="{bx0:.0f}" cy="{by0:.0f}" r="9" fill="{DIAGRAM_BG}" stroke="{colour}" stroke-width="{2 if sev else 1.2}"/>'
+                     f'<text x="{bx0:.0f}" y="{by0 + 3.5:.0f}" class="en" text-anchor="middle">{n}</text>')
+        if label_edges and kind in ("forward", "self"):
+            parts.append(f'<text x="{bx0 + 13:.0f}" y="{by0 + 4:.0f}" class="el">{esc(plain.edge_short(t, m))}</text>')
         if sev:  # a shape and a word as well as the colour
-            parts.append(f'<text x="{lx:.0f}" y="{ly + 13:.0f}" class="fl" fill="{colour}">▲ {esc(sev)}</text>')
+            parts.append(f'<text x="{bx0:.0f}" y="{by0 - 13:.0f}" class="fl" text-anchor="middle" fill="{colour}">▲ {esc(sev)}</text>')
         parts.append("</g>")
     kinds = ctx.style["state_kinds"]
     initial = set(start)
@@ -194,46 +245,103 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
         sev = ctx.state_flags.get((m["id"], s["id"]))
         stroke = ctx.sev_colour(sev) if sev else k["stroke"]
         sw = 2.5 if sev else 1
-        tip = f"{s['id']} ({s['kind']})" + (f" · trust {s['trust']}" if s.get("trust") else "") + \
-              (f" · requires {s['requires']}" if s.get("requires") else "") + (f" · finding: {sev}" if sev else "")
+        tip = f"{plain.state_name(s)}: {plain.STATE_KIND_PLAIN.get(s['kind'], s['kind'])}" + (f" · name in the code: {s['id']}" if s["id"] != plain.state_name(s) else "") \
+            + (f" · trust {s['trust']}" if s.get("trust") else "") + (f" · requires {s['requires']}" if s.get("requires") else "") + (f" · open problem: {sev}" if sev else "")
         parts.append(f'<g class="node"><title>{esc(tip)}</title>'
                      f'<rect x="{x0:.0f}" y="{y0:.0f}" width="{w}" height="{h}" rx="6" fill="{k["fill"]}" stroke="{stroke}" stroke-width="{sw}"/>'
                      f'<text x="{x0 + w / 2:.0f}" y="{y0 + h / 2 + 4:.0f}" text-anchor="middle" fill="{k["text"]}" class="nl">{esc(labels[s["id"]])}</text>')
         if sev:
             parts.append(f'<text x="{x0 + w:.0f}" y="{y0 - 4:.0f}" class="fl" text-anchor="end" fill="{ctx.sev_colour(sev)}">▲ {esc(sev)}</text>')
         if s["id"] in initial:
-            parts.append(f'<circle cx="{x0 - 9:.0f}" cy="{y0 + h / 2:.0f}" r="4" fill="{kinds["initial"]["stroke"]}"/>')
+            parts.append(f'<circle cx="{x0 - 10:.0f}" cy="{y0 + h / 2:.0f}" r="4.5" fill="{kinds["initial"]["stroke"]}"/>')
         parts.append("</g>")
     parts.append("</svg>")
-    svg = "".join(parts)
-    if star:
-        notes = "".join(f"<li>From any state on <code>{esc(t['event'])}</code> → <code>{esc(t['to'])}</code></li>" for t in star)
-        svg += f'<ul class="star">{notes}</ul>'
-    return svg
+    return "".join(parts)
+
+
+def paths_list(m: dict[str, Any], ctx: Ctx) -> str:
+    """Every path in words, numbered as in the drawing: 'From X, when Y, it goes to Z.'"""
+    sts = states_of(m)
+    items = []
+    for n, t in enumerate(m["transitions"], 1):
+        sev = ctx.edge_flags.get((m["id"], t["id"]))
+        tags = []
+        if t.get("entry"):
+            tags.append("starts from outside the code")
+        if t.get("sources") == ["inferred"]:
+            tags.append("guessed, not seen in the code")
+        if t.get("can_fail"):
+            tags.append("can fail")
+        if sev:
+            tags.append(f"▲ open {sev} problem")
+        note = f' <span class="muted">({esc("; ".join(tags))})</span>' if tags else ""
+        guard = f'<br><span class="muted">Written in the code as <code>{esc(t["guard"])}</code></span>' if t.get("guard") else ""
+        items.append(f'<li value="{n}">{md(plain.edge_sentence(t, m, sts))}{note}{guard}</li>')
+    if not items:
+        return ""
+    return ('<h5 class="pl">Every path, in words</h5><p class="muted keyline">The numbers match the circles in the picture. '
+            '“Any stage” means the path can happen from wherever it is.</p>'
+            f'<ol class="paths">{"".join(items)}</ol>')
+
+
+def states_of(m: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {s["id"]: s for s in m["states"]}
 
 
 # ---------- sections ----------
 
+def finding_text(f: dict[str, Any], ctx: Ctx) -> str:
+    """A finding's one-line plain headline, as plain text (for lists, search and the filter)."""
+    return re.sub(r"[`*]", "", plain.plain_finding(f, ctx.model)["what"])
+
+
+def status_group(status: str) -> str:
+    """The filter's grouping: real problems, still unsettled, ruled out, fixed."""
+    if status == "rejected":
+        return "ruled"
+    if status in ("fixed", "resolved"):
+        return "fixed"
+    if status in ("candidate", "uncertain"):
+        return "pending"
+    return "real"
+
+
 def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
+    """Answers, in plain words and in this order: what is wrong, why it matters, what happens if it is left,
+    what to do, how sure we are. Names, ids and evidence come below, smaller. A ruled-out finding is quiet:
+    what it claimed and why that was a false alarm."""
     status = f.get("status", "candidate")
     st = status_style(ctx.style, status)
     done = " done" if status in DONE else ""
+    ruled = status == "rejected"
+    p = plain.plain_finding(f, ctx.model)
     mlink = f' · <a href="#{slug(f["machine"])}">machine {esc(f["machine"])}</a>' if f.get("machine") else ""
-    bits = [
-        f'<article class="finding sev-{f["severity"]}{done}" id="{esc(f["id"])}">',
-        f'<div class="fh"><span class="pill" style="background:{ctx.sev_colour(f["severity"])}">{esc(sev_label(ctx.style, f["severity"]))}</span> '
-        f'<span class="pill" style="background:{st["colour"]}">{esc(st["label"])}</span> '
-        f'<code>{esc(f["check"])}</code> · <span class="muted">{esc(f["id"])}</span>{mlink}</div>',
-        f'<p>{md(f["message"])}</p>',
-    ]
+    text = finding_text(f, ctx)
+    head = (f'<article class="finding sev-{f["severity"]}{done}{" ruled" if ruled else ""} lvl-w" id="{esc(f["id"])}" '
+            f'data-sev="{esc(f["severity"])}" data-group="{status_group(status)}" data-text="{esc((text + " " + f["check"] + " " + (f.get("machine") or "")).lower())}">'
+            f'<div class="fh"><span class="pill" style="background:{ctx.sev_colour(f["severity"])}">{esc(sev_label(ctx.style, f["severity"]))}</span> '
+            f'<span class="pill" style="background:{st["colour"]}">{esc(st["label"])}</span> '
+            f'<span class="muted">{esc(ctx.style["categories"].get(f["category"], f["category"]))}</span></div>')
+    if ruled:
+        body = (f'<h4 class="fwhat"><span class="muted">What the tool claimed:</span> {md(p["what"])}</h4>'
+                f'<dl class="plain"><dt>Why it was a false alarm</dt><dd>{md(p["ruled_out"])}</dd></dl>')
+    else:
+        body = (f'<h4 class="fwhat">{md(p["what"])}</h4><dl class="plain">'
+                f'<dt>Why it matters</dt><dd>{md(p["why"])}</dd>'
+                f'<dt>If it is not fixed</dt><dd>{md(p["impact"])}</dd>'
+                f'<dt>What to do</dt><dd>{md(p["todo"])}</dd>'
+                f'<dt>How sure we are</dt><dd>{md(p["sure"])}</dd></dl>')
+    tech = ['<div class="tech"><span class="tl">Technical detail</span> ',
+            f'check <code>{esc(f["check"])}</code> · {esc(f["id"])}{mlink}']
+    tech.append(f'<p>The tool said: {md(f["message"])}</p>')
     if f.get("path"):
-        bits.append('<p class="muted">Path: ' + " → ".join(f"<code>{esc(p)}</code>" for p in f["path"]) + "</p>")
+        tech.append('<p>Path: ' + " → ".join(f"<code>{esc(x)}</code>" for x in f["path"]) + "</p>")
     if f.get("suggestion"):
-        bits.append(f'<p class="sugg">Fix: {md(f["suggestion"])}</p>')
+        tech.append(f'<p>Suggested fix: {md(f["suggestion"])}</p>')
     if f.get("verdict_reason"):
-        bits.append(f'<p class="verdict">Verifier: {md(f["verdict_reason"])}</p>')
-    bits.append(f'<p class="evs">{ctx.links(f.get("evidence", []))}</p></article>')
-    return "".join(bits)
+        tech.append(f"<p>Verifier&#39;s ruling: {md(f['verdict_reason'])}</p>")
+    tech.append(f'<p class="evs">{ctx.links(f.get("evidence", []))}</p></div>')
+    return head + body + "".join(tech) + "</article>"
 
 
 def delta_section(ctx: Ctx, out: Path) -> str:
@@ -292,19 +400,90 @@ def delta_section(ctx: Ctx, out: Path) -> str:
             f'<div class="cards">{cards}</div>{lists}{mission}{gaps}<p class="legend">{legend}</p></section>')
 
 
+def plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def lede(ctx: Ctx) -> str:
+    """The opening paragraph, in plain words: what was looked at, what was found, how sure we are, what matters most."""
+    model = ctx.model
+    findings = model.get("findings", [])
+    cov = model.get("coverage", {})
+    from .checks import CHECKS
+    real = [f for f in findings if f.get("status", "candidate") in statuses("real")]
+    ruled = [f for f in findings if f.get("status") == "rejected"]
+    gone = [f for f in findings if f.get("status") in ("fixed", "resolved")]
+    name = Path(model["repo"]).name or model["bundle"]
+    bits = [f"This report is about the <strong>{esc(name)}</strong> project. We read {plural(cov.get('files', 0), 'source file')} and drew "
+            f"{plural(len(model['machines']), 'small picture')} of how its parts behave. Each picture (we call it a <em>machine</em>) shows the "
+            "<em>stages</em> a part can be in, and what moves it from one stage to the next. "
+            f"Then {len(CHECKS)} automatic checks hunted for gaps, clashes and risks, such as a stage you can get into but never leave."]
+    if not findings:
+        bits.append("They found nothing to report.")
+    else:
+        sent = f"They raised {plural(len(findings), 'possible problem')}."
+        checked = [f"<strong>{len(real)} {'is' if len(real) == 1 else 'are'} real</strong>", f"{len(ruled)} {'was a false alarm' if len(ruled) == 1 else 'were false alarms'}"]
+        unsure = [f for f in findings if f.get("status") == "uncertain"]
+        fresh = [f for f in findings if f.get("status", "candidate") == "candidate"]
+        if unsure:
+            checked.append(f"{len(unsure)} {'is' if len(unsure) == 1 else 'are'} not settled")
+        if gone:
+            checked.append(f"{len(gone)} {'was' if len(gone) == 1 else 'were'} real but {'has' if len(gone) == 1 else 'have'} since been fixed")
+        if len(fresh) < len(findings):
+            sent += " A second reader checked them against the real code: " + ", ".join(checked[:-1]) + (" and " if len(checked) > 1 else "") + checked[-1] + "."
+        if fresh:
+            sent += f" {len(fresh)} {'has' if len(fresh) == 1 else 'have'} not been checked yet, so treat {'it' if len(fresh) == 1 else 'them'} as guesses."
+        bits.append(sent)
+    sev = Counter(f["severity"] for f in real if f.get("status") in OPEN)
+    if sev:
+        worst = next(s for s in SEVERITIES if sev[s])
+        bits.append(f"The most serious open problem is rated <strong>{esc(sev_label(ctx.style, worst).lower())}</strong> ({esc(plain.SEV_PLAIN.get(worst, '').rstrip('.').lower())}). "
+                    "The list below puts the most important first.")
+    elif findings:
+        bits.append("No real problem is open right now.")
+    return "<p class=\"lede\">" + " ".join(bits) + "</p>"
+
+
+def top_problems(ctx: Ctx, limit: int = 5) -> str:
+    """The most important open problems in plain words, each linking to its full card."""
+    real = [f for f in ctx.model.get("findings", []) if f.get("status", "candidate") in OPEN]
+    real.sort(key=lambda f: (f.get("status", "candidate") not in statuses("real"), sev_rank(f["severity"]), f["id"]))
+    if not real:
+        return ""
+    lis = "".join(
+        f'<li><span class="pill" style="background:{ctx.sev_colour(f["severity"])}">{esc(sev_label(ctx.style, f["severity"]))}</span> '
+        f'<a href="#{esc(f["id"])}">{esc(finding_text(f, ctx))}</a> '
+        f'<span class="muted">({esc(status_style(ctx.style, f.get("status", "candidate"))["label"].lower())})</span></li>'
+        for f in real[:limit])
+    more = f'<p class="muted">{len(real) - limit} more open: see Findings, below.</p>' if len(real) > limit else ""
+    return f'<h3>The most important problems, in plain words</h3><ol class="top">{lis}</ol>{more}'
+
+
+def glossary() -> str:
+    terms = [("Machine", "a small picture of one part of the program: the stages it can be in and what moves it from one to the next."),
+             ("Stage", "one situation a machine can be in (for example, “waiting for payment”). Drawn as a box."),
+             ("Path", "a move from one stage to another, drawn as an arrow with a number. The list under each picture says in words when it happens."),
+             ("Finding", "something the checks think may be wrong. A second reader checks it against the code before we call it real."),
+             ("False alarm", "a finding the second reader checked and found not to be true. They are kept, collapsed, so you can see what was ruled out and why."),
+             ("Internal helper", "a function meant to be used only inside its own file (its name starts with an underscore)."),
+             ("Entry point", "a place where something from outside the code (a person, a timer, another system) starts it.")]
+    return ('<details class="gloss"><summary>Words used in this report</summary><dl class="plain">'
+            + "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in terms) + "</dl></details>")
+
+
 def overview(ctx: Ctx) -> str:
     model, style = ctx.model, ctx.style
     findings = model.get("findings", [])
     cov = model.get("coverage", {})
     files, frags = cov.get("files", 0), cov.get("fragments", 0)
-    pct = int(100 * frags / files) if files else 0
+    pct = min(100, int(100 * frags / files)) if files else 0
     layers = Counter(m["layer"] for m in model["machines"])
     cards = [
         f'<div class="card"><div class="big">{frags}/{files}</div><div>files modelled</div>'
         f'<div class="bar"><span style="width:{pct}%"></span></div></div>',
-        f'<div class="card"><div class="big">{len(model["machines"])}</div><div>machines</div>'
-        f'<div class="muted">{sum(len(m["states"]) for m in model["machines"])} states · '
-        f'{sum(len(m["transitions"]) for m in model["machines"])} transitions</div></div>',
+        f'<div class="card"><div class="big">{len(model["machines"])}</div><div>machines (pictures)</div>'
+        f'<div class="muted">{sum(len(m["states"]) for m in model["machines"])} stages · '
+        f'{sum(len(m["transitions"]) for m in model["machines"])} paths</div></div>',
     ]
     for layer, info in style["layers"].items():
         cards.append(f'<div class="card" style="border-top:4px solid {info["colour"]};border-radius:0 0 10px 10px">'
@@ -323,12 +502,13 @@ def overview(ctx: Ctx) -> str:
     status = Counter(f.get("status", "candidate") for f in findings)
     status_line = " ".join(f'<span class="pill" style="background:{status_style(style, s)["colour"]}">{status[s]} {esc(status_style(style, s)["label"].lower())}</span>'
                            for s in [*style["status"], *sorted(set(status) - set(style["status"]))] if status[s])
-    sev_legend = " ".join(f'<span class="pill" style="background:{v["colour"]}">{esc(v["label"])}</span>' for v in style["severity"].values())
+    sev_legend = "".join(f'<li><span class="pill" style="background:{v["colour"]}">{esc(v["label"])}</span> {esc(plain.SEV_PLAIN.get(k, ""))}</li>'
+                         for k, v in style["severity"].items())
     problems = model.get("problems", [])
     prob = f'<p class="warnline">{len(problems)} build problem(s): see Full view.</p>' if problems else ""
-    return (f'<section id="overview"><h2>Overview</h2><div class="cards">{"".join(cards)}</div>'
+    return (f'<section id="overview"><h2>Overview</h2>{lede(ctx)}{top_problems(ctx)}<div class="cards">{"".join(cards)}</div>'
             f'<h3>Open findings by kind</h3><div class="cards">{"".join(cat_cards)}</div>'
-            f'<p>{status_line or "No findings."}</p><p class="legend">Severity: {sev_legend}</p>{prob}</section>')
+            f'<p>{status_line or "No findings."}</p><h3>What the colours mean</h3><ul class="legend sevkey">{sev_legend}</ul>{prob}{glossary()}</section>')
 
 
 def mission_section(ctx: Ctx) -> str:
@@ -516,16 +696,26 @@ def planned_section(ctx: Ctx) -> str:
 
 
 def working(ctx: Ctx) -> str:
+    """The findings, by kind. Open ones lead; fixed-and-gone and ruled-out ones sit in collapsed groups at Full only."""
     findings = ctx.model.get("findings", [])
-    out = ['<section id="working" class="lvl-w"><h2>Findings</h2>'
-           '<p class="muted">Working view hides findings the verifier rejected or that are resolved; Full view shows everything.</p>']
+    out = ['<section id="working"><h2>Findings</h2>'
+           '<p class="muted lvl-w">Each card says what is wrong, why it matters, what happens if it is left, what to do and how sure we are; '
+           'the technical detail is under it. The Working view hides ruled-out and fixed ones; Full shows them in collapsed groups.</p>']
     for cat, label in ctx.style["categories"].items():
         mine = [f for f in findings if f["category"] == cat]
         open_n = sum(1 for f in mine if f.get("status", "candidate") in OPEN)
-        out.append(f'<h3 id="cat-{cat}">{esc(label)} <span class="muted">({open_n} open)</span></h3>')
+        out.append(f'<div class="cat" id="cat-{cat}"><h3 class="lvl-w">{esc(label)} <span class="muted">({open_n} open)</span></h3>')
         if not mine:
-            out.append('<p class="muted">None found.</p>')
-        out.extend(finding_card(f, ctx) for f in mine)
+            out.append('<p class="muted lvl-w">None found.</p>')
+        live = [f for f in mine if f.get("status", "candidate") not in DONE]
+        out.extend(finding_card(f, ctx) for f in live)
+        for status, title, blurb in (("rejected", "Ruled out", "checked against the code and found not to be real problems"),
+                                     ("resolved", "Fixed and gone", "were real and are no longer in the code")):
+            grp = [f for f in mine if f.get("status") == status]
+            if grp:
+                out.append(f'<details class="ruled-out lvl-f"><summary>{title} ({len(grp)}): {blurb}</summary>'
+                           + "".join(finding_card(f, ctx) for f in grp) + "</details>")
+        out.append("</div>")
     out.append("</section>")
     return "".join(out)
 
@@ -535,7 +725,7 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
     svg = layout_svg(m, ctx)
     files = ", ".join(f"<code>{esc(f)}</code>" for f in m.get("files", [])[:8]) or '<span class="muted">derived</span>'
     rows = []
-    for t in m["transitions"]:
+    for n, t in enumerate(m["transitions"], 1):
         flags = [k for k in ("entry", "can_fail", "retries", "untrusted_input", "sanitises", "crosses_boundary", "locked") if t.get(k)]
         if t.get("sink"):
             flags.append(f"sink:{t['sink']}" + (" (sanitised)" if t.get("sanitised") else ""))
@@ -547,46 +737,68 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
         mark = f' style="box-shadow:inset 4px 0 0 {ctx.sev_colour(sev)}"' if sev else ""
         if sev:
             flags.append(f"finding:{sev}")
-        rows.append(f'<tr{mark}><td><code>{esc(t["from"])}</code></td><td><code>{esc(t.get("channel", "internal"))}:{esc(t["event"])}</code>'
+        rows.append(f'<tr{mark}><td>{n}</td><td><code>{esc(t["from"])}</code></td><td><code>{esc(t.get("channel", "internal"))}:{esc(t["event"])}</code>'
                     f'{"<br><span class=muted>" + esc(t["guard"]) + "</span>" if t.get("guard") else ""}</td>'
                     f'<td><code>{esc(t["to"])}</code></td><td>{esc(", ".join(t.get("sources", [])))}</td>'
                     f'<td>{esc(" ".join(flags))}</td><td>{ctx.links(t.get("evidence", []), 2)}</td></tr>')
-    table = (f'<table><caption class="sr">Transitions of {esc(m["id"])}</caption><thead><tr><th>From</th><th>Event / guard</th><th>To</th><th>Source</th><th>Flags</th><th>Evidence</th></tr></thead>'
-             f'<tbody>{"".join(rows)}</tbody></table>') if rows else '<p class="muted">No transitions.</p>'
+    table = (f'<table><caption class="sr">Technical table of the paths of {esc(m["id"])}</caption><thead><tr><th>No.</th><th>From</th><th>Event / guard</th><th>To</th><th>Source</th><th>Flags</th><th>Evidence</th></tr></thead>'
+             f'<tbody>{"".join(rows)}</tbody></table>') if rows else '<p class="muted">No paths.</p>'
     fs = ctx.by_machine.get(m["id"], [])
-    flist = ("<ul>" + "".join(f'<li class="{"done" if f.get("status") in DONE else ""}">'
-                             f'<a href="#{esc(f["id"])}">finding {esc(f["id"])}</a> {esc(f["severity"])} · <code>{esc(f["check"])}</code></li>'
-                             for f in fs) + "</ul>") if fs else ""
-    drawing = (f'<div class="diagram">{svg}</div>' if svg else
-               f'<p class="warnline">Not drawn ({len(m["states"])} states is over the limit); the transition list below is the labelled source.</p>')
-    return (f'<section class="machine" id="{slug(m["id"])}" aria-labelledby="{slug(m["id"])}-h"><h4 id="{slug(m["id"])}-h"><span class="pill" style="background:{layer["colour"]}">{esc(layer["label"])}</span> '
-            f'<code>{esc(m["id"])}</code> <span class="muted">{esc(m["kind"])} · component {esc(m.get("component", ""))}'
-            f'{" · long-lived" if m.get("long_lived") else ""}</span></h4><p class="muted">Files: {files}</p>'
-            f'{drawing}{flist}<details><summary>{len(m["transitions"])} transitions of {esc(m["id"])}</summary>{table}</details></section>')
+    flist = ("<h5 class=\"pl\">Findings about this machine</h5><ul>" + "".join(
+        f'<li class="{"done" if f.get("status") in DONE else ""}"><span class="pill" style="background:{ctx.sev_colour(f["severity"])}">{esc(sev_label(ctx.style, f["severity"]))}</span> '
+        f'<a href="#{esc(f["id"])}">{esc(finding_text(f, ctx))}</a> '
+        f'<span class="muted">({esc(status_style(ctx.style, f.get("status", "candidate"))["label"].lower())})</span></li>' for f in fs) + "</ul>") if fs else ""
+    if svg:
+        drawing = f'<div class="diagram" tabindex="0" aria-label="Picture of {esc(plain.machine_title(m))}, scrolls sideways">{svg}</div>'
+    elif m["states"]:
+        why = (f'it has {len(m["transitions"])} paths, too many to draw so you can tell the arrows apart' if too_busy(m, ctx)
+               else f'it has {len(m["states"])} stages, too many to draw')
+        drawing = f'<p class="warnline">No picture: {why}. The list of paths below says the same in words.</p>'
+    else:
+        drawing = ""
+    internal = ' <span class="pill ghost">internal helper</span>' if m.get("kind") == "function" and plain.is_internal(m["id"]) else ""
+    text = " ".join([plain.machine_title(m), m["id"], plain.summary_of(m, ctx.model)]).lower()
+    return (f'<section class="machine lvl-f" id="{slug(m["id"])}" aria-labelledby="{slug(m["id"])}-h" data-text="{esc(text)}">'
+            f'<h4 id="{slug(m["id"])}-h"><span class="pill" style="background:{layer["colour"]}">{esc(layer["label"])}</span> '
+            f'{esc(plain.machine_title(m))}{internal}</h4>'
+            f'<p class="msum">{md(plain.summary_of(m, ctx.model))}</p><p class="mstart"><strong>What starts it:</strong> {md(plain.starts_text(m, ctx.model))}</p>'
+            f'<p class="muted tech">Name in the code <code>{esc(m["id"])}</code> · {esc(plain.KIND_PLAIN.get(m["kind"], m["kind"]))} · '
+            f'part “{esc(m.get("component", ""))}”{" · meant to run for ever" if m.get("long_lived") else ""} · files: {files}</p>'
+            f'{drawing}{paths_list(m, ctx)}{flist}'
+            f'<details><summary>Technical table: {len(m["transitions"])} paths of {esc(plain.machine_title(m))}</summary>{table}</details></section>')
 
 
 def full(ctx: Ctx, paths: dict[str, Path]) -> str:
     model, style = ctx.model, ctx.style
     kinds = " ".join(f'<span class="sw" style="background:{v["fill"]};border-color:{v["stroke"]};color:{v["text"]}">{esc(v["label"])}</span>'
                      for v in style["state_kinds"].values())
-    legend = (f'<p class="legend">States: {kinds} · a thick coloured outline or edge = an open finding at that severity · '
-              f'a <strong>▲</strong> and the severity word mark the same places in text · '
-              f'dashed edge = inferred, not seen in code · <span style="color:{style["edges"]["entry"]}">purple edge</span> = entry point (also flagged <code>entry</code> in the table) · '
-              f'dot = initial state · hover any node or edge for detail.</p>')
-    out = [f'<section id="full" class="lvl-f"><h2>Machines</h2>{legend}']
+    legend = ('<div class="lvl-f howto"><h3>How to read a picture</h3><ul>'
+              f'<li><strong>Boxes are stages</strong>: situations the part can be in. Colour says what kind: {kinds}. '
+              'In words: <em>Initial</em> is where it starts, <em>Waiting</em> is waiting for something, <em>Terminal</em> is finished, <em>Error</em> is something went wrong.</li>'
+              '<li><strong>A green dot</strong> to the left of a box marks where it starts.</li>'
+              '<li><strong>Arrows are paths</strong>: a move from one stage to another. Each has a <strong>number in a circle</strong>; '
+              'the numbered list under the picture says in words, “From this stage, if this is true, it goes to that stage.” '
+              'An arrow that loops round below or beside the boxes is a way back, a jump over a column, or a move inside one column: it never runs behind a box.</li>'
+              f'<li><span style="color:{style["edges"]["entry"]}"><strong>Purple arrow</strong></span> = a path that something outside the code starts (an entry point). '
+              '<strong>Dashed arrow</strong> = guessed, not seen in the code. “Any stage” in a list means the path can happen from wherever it is.</li>'
+              '<li><strong>A thick coloured outline, a coloured arrow and a ▲ with a severity word</strong> mark an open problem in the same place; colour is never the only cue. '
+              'There are no lines without an arrowhead: every line is a path.</li>'
+              '<li>Hover a box or an arrow for a short description.</li></ul></div>')
+    out = [f'<section id="full"><h2 class="lvl-f">Machines</h2>{legend}']
     order = list(style["layers"])
     for layer in order:
         ms = [m for m in model["machines"] if m["layer"] == layer]
         if not ms:
             continue
-        out.append(f'<h3 class="layerhead" style="border-color:{style["layers"][layer]["colour"]}">{esc(style["layers"][layer]["label"])} ({len(ms)})</h3>')
+        out.append(f'<h3 class="layerhead lvl-f" style="border-color:{style["layers"][layer]["colour"]}">{esc(style["layers"][layer]["label"])} ({len(ms)})</h3>')
         out.extend(machine_section(m, ctx) for m in ms)
+    out.append('<div class="lvl-f">')
     ev_rows = "".join(
         f'<tr><td><code>{esc(k)}</code></td><td>{", ".join(esc(e["machine"]) for e in v["emitters"][:4]) or "<em>none</em>"}</td>'
         f'<td>{", ".join(esc(c["machine"]) for c in v["consumers"][:4]) or "<em>none</em>"}</td></tr>'
         for k, v in model.get("events", {}).items())
     if ev_rows:
-        out.append(f'<h2>Events</h2><table><caption class="sr">Events, who emits them and who consumes them</caption><thead><tr><th>Event</th><th>Emitted by</th><th>Consumed by</th></tr></thead><tbody>{ev_rows}</tbody></table>')
+        out.append(f'<h2>Events</h2><p class="muted">An event is a message or call one part sends and another receives.</p><table><caption class="sr">Events, who emits them and who consumes them</caption><thead><tr><th>Event</th><th>Emitted by</th><th>Consumed by</th></tr></thead><tbody>{ev_rows}</tbody></table>')
     if model.get("problems"):
         out.append("<h2>Build problems</h2><ul>" + "".join(
             f'<li><code>{esc(p["type"])}</code> {esc(p.get("file") or p.get("machine") or p.get("target") or "")}: {esc(p.get("detail", ""))}</li>'
@@ -597,7 +809,7 @@ def full(ctx: Ctx, paths: dict[str, Path]) -> str:
         ("style", paths["style"], "Colours and diagram sizes. Edit this to change the look."),
         ("tasks", paths["tasks"], "Confirmed findings as an action list. Derived; regenerate with <code>statemap tasks</code>."),
     ])
-    out.append(f'<h2>Bundle</h2><table><caption class="sr">The files of this bundle</caption><thead><tr><th>Role</th><th>File</th><th>What it is</th></tr></thead><tbody>{rows}</tbody></table></section>')
+    out.append(f'<h2>Bundle</h2><table><caption class="sr">The files of this bundle</caption><thead><tr><th>Role</th><th>File</th><th>What it is</th></tr></thead><tbody>{rows}</tbody></table></div></section>')
     return "".join(out)
 
 
@@ -626,30 +838,51 @@ code{font-family:MONO;font-size:.9em}a{color:inherit}.muted{color:var(--muted)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 .skip{position:absolute;left:8px;top:-60px;background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:0 0 8px 8px;z-index:10}
 .skip:focus{top:0}
-a:focus-visible,summary:focus-visible,main:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+html{scroll-padding-top:7rem}
+[hidden]{display:none!important}
+a:focus-visible,summary:focus-visible,main:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,.diagram:focus-visible,article:focus-visible,section:focus-visible,.cat:focus-visible,details:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 #alt-o:focus-visible~nav label[for=alt-o],#alt-w:focus-visible~nav label[for=alt-w],#alt-f:focus-visible~nav label[for=alt-f]{outline:3px solid var(--focus);outline-offset:2px}
 .banner{background:var(--banner-bg);color:var(--banner-fg);padding:6px 16px;font-size:13px}
 header,main{max-width:1200px;margin:0 auto;padding:0 20px}header{max-width:none;padding:0}header .wrap{max-width:1200px;margin:0 auto;padding:0 20px}
-main{display:block}main:focus{outline:none}
+main{display:block;overflow-wrap:anywhere}main:focus{outline:none}
 h1{font-weight:600;margin:18px 0 4px}h2{margin-top:28px;border-bottom:1px solid var(--line);padding-bottom:4px}
 h3.kind{border-left:6px solid;padding-left:8px}
 .alt{position:absolute;opacity:0}
-nav.alts{max-width:1200px;margin:10px auto;padding:0 20px;display:flex;gap:8px}
-nav.alts label{border:1px solid var(--line);border-radius:20px;padding:6px 14px;cursor:pointer}
+nav.alts{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--rule);margin:0;padding:8px 20px}
+nav.alts .in{max-width:1160px;margin:0 auto;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
+nav.alts .views{display:flex;gap:8px}
+nav.alts label{border:1px solid var(--line);border-radius:20px;padding:5px 14px;cursor:pointer;min-height:28px;display:inline-block}
+ul.toc{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:2px 6px;font-size:14px}
+ul.toc a{display:inline-block;padding:4px 8px;min-height:28px;border-radius:6px}
+.tools{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-end;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:12px 0}
+.tools label,.tools legend{font-size:13px;display:block}.tools fieldset{border:0;margin:0;padding:0}.tools fieldset label{display:inline-block;margin-right:10px;padding:2px 0}
+.tools input[type=search],.tools select{font:inherit;min-height:32px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+.tools input[type=checkbox]{width:18px;height:18px;vertical-align:-3px;margin-right:4px}
+.tools button{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+.tools .live{flex-basis:100%;margin:0;font-size:13px}
 #alt-o:checked~nav label[for=alt-o],#alt-w:checked~nav label[for=alt-w],#alt-f:checked~nav label[for=alt-f]{background:var(--fg);color:var(--bg)}
 #alt-o:checked~main .lvl-w,#alt-o:checked~main .lvl-f,#alt-w:checked~main .lvl-f{display:none}
 #alt-o:checked~main .done,#alt-w:checked~main .done{display:none}
+main .lvl-w:target,main .lvl-f:target,main .cat:target .lvl-w:not(.done),main .ruled-out:has(:target){display:block!important}
 .cards{display:flex;flex-wrap:wrap;gap:10px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:150px;text-decoration:none}
 .big{font-size:26px;font-weight:600}.bar,.sevbar{height:6px;background:var(--rule);border-radius:3px;overflow:hidden;display:flex;margin-top:6px}
 .bar span{background:var(--ok)}.sevbar span{display:block;height:100%}
 .pill{display:inline-block;color:#fff;border-radius:10px;padding:0 8px;font-size:12px}.pill.ghost{background:none;color:var(--fg);border:1px solid var(--fg)}
 .finding{border:1px solid var(--line);border-left:5px solid var(--muted);border-radius:0 8px 8px 0;padding:8px 12px;margin:8px 0;background:var(--card)}
 SEVBORDERS
-.finding p{margin:4px 0}.sugg{color:var(--ok)}.verdict{font-style:italic}.evs{font-size:13px}.ev{margin-right:8px}
+.finding p{margin:4px 0}.evs{font-size:13px}.ev{margin-right:8px}
+.fwhat{font-size:17px;line-height:1.35;margin:8px 0 6px}.finding.ruled .fwhat{font-size:15px;font-weight:500}
+dl.plain{margin:6px 0}dl.plain dt{font-weight:600;margin-top:6px}dl.plain dd{margin:0 0 0 0}
+.finding.ruled{border-style:dashed;border-left-width:3px;background:none;font-size:14px}
+.tech{font-size:12.5px;color:var(--muted);border-top:1px solid var(--rule);margin-top:8px;padding-top:4px}.tech p{margin:3px 0}.tl{font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.lede{font-size:17px;max-width:70ch}ol.top{padding-left:22px}ol.top li{margin:6px 0}ul.sevkey{list-style:none;padding:0}ul.sevkey li{margin:3px 0}
+.gloss,.howto{margin:10px 0}.gloss summary,.ruled-out>summary{cursor:pointer;font-weight:600}.ruled-out{margin:10px 0;border:1px dashed var(--line);border-radius:8px;padding:6px 10px}
+.msum{font-size:16px;margin:4px 0}.mstart{margin:4px 0}.machine .tech{border:0;margin:2px 0;padding:0}.pl{font-size:15px;margin:12px 0 2px}.keyline{font-size:13px;margin:0 0 4px}
+ol.paths{margin:4px 0 8px;padding-left:34px}ol.paths li{margin:4px 0}.cat{margin-top:6px}
 .warnline{color:var(--warn)}.legend{font-size:13px}.sw{border:1px solid;border-radius:4px;padding:0 6px;margin-right:4px}
 .machine{border-top:1px solid var(--rule);padding-top:6px;margin-top:14px}.machine h4{margin:6px 0}.layerhead{border-left:5px solid;padding-left:8px}
 .diagram{overflow-x:auto;padding:6px}svg.sm{max-width:none;font-family:FONT}.nl{font-size:12px}
-.el{font-size:11px;fill:DIAGRAMTEXT;text-anchor:middle;paint-order:stroke;stroke:DIAGRAMBG;stroke-width:3px}.fl{font-size:10px;font-weight:700}
+.el{font-size:11px;fill:DIAGRAMTEXT;text-anchor:start;paint-order:stroke;stroke:DIAGRAMBG;stroke-width:3px}.en{font-size:10px;font-weight:700;fill:DIAGRAMTEXT}.fl{font-size:10px;font-weight:700}
 .star{font-size:13px}table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}
 th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertical-align:top}
 .opps{margin-top:34px;border:2px dashed OPPACCENT;border-radius:12px;padding:4px 18px 12px}
@@ -661,13 +894,90 @@ th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertic
 .milestone p,.design{margin:4px 0}
 @media print{
  :root{LIGHTVARS}
- body{font-size:11pt;background:#fff;color:#000}.skip,nav.alts{display:none}.done{display:none}
+ body{font-size:11pt;background:#fff;color:#000}.skip,nav.alts{display:none}.done,.tools{display:none}
  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
- .finding,.machine,.card,.opp,tr{break-inside:avoid}.diagram{overflow:visible}
+ .finding,.machine,.card,.opp,tr,svg{break-inside:avoid}.diagram{overflow:visible}
  a{text-decoration:underline}.ev:after{content:""}
  details>*{display:block}
 }
 """
+
+
+# Progressive enhancement only. The page is complete without it: every finding, machine and path is in the HTML,
+# the altitudes are CSS radios, <details> and the contents list work natively. The script adds a filter bar,
+# expand/collapse all, and makes a link into a part hidden at this altitude open that part. Inline: no CDN, no network.
+JS = """(function(){
+'use strict';
+var d=document,main=d.getElementById('main');
+if(!main||!d.querySelectorAll||!main.classList){return;}
+function all(sel,root){return Array.prototype.slice.call((root||d).querySelectorAll(sel));}
+function shown(el){return !!(el.offsetWidth||el.offsetHeight||el.getClientRects().length);}
+function altitude(id){var r=d.getElementById(id);if(r){r.checked=true;}}
+function reveal(el){
+  var p=el;
+  while(p&&p!==main){if(p.hidden){p.hidden=false;}if(p.tagName==='DETAILS'){p.open=true;}p=p.parentNode;}
+  if(!shown(el)){altitude('alt-f');}
+}
+function go(id){
+  var el=id&&d.getElementById(id);
+  if(!el){return;}
+  reveal(el);
+  if(!el.hasAttribute('tabindex')){el.setAttribute('tabindex','-1');}
+  el.scrollIntoView();
+  try{el.focus({preventScroll:true});}catch(e){el.focus();}
+}
+function fromHash(){var h=location.hash;if(h.length>1){try{go(decodeURIComponent(h.slice(1)));}catch(e){}}}
+d.addEventListener('click',function(e){
+  var a=e.target.closest?e.target.closest('a[href^="#"]'):null;
+  if(a&&a.getAttribute('href').length>1){var id=a.getAttribute('href').slice(1);setTimeout(function(){go(id);},0);}
+});
+window.addEventListener('hashchange',fromHash);
+
+var items=all('.finding,.machine');
+var bar=d.createElement('div');
+bar.className='tools';bar.id='tools';bar.setAttribute('role','search');bar.setAttribute('aria-label','Filter the findings and machines');
+bar.innerHTML=
+ '<div><label for="q">Search findings and machines</label><input type="search" id="q" autocomplete="off"></div>'+
+ '<fieldset><legend>Show severity</legend>'+
+ ['critical','high','medium','low','info'].map(function(s){return '<label><input type="checkbox" class="sv" value="'+s+'" checked>'+s.charAt(0).toUpperCase()+s.slice(1)+'</label>';}).join('')+
+ '</fieldset>'+
+ '<div><label for="grp">Status</label><select id="grp"><option value="all">All</option><option value="real">Real problems</option>'+
+ '<option value="pending">Not checked yet, or not sure</option><option value="ruled">Ruled out (false alarms)</option><option value="fixed">Fixed</option></select></div>'+
+ '<div><button type="button" id="expand">Expand all</button> <button type="button" id="collapse">Collapse all</button></div>'+
+ '<p class="live" id="live" role="status" aria-live="polite"></p>';
+main.insertBefore(bar,main.firstChild);
+var q=d.getElementById('q'),grp=d.getElementById('grp'),live=d.getElementById('live'),sv=all('.sv',bar);
+function apply(){
+  var text=q.value.trim().toLowerCase(),g=grp.value,on={},nf=0,tf=0,nm=0,tm=0;
+  sv.forEach(function(c){on[c.value]=c.checked;});
+  items.forEach(function(el){
+    var f=el.classList.contains('finding'),ok=true;
+    if(text&&(el.getAttribute('data-text')||'').indexOf(text)<0){ok=false;}
+    if(f){
+      if(!on[el.getAttribute('data-sev')]){ok=false;}
+      if(g!=='all'&&el.getAttribute('data-group')!==g){ok=false;}
+      tf++;if(ok){nf++;}
+    }else{tm++;if(ok){nm++;}}
+    el.hidden=!ok;
+  });
+  if(g==='ruled'||g==='fixed'){
+    all('.ruled-out',main).forEach(function(x){x.open=true;});
+    altitude('alt-f');
+  }
+  var filtering=text||g!=='all'||sv.some(function(c){return !c.checked;});
+  live.textContent=filtering?nf+' of '+tf+' findings and '+nm+' of '+tm+' machines match. Some may sit in a view that is not showing: switch to Full to see all of them.':'';
+}
+q.addEventListener('input',apply);grp.addEventListener('change',apply);
+sv.forEach(function(c){c.addEventListener('change',apply);});
+q.addEventListener('keydown',function(e){if(e.key==='Escape'&&q.value){q.value='';apply();}});
+function setAll(open){
+  all('details',main).forEach(function(x){x.open=open;});
+  live.textContent=open?'All sections expanded.':'All sections collapsed.';
+}
+d.getElementById('expand').addEventListener('click',function(){setAll(true);});
+d.getElementById('collapse').addEventListener('click',function(){setAll(false);});
+fromHash();
+})();"""
 
 
 def _with_defaults(style: dict[str, Any]) -> dict[str, Any]:
@@ -695,8 +1005,11 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     title = f"statemap · {model['bundle']}"
     body = f"{delta_section(ctx, out)}{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{planned_section(ctx)}{full(ctx, paths)}"
     # Every section is a named region: its h2 names it.
-    body = re.sub(r'<section id="([\w-]+)"((?: class="[^"]*")?)><h2>', r'<section id="\1"\2 aria-labelledby="h-\1"><h2 id="h-\1">', body)
+    body = re.sub(r'<section id="([\w-]+)"((?: class="[^"]*")?)><h2((?: class="[^"]*")?)>', r'<section id="\1"\2 aria-labelledby="h-\1"><h2 id="h-\1"\3>', body)
     body = body.replace("<th>", '<th scope="col">')
+    toc = "".join(f'<li><a href="#{i}">{esc(label)}</a></li>' for i, label in (
+        ("delta", "Since last scan"), ("overview", "Overview"), ("mission", "Mission"), ("working", "Findings"),
+        ("opportunities", "Ideas"), ("planned", "Planned features"), ("full", "Machines")) if f'id="{i}"' in body)
     page = (
         "<!DOCTYPE html>\n"
         '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -710,8 +1023,10 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         '<input type="radio" name="alt" id="alt-o" class="alt" aria-label="Overview altitude">'
         '<input type="radio" name="alt" id="alt-w" class="alt" aria-label="Working altitude" checked>'
         '<input type="radio" name="alt" id="alt-f" class="alt" aria-label="Full altitude">'
-        '<nav class="alts" aria-label="Report altitude"><label for="alt-o">Overview</label><label for="alt-w">Working</label><label for="alt-f">Full</label></nav>'
-        f'<main id="main" tabindex="-1">{body}</main></body></html>\n'
+        f'<nav class="alts" aria-label="Report view and contents"><div class="in"><div class="views" role="group" aria-label="Level of detail">'
+        '<label for="alt-o">Overview</label><label for="alt-w">Working</label><label for="alt-f">Full</label></div>'
+        f'<ul class="toc">{toc}</ul></div></nav>'
+        f'<main id="main" tabindex="-1">{body}</main><script>{JS}</script></body></html>\n'
     )
     paths["report"].write_text(page, encoding="utf-8")
     return paths["report"]

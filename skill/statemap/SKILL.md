@@ -339,9 +339,24 @@ own capability.
 `S finish` writes the bundle into `<OUT>`:
 
 - `<name>.statemap.json`: the source (model, findings, verdicts, fixes).
-- `<name>.report.html`: the report. Offline, no JavaScript, three altitudes: Overview,
-  Working (open findings) and Full (every machine drawn, every transition with evidence
-  links).
+- `<name>.report.html`: the report. Offline, three altitudes: Overview (a plain paragraph,
+  then the visual summary and the most important problems), Working (open findings) and Full
+  (every machine drawn, every path in words, ruled-out findings in a collapsed group, evidence
+  links). No CDN. The page is complete with scripting off; the one inline script only adds a
+  filter bar (search, severity, status), expand/collapse all and jumps to a part hidden at the
+  current altitude. A sticky contents list works without it.
+- **Plain language is a key output requirement.** Someone with no context, reading at about a
+  12-year-old's level, must understand every finding and machine where it sits, without
+  opening anything else. So: each finding card answers, in this order, what is wrong, why it
+  matters, what happens if it is not fixed, what to do and how sure we are (the verifier's
+  ruling in plain words), with check name, ids, machine and evidence below it, smaller;
+  each machine opens with one plain sentence on what it is and what starts it, an
+  underscore name is shown as "internal helper", every arrow is a numbered path with its
+  condition and is listed as "From X, if Y, it goes to Z", and a machine with too many
+  paths to tell apart is shown as that list, not as a tangle. The wording lives in
+  `scripts/smlib/plain.py` (a template per check, tested); verifiers add a one-line `plain`
+  and `impact` to each verdict, and extractors a `summary` per machine, and the report uses
+  them when present. `tests/test_plain.py` enforces all of this.
 - The report's **Opportunities** section: the diverge lane's ideas, apart from the
   findings (counts at Overview, cards at Working, stale and promoted ones at Full).
 - `<name>.tasks.md`: confirmed and uncertain findings as a checklist, most severe first,

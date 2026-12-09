@@ -193,7 +193,7 @@ class RerunOnShop(Workspace):
         html = (self.out / "shop.report.html").read_text()
         self.assertIn("Since the last scan", html)
         self.assertIn("1/18", html)
-        self.assertNotIn("<script", html)
+        self.assertNotRegex(html, r"(?i)<script[^>]*\ssrc=|\son\w+=|javascript:")  # one inline enhancement script is allowed; none from outside
         self.assertIn("## Since the last scan", (self.out / "shop.tasks.md").read_text())
 
     def test_unchanged_rerun_reopens_nothing(self):

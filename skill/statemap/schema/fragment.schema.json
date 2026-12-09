@@ -159,6 +159,10 @@
         "name": {
           "type": "string"
         },
+        "summary": {
+          "type": "string",
+          "description": "One plain sentence, at a 12-year-old's reading level, on what this machine is or does (for a function: what the docstring says, in simple words). Shown at the top of its section in the report."
+        },
         "component": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_.-]+$"

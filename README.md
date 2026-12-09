@@ -22,6 +22,12 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
   split at function boundaries.
 - **Model by risk.** Files with sinks, auth or payment code go to a stronger model;
   trivial files to a fast one. See `skill/statemap/references/model-routing.md`.
+- **Plain language, in place.** The report is written for someone with no context, at about a
+  12-year-old's reading level: each finding says what is wrong, why it matters, what happens if
+  it is left, what to do and how sure we are, with the technical detail below it; each machine
+  says what it is and what starts it; every arrow is a numbered path with its condition, also
+  listed in words. A key output requirement, enforced by `tests/test_plain.py`. The page works
+  with scripting off; one small inline script adds search, filters and expand/collapse.
 - **Verified, not just flagged.** Each finding is a candidate until a verifier confirms
   it against the code; critical ones get an independent second verifier.
 

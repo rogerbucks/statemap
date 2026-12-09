@@ -1171,7 +1171,7 @@ def run_checks(model: dict[str, Any], only: set[str] | None = None) -> list[Find
 VERIFIED = ("confirmed", "rejected", "uncertain", "reopened", "needs_decision")  # statuses that hold a verdict code changes can stale
 
 VERDICT_KEYS = ("status", "verdict_reason", "verifier", "verdict_evidence", "verdict_records", "verdict_hashes", "verdict_severity", "fix",
-                "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity")
+                "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity", "verdict_plain", "verdict_impact")
 
 
 def _keep_fix_count(f: dict[str, Any], old: dict[str, Any]) -> None:

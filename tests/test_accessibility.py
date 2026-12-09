@@ -242,10 +242,81 @@ class RenderedReport(unittest.TestCase):
         self.assertIn('id="mission"', self.raw)
         self.assertTrue(any("Mission capabilities" in c or "Mission" in c for _, c in self.page.headings))
 
-    def test_it_stays_offline_with_no_scripts(self):
-        self.assertNotRegex(self.raw, r"(?i)<script|\son\w+=|javascript:")
+    def test_it_stays_offline_and_the_script_is_only_an_inline_enhancement(self):
+        self.assertNotRegex(self.raw, r"(?i)<script[^>]*\ssrc=|\son\w+=|javascript:")
+        self.assertEqual(self.raw.lower().count("<script"), 1)
         self.assertNotRegex(self.raw, r"(?i)(src|href)=\"https?://|@import|url\(\s*['\"]?https?:")
         self.assertNotIn("<link", self.raw)
+
+    def script(self):
+        return re.search(r"<script>(.*?)</script>", self.raw, re.S).group(1)
+
+    def test_the_page_is_complete_without_scripting(self):
+        # Nothing is hidden in the HTML itself, every control the script adds is built by the script, and the
+        # altitude switch, the details and the contents list are native.
+        body = re.sub(r"<script>.*?</script>", "", self.raw, flags=re.S)
+        self.assertNotRegex(body, r"<[^>]+\shidden[\s>=]")
+        self.assertNotIn('id="q"', body)
+        self.assertIn('class="toc"', body)
+        self.assertIn("<details", body)
+        self.assertEqual(body.count('type="radio"'), 3)
+
+    def test_the_filter_bar_is_labelled_keyboard_operable_and_announced(self):
+        js = self.script()
+        for needle in ('<label for="q">', '<label for="grp">', "<legend>Show severity</legend>", 'type="search"', 'type="checkbox"',
+                       'type="button"', "setAttribute('role','search')", "setAttribute('aria-label'", 'role="status"', 'aria-live="polite"', "Escape"):
+            self.assertIn(needle, js)
+        self.assertNotRegex(js, r"(?i)\.onclick|onkeydown|\.innerHTML\s*=\s*[^;]*(location|q\.value)")
+        for word in ("Expand all", "Collapse all"):
+            self.assertIn(word, js)
+        self.assertNotRegex(js, r"https?://|XMLHttpRequest|fetch\(|import\(")
+
+    def test_a_link_to_a_part_hidden_at_this_altitude_opens_it_with_and_without_the_script(self):
+        # Without it: CSS :target shows the part. With it: the script also opens collapsed groups and switches altitude.
+        self.assertIn("main .lvl-w:target,main .lvl-f:target", self.raw)
+        self.assertIn(".ruled-out:has(:target)", self.raw)
+        js = self.script()
+        for needle in ("hashchange", "scrollIntoView", ".open=true", "altitude('alt-f')", "focus("):
+            self.assertIn(needle, js)
+
+    def test_controls_have_a_visible_focus_ring_and_a_target_at_least_24px(self):
+        self.assertRegex(self.raw, r"button:focus-visible,input:focus-visible,select:focus-visible")
+        for rule in (r"\.tools button\{[^}]*min-height:(\d+)px", r"\.tools input\[type=search\],\.tools select\{[^}]*min-height:(\d+)px",
+                     r"ul\.toc a\{[^}]*min-height:(\d+)px", r"nav\.alts label\{[^}]*min-height:(\d+)px"):
+            self.assertGreaterEqual(int(re.search(rule, self.raw).group(1)), 24, rule)
+        self.assertRegex(self.raw, r"\.tools input\[type=checkbox\]\{width:(\d+)px;height:(\d+)px")
+        self.assertGreaterEqual(int(re.search(r"\.tools input\[type=checkbox\]\{width:(\d+)px", self.raw).group(1)), 18)
+
+    def test_the_sticky_bar_does_not_cover_what_has_focus(self):
+        self.assertRegex(self.raw, r"nav\.alts\{position:sticky;top:0")
+        self.assertRegex(self.raw, r"html\{scroll-padding-top:7rem\}")
+        css = re.search(r"@media print\{(.*)\}\s*</style>", self.raw, re.S).group(1)
+        self.assertIn(".tools", css)
+
+    def test_the_contents_list_is_a_labelled_nav_of_links_that_land(self):
+        nav = re.search(r"<nav[^>]*>.*?</nav>", self.raw, re.S).group(0)
+        self.assertIn('aria-label="Report view and contents"', nav)
+        hrefs = re.findall(r'<li><a href="#([\w-]+)">', nav)
+        self.assertGreaterEqual(len(hrefs), 5)
+        for h in hrefs:
+            self.assertIn(h, self.page.ids)
+
+    def test_a_wide_drawing_scrolls_from_the_keyboard_and_has_a_name(self):
+        for a in (a for t, a in self.page.attrs if t == "div" and a.get("class") == "diagram"):
+            self.assertEqual(a.get("tabindex"), "0")
+            self.assertTrue(a.get("aria-label"))
+
+    def test_the_script_parses(self):
+        import shutil as sh
+        import subprocess
+        import tempfile
+        node = sh.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as fh:
+            fh.write(self.script())
+        r = subprocess.run([node, "--check", fh.name], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_print_stylesheet_hides_chrome_and_forces_a_light_page(self):
         css = re.search(r"@media print\{(.*)\}\s*</style>", self.raw, re.S).group(1)

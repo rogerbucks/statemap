@@ -59,6 +59,10 @@ from scratch, and nothing moves them on.
 
 - Mark the final ones `kind: terminal`. A state a run only ever ends in is a resting place,
   and `dead-end-state` and `cannot-finish` then leave it alone.
+- Give every machine a `summary`: one sentence a 12-year-old could follow on what it is or does
+  ("Handles the `statemap plan` command", "Tracks one order from paid to delivered"). For a function,
+  turn its docstring into simple words; do not repeat its name. The report prints it at the top of
+  the machine's section, with no other context, so it must make sense alone.
 - Mark the machine `long_lived: true` when the statuses are recomputed each run, or kept
   in a store that other runs read, so the entity as a whole is never "finished".
 - **Count a move made without an `if`.** A status can change by direct assignment

@@ -61,7 +61,7 @@ class GoldFixture(unittest.TestCase):
         self.assertEqual(run(self.out, "render"), 0)
         html = (self.out / "shop.report.html").read_text()
         self.assertIn("Do not hand-edit", html)
-        self.assertNotIn("<script", html)
+        self.assertNotRegex(html, r"(?i)<script[^>]*\ssrc=|\son\w+=|javascript:")  # one inline enhancement script is allowed; none from outside
         self.assertNotIn("http://", html.replace("http://www.w3.org", ""))
         self.assertIn("<svg", html)
         self.assertIn('id="alt-o"', html)

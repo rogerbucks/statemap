@@ -95,6 +95,8 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
                     "component": m_comp, "initial": [], "long_lived": bool(m.get("long_lived")),
                     "states": {}, "transitions": {}, "files": [], "evidence": [], "_votes": defaultdict(int),
                 }
+                if m.get("summary"):
+                    cur["summary"] = m["summary"]
                 machines[m["id"]] = cur
             else:
                 for field in ("layer", "kind"):
@@ -104,6 +106,8 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
                             "detail": f"{field} is {cur[field]!r} in one file and {m[field]!r} in {frag['file']}",
                         })
                 cur["long_lived"] = cur["long_lived"] or bool(m.get("long_lived"))
+            if m.get("summary") and not cur.get("summary"):
+                cur["summary"] = m["summary"]
             if frag["file"] not in cur["files"]:
                 cur["files"].append(frag["file"])
             # The machine belongs to the component that declares it, else the one that touches it most.

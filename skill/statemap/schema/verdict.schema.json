@@ -124,6 +124,14 @@
           }
         }
       }
+    },
+    "plain": {
+      "type": "string",
+      "description": "One line, at a 12-year-old's reading level, no jargon or ids. Confirmed: what is wrong. Rejected: why it is a false alarm. Uncertain: what is unknown."
+    },
+    "impact": {
+      "type": "string",
+      "description": "One line, plain words: what happens to a real user or the project if this is not fixed. Leave out when rejected."
     }
   }
 }
