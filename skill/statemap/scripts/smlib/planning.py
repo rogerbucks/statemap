@@ -141,6 +141,10 @@ def model_errors(plan: dict[str, Any], model: dict[str, Any], accepted: dict[str
                     v = t.get(key)
                     if v and v != "*" and v not in known:
                         errors.append(f"{where} transition {t['id']}: {key} {v!r} is neither planned nor in the model")
+    frozen = plan.get("milestones") or {}
+    for ref in plan.get("removes", []):
+        if not mission.ref_exists(model, ref) and f"-{ref}" not in frozen:
+            errors.append(f"removes {ref}, which is not in the model")
     goal = plan["goal"]
     if not (mission.ref_exists(model, goal) or _plan_has(plan, goal)):
         errors.append(f"goal {goal} is neither in the model nor in the plan")
@@ -336,6 +340,16 @@ def _key(kind: str, machine: str, eid: str) -> str:
     return f"-{eid}" if kind == "removal" else f"{machine}@{eid}" if kind == "state" else f"{machine}#{eid}"
 
 
+def _same_move(real_t: dict[str, Any], plan_t: dict[str, Any]) -> bool:
+    """A real transition the code may carry a planned one as: the same id, or the same
+    from, to and event (a different event between the same states is a different route)."""
+    if real_t.get("planned"):
+        return False
+    return real_t["id"] == plan_t["id"] or (
+        real_t["from"] == plan_t["from"] and real_t["to"] == plan_t["to"]
+        and real_t.get("event") == plan_t.get("event"))
+
+
 def _without_plan(model: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
     """The model with what the code already carries of this plan taken out, so milestone
     numbers stay put as the plan lands: they measure distance from the code before it."""
@@ -350,8 +364,7 @@ def _without_plan(model: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]
             continue
         for t in pm["transitions"]:
             if not t.get("change"):
-                m["transitions"] = [x for x in m["transitions"] if x["id"] != t["id"]
-                                    and not (x["from"] == t["from"] and x["to"] == t["to"])]
+                m["transitions"] = [x for x in m["transitions"] if not _same_move(x, t)]
         for st in pm["states"]:
             _remove(machines, f"{pm['id']}@{st['id']}")
     return dict(model, machines=machines, events=build_events(machines))
@@ -372,6 +385,18 @@ def _levels(plan: dict[str, Any], model: dict[str, Any], reached: dict[tuple[str
         for t in pm["transitions"]:
             for e in t.get("emits", []):
                 emitters.setdefault(event_key(e.get("channel", "signal"), e["event"]), []).append((pm["id"], t["from"]))
+    # Real hops carry a level on unchanged: a real state the plan reaches passes it to its real successors.
+    for m in real.values():
+        for frm, t in expanded(m):
+            for to in (t["to"], t.get("failure_to")):
+                if to:
+                    edges.append(((m["id"], frm), (m["id"], to), 0))
+            for e in t.get("emits", []):
+                for pm in plan["machines"]:
+                    for pt in pm["transitions"]:
+                        if event_key(pt.get("channel", "internal"), pt["event"]) == event_key(
+                                e.get("channel", "signal"), e["event"]) and pt["from"] != "*":
+                            edges.append(((m["id"], frm), (pm["id"], pt["from"]), 0))
     for pm in plan["machines"]:
         mid, rm = pm["id"], real.get(pm["id"])
         kinds = {s["id"]: s["kind"] for s in (rm or {}).get("states", [])} | {s["id"]: s["kind"] for s in pm["states"]}
@@ -463,13 +488,29 @@ def plan_layout(plan: dict[str, Any], model: dict[str, Any],
 
 # ---------- landed and drift ----------
 
-def _move_diffs(plan_t: dict[str, Any], real_t: dict[str, Any], model: dict[str, Any]) -> list[str]:
+# Fields compared as the code must carry them. guard and action are free text the extractor
+# words its own way, so they are not compared.
+_MOVE_FIELDS = ("from", "to", "event", "channel", "failure_to", "can_fail", "entry", "retries")
+
+
+def _emit_keys(t: dict[str, Any]) -> set[str]:
+    return {event_key(e.get("channel", "signal"), e["event"]) for e in t.get("emits", [])}
+
+
+def _move_diffs(plan_t: dict[str, Any], real_t: dict[str, Any], model: dict[str, Any],
+                change: bool = False) -> list[str]:
+    """How the code's transition differs from the plan's, for every field the plan sets."""
     diffs = []
-    for key in ("from", "to"):
-        if plan_t.get(key) != real_t.get(key):
+    for key in _MOVE_FIELDS:
+        if key in plan_t and plan_t.get(key) != real_t.get(key):
             diffs.append(f"{key} is `{real_t.get(key)}` in the code, `{plan_t.get(key)}` in the plan")
-    if proven_rank(model, real_t.get("auth")) < proven_rank(model, plan_t.get("auth")):
-        diffs.append(f"the code checks {real_t.get('auth') or 'nothing'}, the plan {plan_t.get('auth')}")
+    missing = _emit_keys(plan_t) - _emit_keys(real_t)
+    if missing:
+        diffs.append("the code does not emit " + ", ".join(sorted(missing)))
+    if "auth" in plan_t:
+        have, want = proven_rank(model, real_t.get("auth")), proven_rank(model, plan_t.get("auth"))
+        if have < want or (change and have != want):
+            diffs.append(f"the code checks {real_t.get('auth') or 'nothing'}, the plan {plan_t.get('auth') or 'nothing'}")
     return diffs
 
 
@@ -492,12 +533,12 @@ def element_status(e: dict[str, Any], model: dict[str, Any]) -> tuple[str, str]:
     if e.get("change"):
         if t["id"] not in by_id:
             return "drift", "the transition it changes is no longer in the code"
-        diffs = _move_diffs(t, by_id[t["id"]], model)
+        diffs = _move_diffs(t, by_id[t["id"]], model, change=True)
         return ("pending", "; ".join(diffs)) if diffs else ("landed", "")
     if t["id"] in by_id:
         diffs = _move_diffs(t, by_id[t["id"]], model)
         return ("drift", "; ".join(diffs)) if diffs else ("landed", "")
-    same = [x for x in rm["transitions"] if x["from"] == t["from"] and x["to"] == t["to"]]
+    same = [x for x in rm["transitions"] if _same_move(x, t)]
     if same:
         diffs = _move_diffs(t, same[0], model)
         return ("drift", f"as `{same[0]['id']}`: " + "; ".join(diffs)) if diffs else ("landed", f"as `{same[0]['id']}`")
@@ -586,8 +627,7 @@ def overlay(model: dict[str, Any], items: list[tuple[dict, dict, int]],
                     m["transitions"][by_t[t["id"]]] = dict(old, **{k: v for k, v in nt.items() if k not in ("evidence", "sources")},
                                                            sources=old.get("sources", []) + ["planned"])
                     continue
-                if t["id"] in by_t or any(x["from"] == t["from"] and x["to"] == t["to"] and not x.get("planned")
-                                          for x in m["transitions"]):
+                if t["id"] in by_t or any(_same_move(x, t) for x in m["transitions"]):
                     continue  # the code carries it already (landed or drift): the code wins
                 states = states_of(m)
                 if all(x in states or x == "*" for x in (t["from"], t["to"])):
@@ -682,6 +722,28 @@ def _experience_guard(model: dict[str, Any], base: dict[str, Any], ov: dict[str,
     return out
 
 
+def _holds_every_step(f: dict[str, Any]) -> bool:
+    """Findings that block a milestone even if a later one clears them: each milestone ships on its own."""
+    return f["check"] == "mission-invariant" or f.get("category") == "security"
+
+
+def _new_findings(found: list[dict[str, Any]], base: list[dict[str, Any]], rows: dict[str, dict],
+                  base_rows: dict[str, dict]) -> list[dict[str, Any]]:
+    """What the plan adds: a finding the base copy lacks, one it makes more severe, or an
+    invariant the base already breaks that the plan breaks in a further way."""
+    before = {f["id"]: f for f in base}
+    out = []
+    for f in found:
+        old = before.get(f["id"])
+        if old is None or SEVERITIES.index(f["severity"]) < SEVERITIES.index(old["severity"]):
+            out.append(f)
+        elif f["check"] == "mission-invariant":
+            inv = (f.get("subject") or "").split(":", 1)[-1]
+            if set(rows.get(inv, {}).get("reasons", [])) - set(base_rows.get(inv, {}).get("reasons", [])):
+                out.append(f)
+    return out
+
+
 def evaluate_plan(plan: dict[str, Any], model: dict[str, Any], reached: dict[tuple[str, str], int],
                   proposed: dict[str, Any] | None) -> dict[str, Any]:
     """Each milestone checked with the earlier ones applied; landed and drift; what each moves to met."""
@@ -690,18 +752,25 @@ def evaluate_plan(plan: dict[str, Any], model: dict[str, Any], reached: dict[tup
     for e in layout["elements"]:
         e["status"], e["detail"] = element_status(e, model)
     base = overlay(model, [(plan, layout, 0)], proposed)
-    base_ids = {f["id"] for f in _checked(base)}
-    prev = _rows(base)
+    base_found = _checked(base)
+    prev = base_rows = _rows(base)
     design: dict[str, dict[str, Any]] = {}
     milestones = []
     blocked = False
     last = layout["milestones"]
+    checked = {}
     for k in range(1, last + 1):
         ov = overlay(model, [(plan, layout, k)], proposed)
-        found = _checked(ov)
-        rows = _rows(ov)
-        here = [_design(f, pid, k) for f in found if f["id"] not in base_ids
-                and not (f["check"] == "mission-capability" and f.get("subject") == f"capability:{cid}")]
+        checked[k] = (ov, _checked(ov), _rows(ov))
+    final_ids = {f["id"] for f in checked[last][1]}
+    for k in range(1, last + 1):
+        ov, found, rows = checked[k]
+        new = [f for f in _new_findings(found, base_found, rows, base_rows)
+               if not (f["check"] == "mission-capability" and f.get("subject") == f"capability:{cid}")]
+        # A milestone's planned states get their way onward in the next one, so what a later
+        # milestone clears is interim, not a design fault. Invariants and security hold at every step.
+        interim = [f for f in new if k < last and f["id"] not in final_ids and not _holds_every_step(f)]
+        here = [_design(f, pid, k) for f in new if f not in interim]
         here += [_design(f, pid, k) for f in _experience_guard(model, base, ov, plan, layout, k)]
         if k == last:
             for e in layout["elements"]:
@@ -728,6 +797,7 @@ def evaluate_plan(plan: dict[str, Any], model: dict[str, Any], reached: dict[tup
                 design[f["id"]]["milestones"].append(k)
         mine = [e for e in layout["elements"] if e["milestone"] == k]
         found_ids = {f["id"] for f in found}
+        base_ids = {f["id"] for f in base_found}
         if mine and all(e["status"] == "landed" for e in mine):
             status = "landed"
         elif blocked:
@@ -746,6 +816,7 @@ def evaluate_plan(plan: dict[str, Any], model: dict[str, Any], reached: dict[tup
                                      and prev.get(c, {}).get("status") == "met"),
             "resolves": sorted(base_ids - found_ids),
             "design_findings": sorted(f["id"] for f in here),
+            "interim": sorted(f"{f['check']}: {f.get('subject') or f.get('machine') or ''}".rstrip(": ") for f in interim),
         })
         prev = rows
     counts = {s: sum(1 for e in layout["elements"] if e["status"] == s) for s in ("pending", "landed", "drift")}
@@ -758,6 +829,26 @@ def evaluate_plan(plan: dict[str, Any], model: dict[str, Any], reached: dict[tup
         "design_findings": sorted(design.values(), key=lambda f: (SEVERITIES.index(f["severity"]), f["id"])),
         "questions": plan.get("questions", []),
     }
+
+
+def _clashes(plans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Two accepted plans that plan the same id differently: the overlay can apply only one."""
+    seen: dict[str, tuple[str, Any]] = {}
+    out = []
+    for p in plans:
+        for pm in p["machines"]:
+            items = [(f"{pm['id']}@{s['id']}", s.get("kind")) for s in pm["states"]]
+            items += [(f"{pm['id']}#{t['id']}", json.dumps({k: v for k, v in t.items() if k != "why"}, sort_keys=True))
+                      for t in pm["transitions"]]
+            for ref, shape in items:
+                if ref in seen and seen[ref][0] != p["id"] and seen[ref][1] != shape:
+                    out.append(finding(
+                        "plan-clash", "design", "high",
+                        f"Plans `{seen[ref][0]}` and `{p['id']}` both plan `{ref}`, differently: only one can be applied.",
+                        machine=pm["id"], subject=f"{seen[ref][0]}+{p['id']}:{ref}", layer="workflow",
+                        suggestion="Rename one, or make one plan build on the other's version."))
+                seen.setdefault(ref, (p["id"], shape))
+    return out
 
 
 def evaluate_all(model: dict[str, Any], out: Path) -> dict[str, Any] | None:
@@ -785,10 +876,12 @@ def evaluate_all(model: dict[str, Any], out: Path) -> dict[str, Any] | None:
         alone = {f["id"].split("-", 1)[-1] for r in rows for f in r["design_findings"]}
         served = {f"capability:{p['capability']}" for p in accepted}
         full = overlay(model, [(p, lay, lay["milestones"]) for p, lay in layouts], proposed)
+        both = "+".join(p["id"] for p in accepted)
         combined = {"plans": [p["id"] for p in accepted], "design_findings": [
-            _design(f, "+".join(p["id"] for p in accepted), 0) for f in _checked(full)
-            if f["id"] not in base_ids and f["id"].split("-", 1)[-1] not in alone
-            and not (f["check"] == "mission-capability" and f.get("subject") in served)]}
+            _design(f, both, 0) for f in _clashes(accepted) + [
+                f for f in _checked(full)
+                if f["id"] not in base_ids and f["id"].split("-", 1)[-1] not in alone
+                and not (f["check"] == "mission-capability" and f.get("subject") in served)]]}
     return {"evaluated": now_iso(), "plans": rows, "combined": combined, "unusable": unusable}
 
 
@@ -834,7 +927,11 @@ def snapshot_rows(model: dict[str, Any]) -> dict[str, Any]:
 # ---------- commands ----------
 
 def _mission_for_edit(out: Path) -> dict[str, Any]:
-    for name in (mission.MISSION_PROPOSED, mission.MISSION_FILE):
+    names = [mission.MISSION_PROPOSED, mission.MISSION_FILE]
+    prop, acc = out / mission.MISSION_PROPOSED, out / mission.MISSION_FILE
+    if prop.exists() and acc.exists() and acc.stat().st_mtime > prop.stat().st_mtime:
+        names.reverse()  # mission.json was edited after the last proposal: build on it, not on the stale copy
+    for name in names:
         path = out / name
         if path.exists():
             try:
