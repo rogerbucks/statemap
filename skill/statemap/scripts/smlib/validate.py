@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .jsonschema_lite import validate as schema_validate
-from .util import SCHEMA_DIR, read_json
+from .util import SCHEMA_DIR, read_json, read_json_checked
 
 _SCHEMAS: dict[str, dict] = {}
 
@@ -349,7 +349,7 @@ def inventory_files(out: Path) -> dict[str, dict] | None:
     path = out / "inventory.json"
     if not path.exists():
         return None
-    return {f["path"]: f for f in read_json(path)["files"]}
+    return {f["path"]: f for f in read_json_checked(path, "re-run `statemap inventory`", ("files",))["files"]}
 
 
 def validate_paths(out: Path, paths: list[Path]) -> tuple[int, list[str]]:

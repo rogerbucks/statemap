@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import datetime as _dt
 import hashlib
@@ -60,6 +61,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
 }
 
 
+SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
+
+
+def sev_rank(severity: Any) -> int:
+    """Position in SEVERITY_ORDER; an unknown or missing severity sorts last instead of raising."""
+    return SEVERITY_ORDER.index(severity) if severity in SEVERITY_ORDER else len(SEVERITY_ORDER)
+
+
 class StatemapError(Exception):
     """A problem the user must fix; printed without a traceback."""
 
@@ -77,21 +86,96 @@ def read_json(path: Path) -> Any:
         return json.load(fh)
 
 
-def write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # A temp file of its own, so two writers of the same path never share one half-written file.
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+def read_json_checked(path: Path, hint: str, keys: tuple[str, ...] = ()) -> Any:
+    """read_json, but an unreadable, malformed or wrongly shaped file is a StatemapError that says what to re-run."""
     try:
+        doc = read_json(path)
+        for k in keys:
+            doc[k]
+        return doc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StatemapError(f"{path.name} is unreadable ({exc}); {hint}") from exc
+
+
+def write_json(path: Path, data: Any) -> None:
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # A temp file of its own, so two writers of the same path never share one half-written file.
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2, sort_keys=False, ensure_ascii=False)
             fh.write("\n")
         os.replace(tmp, path)
-    except BaseException:
+    except BaseException as exc:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        if isinstance(exc, OSError):
+            raise StatemapError(f"cannot write {path}: {exc}") from exc
+        raise
+
+
+LOCK_NAME = ".statemap.lock"
+LOCK_WAIT = 30.0  # seconds to wait for another statemap run in the same OUT folder
+LOCK_STALE = 900.0  # a lock this old, or one whose process is gone, is taken over
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # exists, not ours to signal
+    return True
+
+
+@contextlib.contextmanager
+def out_lock(out: Path, wait: float = LOCK_WAIT):
+    """One lock for the whole OUT folder: model, proposals and snapshots are read, changed and written under it.
+
+    Created with O_EXCL, so two runs never both hold it. A lock left by a dead process is taken over.
+    """
+    import time
+    if not out.is_dir():
+        yield
+        return
+    path = out / LOCK_NAME
+    deadline = time.monotonic() + wait
+    while True:
         try:
-            os.unlink(tmp)
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            try:
+                pid = int(path.read_text().strip() or 0)
+                stale = (pid and not _pid_alive(pid)) or time.time() - path.stat().st_mtime > LOCK_STALE
+            except (OSError, ValueError):
+                stale = False
+            if stale:
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+                continue
+            if time.monotonic() >= deadline:
+                raise StatemapError(f"another statemap run holds {path}; wait for it, or delete that file if it is stale") from None
+            time.sleep(0.1)
+            continue
+        except OSError as exc:
+            raise StatemapError(f"cannot take the lock {path}: {exc}") from exc
+        with os.fdopen(fd, "w") as fh:
+            fh.write(str(os.getpid()))
+        break
+    try:
+        yield
+    finally:
+        try:
+            path.unlink()
         except OSError:
             pass
-        raise
 
 
 def sha256_file(path: Path) -> str:

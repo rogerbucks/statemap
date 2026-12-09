@@ -147,6 +147,15 @@ re-extracts only new or changed files.
 **Before spending, tell the user the size:** files, shards by tier, waves, components, and
 that each shard is one subagent reading about `shard_tokens` tokens of code.
 
+### When a subagent fails (every stage)
+
+One rule for every subagent stage (extract, audit, lift, security, verify, simplify,
+opportunities, gap audit, fix, review, plan): if the subagent fails, or ends without
+writing the record its brief asks for, **run it once more**. If it fails or never reports a
+second time, **leave it and say so in the summary** (which job, which stage, what was
+missing). Never loop on it, and never write its record yourself. Each stage below only says
+what "failed" looks like.
+
 ### 2. Extract, file by file
 
 For each wave (`S plan` lists them):
@@ -155,8 +164,8 @@ For each wave (`S plan` lists them):
 2. Start one subagent per shard **in parallel, in one message**, on the shard's `model`
    tier, with: `Read <brief path> and do exactly what it says. Report back as it asks.`
    Give them file read, file write and shell; nothing that reaches the network.
-3. When the wave is done, `S validate`. Re-run a failing shard once; if it fails again,
-   leave it and say so in the summary.
+3. When the wave is done, `S validate`. A shard whose fragments fail validation has failed:
+   see "When a subagent fails".
 4. Next wave. Later waves see the machine ids earlier ones created, so entities merge.
 
 Never run more than `max_parallel` subagents at once, at this or any later stage; where a
@@ -225,7 +234,7 @@ that changes behaviour is a product decision for the user, never a fixer's call.
 
 ### 5d. Opportunities (optional; the diverge lane)
 
-Run it when the user asks what the product could become, wants ideas for experience, UX
+It comes after verification (stage 6), although it is numbered 5d. Run it when the user asks what the product could become, wants ideas for experience, UX
 or innovation, or after a review whose findings are all about conformance. Best after the
 findings are verified and with an accepted mission that has an `experience` block; without
 one, say so to the user and suggest adding it.
@@ -236,6 +245,8 @@ one, say so to the user and suggest adding it.
    (schema `statemap.opportunity/1`): new states and moments, friction removed, delight,
    ideas borrowed from products of the same kind, accessibility. Each carries rationale,
    evidence, an effort and a risk estimate. `S validate --opportunities` checks them.
+   An opportunity is marked `stale` when a file its pass read has changed or gone since
+   (checked on every build); run the brief for that component again to refresh it.
 2. `S finish` shows them in the report's **Opportunities** section, apart from the
    findings. They are never in `tasks.md` and never in a fix brief.
 3. Show the user the ideas (`S opportunity list`). Only on their word,
@@ -271,7 +282,11 @@ own capability.
    when it passes, **blocked** by design findings, **waiting** behind a blocked one. It
    shows what each moves to met, the findings it resolves, and confidence, which falls
    with distance (high one step from real code, medium two, low beyond). A plan the
-   checks block goes back to its planner with the design findings.
+   checks block goes back to its planner with the design findings, **at most twice**
+   (an orchestrator rule, not enforced in code, like the gap loop in stage 6); a plan
+   still blocked after that is left as it is, shown to the user with its design findings,
+   and said so in the summary. A milestone is `ready`, `blocked`, `waiting` or `landed`
+   (every element is in the code).
 5. **Show the user the plan and its milestones, and get their yes**, then
    `S plan accept <id>`; that also freezes the milestone numbers. Plans are proposals until
    then. `S build --with-planned` writes `<name>.planned.statemap.json`, the model with
@@ -296,7 +311,13 @@ own capability.
    `S analyse`. A gap closes when a finding points at the same code. Open gaps stay on
    the action list, marked as unverified, so a miss never drops out of sight. A gap a
    person judges not real is closed with `S gap dismiss <G-id> --reason "..."` (`S gap list`
-   shows them; `S gap reopen <G-id>` undoes it).
+   shows them; `S gap reopen <G-id>` undoes it). **Run this loop at most twice** (an
+   orchestrator rule, not enforced in code); gaps still open after that stay on the action
+   list as unverified, and the summary says so.
+5. **A question to the user that gets "no"** (a mission, a plan, a promotion, a fix round):
+   leave that thing as it is (mission and plans stay proposals, an opportunity stays an
+   idea, a finding stays `needs_decision`), do the stages that do not depend on it, and say
+   in the summary what was left undecided.
 
 ### 7. Report and action list
 
@@ -314,8 +335,12 @@ own capability.
 
 The report opens with **Since the last scan** (from `history/`; see section 1).
 
-Re-running `S analyse` keeps verdicts for findings that still exist, marks confirmed or
-fixed findings that disappeared as resolved, and reopens fixed findings still present.
+Re-running `S analyse` keeps verdicts for findings that still exist. A finding a verifier
+confirmed (`confirmed`, `reopened`, `needs_decision`) or that was `fixed` becomes `resolved`
+when it disappears; a `candidate`, `uncertain` or `rejected` one nobody acted on is simply
+removed from the list, since nobody confirmed it. A `resolved` finding stays on the list
+and becomes `reopened` if it comes back. A fixed or resolved finding still present is
+`reopened`.
 
 ### 8. Fix (only when the user asks)
 
@@ -343,26 +368,29 @@ fixed findings that disappeared as resolved, and reopens fixed findings still pr
    third the finding becomes `needs_decision`. `brief fix` leaves it out, and `S plan`,
    tasks.md and the report list it with the reviewer's reasons. Take it to the user; only
    if they ask for another round, `S retry <id>` puts it back to `confirmed` with one more
-   round allowed.
+   round allowed: the rejection count is not reset, the cap simply becomes four, and a
+   later rejection ends in `needs_decision` again. A fixer record that says `needs_decision`
+   puts the finding there at once.
 6. **Prove the fixes in the same OUT**, so the fix records and statuses carry over:
    `S init <worktree> --force` (re-points the review at the worktree and keeps its settings),
-   then stages 1, 2 (only changed files are re-extracted), 3 and 7. A fix counts only when
-   its finding is gone (`resolved`); a finding still present is `reopened`. Verdicts on
-   files that changed go back to candidate and are verified again.
+   then stages 1, 2 (only changed files are re-extracted), 3, **6 (analyse and verify:
+   verdicts on files that changed go back to candidate and are verified again)** and 7.
+   A fix counts only when its finding is gone (`resolved`); a finding still present is
+   `reopened`.
 7. Report the diff to the user, with any non-blocking fragility notes; they review and commit.
 
 ### The finding lifecycle
 
 | Status | Meaning | Moves to (and what moves it) |
 |---|---|---|
-| `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict) |
-| `confirmed` | a verifier agrees it is real | `fixed` (a fix record), `needs_decision` (the fix cap), `uncertain` or `rejected` (a later verdict), `resolved` (the code no longer has it), `candidate` (the code it rests on changed) |
-| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `resolved`, `candidate` |
-| `rejected` | a verifier says it is a false positive | `confirmed`, `uncertain` (a later verdict), `candidate` (the code changed) |
+| `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict). If the check stops finding it, it is removed from the list |
+| `confirmed` | a verifier agrees it is real. With a partial fix recorded and waiting for review it stays `confirmed` (`fix.review` is `pending`); a fix recorded as `needs_decision` moves it to `needs_decision` | `fixed` (a fix record), `needs_decision` (the fix cap, or a fixer record), `uncertain` or `rejected` (a later verdict), `resolved` (the code no longer has it), `candidate` (the code it rests on changed) |
+| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `candidate` (the code changed). If it disappears it is removed from the list, not `resolved`: nobody confirmed it |
+| `rejected` | a verifier says it is a false positive | `confirmed`, `uncertain` (a later verdict), `candidate` (the code changed). If it disappears it is removed |
 | `fixed` | a fix record was applied and waits for a re-run, and for its fix review while `fix.review` is `pending` | `resolved` (a re-run shows it gone), `reopened` (a re-run shows it still there), `confirmed` (the review rejected the fix), `needs_decision` (the review rejected it for the third time) |
-| `reopened` | a fix was applied and the finding is still there | `fixed`, `confirmed` (the review rejected the fix), `needs_decision`, `resolved` |
-| `needs_decision` | the fix was rejected three times: no further fix is briefed | `confirmed` (`S retry <id>`, one more round) or `resolved` |
-| `resolved` | gone from the code since the last run | `reopened` (it came back) |
+| `reopened` | a fix was applied (or it was resolved) and the finding is still there or back | `fixed`, `confirmed` (the review rejected the fix), `needs_decision`, `resolved`, `candidate` (the code changed: verify again) |
+| `needs_decision` | the fix was rejected three times, or a fixer said a person must decide: no further fix is briefed | `confirmed` (`S retry <id>`, one more round), `resolved`, `candidate` (the code changed) |
+| `resolved` | a confirmed or fixed finding gone from the code since the last run; stays on the list | `reopened` (it came back) |
 
 A finding with no status is `candidate`. Verdicts are not applied to `fixed`, `reopened`,
 `needs_decision` or `resolved` findings: the fix loop owns them. Only `confirmed` and

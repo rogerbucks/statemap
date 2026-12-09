@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .inventory import component_of
-from .util import bundle_paths, now_iso, read_json, warn
+from .util import bundle_paths, now_iso, read_json, read_json_checked, warn
 from .validate import PASS_PREFIXES, annotation_errors, check_fragment, inventory_files
 
 KIND_STRENGTH = ["normal", "wait", "initial", "error", "terminal"]
@@ -52,7 +52,7 @@ def load_fragments(out: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]
     for path in sorted(frag_dir.glob("*.json")) if frag_dir.exists() else []:
         try:
             frag = read_json(path)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             problems.append({"type": "fragment-unreadable", "file": path.name, "detail": str(exc)})
             warn(f"skipping unreadable fragment {path.name}: {exc}")
             continue
@@ -313,7 +313,7 @@ def resolve_links(model: dict[str, Any], problems: list[dict[str, Any]]) -> None
 
 def resolve_refs(model: dict[str, Any], out: Path) -> list[dict[str, Any]]:
     sym_path = out / "symbols.json"
-    symbols = read_json(sym_path)["symbols"] if sym_path.exists() else []
+    symbols = read_json_checked(sym_path, "re-run `statemap inventory`", ("symbols",))["symbols"] if sym_path.exists() else []
     names = {s["name"] for s in symbols}
     routes = {s["name"] for s in symbols if s["kind"] == "route"}
     route_events = {k.split(":", 1)[1] for k in model["events"] if k.startswith("http:")}
@@ -339,17 +339,17 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     frags, problems = load_fragments(out)
     if not frags:
         warn("no valid fragments: the model is empty (has extraction run?)")
-    root = read_json(out / "inventory.json").get("root", "") if (out / "inventory.json").exists() else ""
+    inv_path = out / "inventory.json"
+    inventory = read_json_checked(inv_path, "re-run `statemap inventory`", ("files",)) if inv_path.exists() else None
+    root = inventory.get("root", "") if inventory else ""
     stitched = stitch(frags, problems, cfg.get("components", {}), root)
     events = build_events(stitched["machines"])
     arch = lift_architecture(stitched["machines"], events, stitched["components"])
     machines = stitched["machines"] + ([arch] if len(arch["states"]) > 1 else [])
-    inv_path = out / "inventory.json"
     coverage = {"files": 0, "fragments": len([f for f in frags if not f["file"].startswith(PASS_PREFIXES)])}
-    if inv_path.exists():
-        inv = read_json(inv_path)
-        coverage["files"] = len([f for f in inv["files"] if f["status"] in ("new", "changed", "unchanged")])
-    file_hashes = {f["path"]: f["sha256"] for f in read_json(inv_path)["files"] if f.get("sha256")} if inv_path.exists() else {}
+    if inventory:
+        coverage["files"] = len([f for f in inventory["files"] if f.get("status") in ("new", "changed", "unchanged")])
+    file_hashes = {f["path"]: f["sha256"] for f in inventory["files"] if f.get("sha256")} if inventory else {}
     model: dict[str, Any] = {
         "schema": "statemap.model/1",
         "bundle": cfg["name"],
@@ -368,8 +368,8 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         "secrets_seen": stitched["secrets_seen"],
         "problems": problems,
     }
-    if inv_path.exists() and read_json(inv_path).get("scope"):
-        sc = read_json(inv_path)["scope"]
+    if inventory and inventory.get("scope"):
+        sc = inventory["scope"]
         model["scope"] = {"since": sc["since"], "commit": sc["commit"], "files": len(sc["files"])}
     resolve_links(model, problems)
     model["refs_unresolved"] = resolve_refs(model, out)
@@ -378,7 +378,17 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     if src.exists():
         try:
             old = read_json(src)
-        except ValueError:
+            if not isinstance(old, dict):
+                raise ValueError("not an object")
+        except (OSError, ValueError) as exc:
+            # Never drop verdicts silently: keep the unreadable file beside the new one and say so.
+            backup = src.with_name(src.name + ".corrupt")
+            try:
+                src.replace(backup)
+                kept = f"kept as {backup.name}"
+            except OSError:
+                kept = "could not be kept"
+            warn(f"the previous model {src.name} is unreadable ({exc}); its verdicts, fixes and gaps are not carried over ({kept})")
             old = {}
         model["findings"] = old.get("findings", [])
         model["gaps"] = old.get("gaps", [])

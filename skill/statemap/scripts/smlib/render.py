@@ -16,9 +16,9 @@ from typing import Any
 
 from . import delta
 from .checks import statuses
-from .util import STYLE_FILE, bundle_paths, now_iso, read_json, warn
+from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn
 
-SEVERITIES = ["critical", "high", "medium", "low", "info"]
+SEVERITIES = SEVERITY_ORDER
 OPEN = set(statuses("shown"))  # the lifecycle table in checks.py decides what is still on show
 DONE = set(statuses("done"))
 FALLBACK = "#5F5E5A"  # for a status or key a bundle's older style sidecar does not know; white text on it passes 4.5:1
@@ -66,9 +66,9 @@ class Ctx:
                 parts.update(subj.split(":", 1))
             for part in parts:
                 key = (f["machine"], part)
-                if key not in self.state_flags or SEVERITIES.index(f["severity"]) < SEVERITIES.index(self.state_flags[key]):
+                if key not in self.state_flags or sev_rank(f["severity"]) < sev_rank(self.state_flags[key]):
                     self.state_flags[key] = f["severity"]
-                if key not in self.edge_flags or SEVERITIES.index(f["severity"]) < SEVERITIES.index(self.edge_flags[key]):
+                if key not in self.edge_flags or sev_rank(f["severity"]) < sev_rank(self.edge_flags[key]):
                     self.edge_flags[key] = f["severity"]
 
     def link(self, ev: dict[str, Any]) -> str:
@@ -84,7 +84,7 @@ class Ctx:
         return shown + more
 
     def sev_colour(self, sev: str) -> str:
-        return self.style["severity"][sev]["colour"]
+        return self.style["severity"].get(sev, {}).get("colour", FALLBACK)
 
 
 # ---------- diagram ----------
@@ -484,7 +484,10 @@ def planned_section(ctx: Ctx) -> str:
             met = ", ".join(f"<code>{esc(c)}</code>" for c in m["moves_to_met"]) or "none yet"
             items = []
             for ref in m["elements"]:
-                e = els[ref]
+                e = els.get(ref)
+                if e is None:
+                    items.append(f'<li><code>{esc(ref)}</code> <span class="muted">(element missing from the plan)</span></li>')
+                    continue
                 es = st["element"].get(e["status"], {"colour": "#5F5E5A", "label": e["status"]})
                 items.append(f'<li><span class="pill" style="background:{es["colour"]}">{esc(es["label"])}</span> '
                              f'<code>{esc(ref)}</code> <span class="muted">confidence {esc(e["confidence"])}'

@@ -244,21 +244,30 @@ def changed_since(repo: Path, ref: str) -> tuple[str, list[str]]:
     """The commit REF names, and the repo-relative files changed since it plus untracked files.
 
     Compares the working tree with the commit, so staged and unstaged edits count. Deleted
-    files are listed too (they have no file to extract, and their fragments go on their own).
+    files are not listed (they have no file to extract, and their fragments go on their own).
     """
     if not ref or ref.startswith("-") or any(c in ref for c in "\0\n"):
         raise StatemapError(f"--since needs a git ref (a branch, tag or commit), not {ref!r}")
     if not (repo / ".git").exists():
         raise StatemapError("--since needs a git repo; this folder has no .git")
-    sha = git_text(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
-    if not sha or not sha.strip():
+    try:
+        res = subprocess.run(git_command(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"),
+                             capture_output=True, env=git_env(), timeout=120, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise StatemapError(f"git could not be run in {repo} ({exc}); that is not a bad ref") from exc
+    sha = res.stdout.decode("utf-8", "replace").strip()
+    if res.returncode != 0 or not sha:
+        if res.returncode not in (0, 1):  # --quiet makes an unknown ref exit 1; anything else is git itself failing
+            raise StatemapError(f"git failed in {repo} (exit {res.returncode}): "
+                                + res.stderr.decode("utf-8", "replace").strip()[:200])
         raise StatemapError(f"git does not know the ref {ref!r} in {repo}")
-    sha = sha.strip()
     diff = git_text(repo, "diff", "--name-only", "--no-renames", "-z", sha, "--")
     new = git_text(repo, "ls-files", "-o", "--exclude-standard", "-z")
     if diff is None or new is None:
         raise StatemapError("git could not list the changes since " + ref)
-    return sha, sorted({p for p in (diff + new).split("\0") if p})
+    # A deleted file has nothing to extract: only paths still on disk are in scope.
+    changed = sorted(p for p in {p for p in (diff + new).split("\0") if p} if (repo / p).exists())
+    return sha, changed
 
 
 def _list_files(repo: Path) -> list[str]:

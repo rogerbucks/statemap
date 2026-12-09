@@ -224,7 +224,8 @@ def load_proposals(out: Path) -> tuple[list[dict[str, Any]], set[str]]:
         errors = check_simplify(rec)
         if errors:
             warn(f"{path.name}: skipped: " + "; ".join(errors[:3]))
-            unusable.add(rec.get("component", path.stem) if isinstance(rec, dict) else path.stem)
+            comp = rec.get("component") if isinstance(rec, dict) else None
+            unusable.add(comp if isinstance(comp, str) else path.stem)  # a non-string component must not reach the model
             continue
         props += [dict(p, component=rec["component"], covers=rec.get("covers", {})) for p in rec["proposals"]]
     return props, unusable
@@ -242,11 +243,14 @@ def file_hash(model: dict[str, Any], rel: str) -> str | None:
     h = model.get("file_hashes", {}).get(rel)
     if h or not model.get("repo"):
         return h
-    root = Path(model["repo"]).resolve()
-    p = (root / rel).resolve()
-    if not p.is_relative_to(root) or not p.is_file():
-        return None
-    return sha256_file(p)
+    try:
+        root = Path(model["repo"]).resolve()
+        p = (root / rel).resolve()
+        if not p.is_relative_to(root) or not p.is_file():
+            return None
+        return sha256_file(p)
+    except (OSError, ValueError, TypeError):
+        return None  # unreadable counts as gone: the pass is then stale, never a crash
 
 
 def stale_files(model: dict[str, Any], covers: dict[str, str]) -> list[str]:
@@ -293,6 +297,9 @@ def _proposals(model):
         stale = stale_files(model, p.get("covers", {}))
         saving = p.get("lines_saved", 0)
         sev = next((s for limit, s in SAVING_SEVERITY if saving >= limit), "info")
+        if not p.get("evidence"):
+            warn(f"simplify proposal {p.get('summary', '?')!r} has no evidence; skipped")
+            continue
         first = p["evidence"][0]
         # The id comes from where the proposal points, not from the words the model chose,
         # so a re-run of the pass keeps verdicts; two at one place are numbered.

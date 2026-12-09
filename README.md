@@ -163,8 +163,17 @@ No cloud CI: `main` takes only changes whose `make check` passes locally.
 
 The deterministic pipeline is tested end to end on the fixtures' gold fragments.
 
-The model stages had their **first live run on 9 December 2026, on statemap itself**. It
-raised 97 findings: verifiers confirmed 28 and rejected 69 as mistakes made in extraction,
-such as missed calls, work handed to subagents, consent read as a privilege check, `set -e`
-and one entity split over two machines. The extraction guide has since been tightened for
-those. A second live run has not yet measured the effect.
+The model stages have had two live runs, both on statemap itself, and the measured results
+are recorded here (the mission asks for a measured live run before any release tag).
+
+| Run | Findings | Confirmed | Rejected | Rejected share | Uncertain | Open gaps |
+|---|---|---|---|---|---|---|
+| First, 9 December 2026 | 97 | 28 | 69 | 71% | 0 | not recorded |
+| Second, 9 December 2026 | 168 | 33 (1 medium, 8 low, 24 info) | 132 | 79% | 3 | 32 |
+
+Open gaps are real defects the verifiers found that no finding reported. The share of
+rejections went up, not down: most rejections are mistakes made in extraction (stored or
+recomputed statuses read as unfinished lifecycles, calls through a dispatch table read as
+orphans, a synchronous subagent call read as an open-ended wait, the user's own request
+read as an unguarded boundary), so the extraction guide was tightened again for those and
+the leftover defects the run found were fixed. A third run has not yet measured that effect.

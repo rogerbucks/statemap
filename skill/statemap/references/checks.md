@@ -47,6 +47,9 @@ their own small table next to it.
 Not reported for unreachable states.
 - Verify: look for any code that moves the entity out of this state. A manual process or
   a support tool counts, but say so; it is still worth recording.
+- A state the extractor marked terminal is left alone. A stored or per-run recomputed
+  label with no way out should be marked terminal (extraction guide, "Statuses that are
+  stored, recomputed or only labels"); reject a finding on one that was not, and note it.
 
 **`wait-without-timeout`** (low): a waiting state with no timeout, expiry or cancel exit.
 - Verify: check for a timeout in the call itself (HTTP client, queue visibility timeout,
@@ -341,7 +344,10 @@ to the plan (or the mission), not the code. The real model is never changed.
   milestone must pass the checks before the next counts as planned.
 - Verify: there is no code to read. A person reads the design finding against the plan:
   if the check's reading is right, change the plan; if the plan is right and the check is
-  not, say so in the plan's `questions`.
+  not, put the disagreement in the plan's `questions`. Those are listed with the plan
+  (`statemap plan status`, the report) for a person to read; a design finding cannot itself
+  be marked questioned or dismissed, so it stays until the plan or the mission changes.
+  A plan that stays blocked after two rounds back to its planner is left and reported.
 
 Three checks exist only for plans:
 
@@ -366,7 +372,8 @@ through the plan, so no milestone can build it.
 id or by the same from and to states, with at least the planned auth) or `drift` (the code
 has it, differently: other states, a different kind, weaker auth). Landed and drifted
 elements are left as the code has them in the overlay: the code wins. A milestone whose
-elements have all landed is `landed`. Snapshots keep each plan's milestone statuses and
+elements have all landed is `landed`. The milestone statuses are `ready`, `blocked`,
+`waiting` and `landed`. Snapshots keep each plan's milestone statuses and
 counts, so `statemap diff` shows plan progress from one scan to the next.
 
 ## Adding a check

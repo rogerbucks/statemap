@@ -9,6 +9,7 @@ later stage, such as planned states, can add its own without a schema change.
 
 from __future__ import annotations
 
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -16,12 +17,12 @@ from typing import Any
 
 from .checks import statuses
 from .inventory import extractable, fragment_state, repo_commit
-from .util import StatemapError, now_iso, read_json, write_json
+from .util import SEVERITY_ORDER, StatemapError, now_iso, read_json, sev_rank, write_json
 
 SCHEMA = "statemap.snapshot/1"
 OPEN = statuses("open")  # the lifecycle table in checks.py
 GONE = ("resolved",)
-SEVERITIES = ["critical", "high", "medium", "low", "info"]
+SEVERITIES = SEVERITY_ORDER
 HASH_LEN = 16
 MAX_NEIGHBOURS = 40  # most findings one run sends back by neighbour; the rest wait for the next run
 
@@ -117,12 +118,19 @@ def save_snapshot(model: dict[str, Any], out: Path, cfg: dict[str, Any]) -> Path
     # Seconds, then a two-digit counter, so names sort in scan order even within one second.
     stamp = re.sub(r"[^0-9A-Za-z]", "", snap["created"])[:15] or "snapshot"
     n = 0
-    path = d / f"{stamp}-{n:02d}.json"
-    while path.exists():
-        n += 1
+    while True:
         path = d / f"{stamp}-{n:02d}.json"
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))  # claim the name; write_json replaces it
+            break
+        except FileExistsError:
+            n += 1
     snap["id"] = path.stem
-    write_json(path, snap)
+    try:
+        write_json(path, snap)
+    except BaseException:
+        path.unlink(missing_ok=True)  # do not leave the empty claim behind
+        raise
     keep = max(1, int(cfg.get("history_keep", 20)))
     old = list_snapshots(out)
     for p in old[:-keep]:
@@ -156,7 +164,7 @@ def _entry(fid: str, f: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sorted(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return sorted(rows, key=lambda r: (SEVERITIES.index(r["severity"]) if r["severity"] in SEVERITIES else 9, r["id"]))
+    return sorted(rows, key=lambda r: (sev_rank(r["severity"]), r["id"]))
 
 
 def diff_snapshots(cur: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]:
