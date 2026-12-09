@@ -495,6 +495,17 @@ class VerdictFields(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
 
 
+class Slugs(unittest.TestCase):
+    def test_machine_ids_that_differ_only_by_an_underscore_get_different_anchors(self):
+        self.assertNotEqual(render.slug("opportunities:_promoted"), render.slug("opportunities:promoted"))
+
+    def test_the_script_copes_with_undeclared_stages_and_keeps_evidence_marked(self):
+        js = render.JS
+        self.assertIn("m.ex[t.f]?m.ex[t.f].title", js)
+        self.assertIn("clearHL(true)", js)
+        self.assertIn("!panel.contains(tg)", js)
+
+
 class Docs(unittest.TestCase):
     def test_plain_language_is_a_stated_output_requirement(self):
         skill = (ROOT / "skill/statemap/SKILL.md").read_text()

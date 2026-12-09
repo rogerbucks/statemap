@@ -49,7 +49,7 @@ def mdb(text: str) -> str:
 
 
 def slug(text: str) -> str:
-    return "m-" + re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
+    return "m-" + re.sub(r"[^A-Za-z0-9_]+", "-", text).strip("-").lower()
 
 
 class Ctx:
@@ -1103,14 +1103,14 @@ d.body.appendChild(panel);
 var pH=d.getElementById('ctx-h'),pB=d.getElementById('ctx-body'),pW=d.getElementById('ctx-walk'),
     bPlay=d.getElementById('w-play'),wCap=d.getElementById('w-cap'),wCount=d.getElementById('w-count'),wSteps=d.getElementById('w-steps');
 var cur=null,timer=null,playing=false,lastTrigger=null,hlEv=[];
-function clearHL(){
+function clearHL(keepEv){
   all('.hl-done,.hl-now,.hl-problem').forEach(function(e){e.classList.remove('hl-done','hl-now','hl-problem');});
   all('.tok').forEach(function(e){e.parentNode.removeChild(e);});
-  hlEv.forEach(function(e){e.classList.remove('hl-ev');});hlEv=[];
+  if(!keepEv){hlEv.forEach(function(e){e.classList.remove('hl-ev');});hlEv=[];}
 }
 function stopTimer(){playing=false;if(timer){clearTimeout(timer);timer=null;}bPlay.textContent=motion.matches?'Show whole path':'Play';}
 function openPanel(title,trigger){
-  if(panel.hidden){lastTrigger=trigger||d.activeElement;}
+  var tg=trigger||d.activeElement;if(panel.hidden||!panel.contains(tg)){lastTrigger=tg;}
   stopTimer();clearHL();cur=null;
   pH.textContent=title;pB.textContent='';pW.hidden=true;panel.hidden=false;d.body.classList.add('ctx-open');pH.focus();
 }
@@ -1134,9 +1134,9 @@ function explainEdge(mid,n,trigger){
   var t=m.tr.filter(function(x){return x.n===+n;})[0];if(!t){return;}
   openPanel('Path '+n,trigger);
   pB.appendChild(mk('p',t.s));
-  pB.appendChild(mk('h3','How it gets to '+(t.f==='*'?'this point':'“'+m.ex[t.f].title+'”')));
-  pB.appendChild(ul(t.f==='*'?['This path can happen from any stage.']:m.ex[t.f].before));
-  pB.appendChild(mk('h3','What happens next, from “'+m.ex[t.t].title+'”'));pB.appendChild(ul(m.ex[t.t].next));
+  pB.appendChild(mk('h3','How it gets to '+(t.f==='*'?'this point':'“'+(m.ex[t.f]?m.ex[t.f].title:t.f)+'”')));
+  pB.appendChild(ul(t.f==='*'?['This path can happen from any stage.']:(m.ex[t.f]?m.ex[t.f].before:['This stage is not declared in the code.'])));
+  pB.appendChild(mk('h3','What happens next, from “'+(m.ex[t.t]?m.ex[t.t].title:t.t)+'”'));pB.appendChild(ul(m.ex[t.t]?m.ex[t.t].next:['This stage is not declared in the code.']));
   mark({m:mid,n:+n,state:t.t},'hl-now');
 }
 function explainTerm(key,trigger){
@@ -1171,7 +1171,7 @@ function animateEdge(step){
   requestAnimationFrame(frame);
 }
 function draw(i,animate){
-  clearHL();cur.i=i;
+  clearHL(true);cur.i=i;
   for(var k=0;k<=i;k++){var st=cur.steps[k];mark(st,k===i?(st.problem?'hl-problem':'hl-now'):'hl-done');}
   var step=cur.steps[i];
   if(!step){wCap.textContent='';wCount.textContent='Press Play or Next to start.';}
