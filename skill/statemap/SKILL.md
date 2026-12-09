@@ -92,9 +92,11 @@ Read `references/model-routing.md` before dispatching. In short:
   its files contain (sinks, auth and payment words, routes, enums, concurrency) and sets
   `model` to the tier for it: `fast`, `mid` or `strong`. Use the shard's `model`.
 - **`strong`** for audit, lift, security, verification and the orchestrating session.
-- **`deepest`** for the security pass on components with critical files, and as the
-  independent second verifier on critical findings and high security findings.
-- **`deepest`** also for the opportunities pass (5d), where taste and breadth matter most.
+- **`deepest`** for exactly four jobs: the security pass on components with critical files, the
+  independent second verifier on critical findings and high security findings, the fix review of
+  critical or security fixes, and the opportunities pass (5d). If `deepest` is unavailable, they run
+  on `strong` at high effort; the second verifier then stays independent as
+  `references/model-routing.md` says (fresh subagent, refute-first brief).
 - **`strong`** for the feature and work-back planners (5e); the anchors, milestones,
   checks and confidence are scripts.
 - **Fix:** `mid`, or `strong` for critical, security and paradox findings.
@@ -418,7 +420,7 @@ and becomes `reopened` if it comes back. A fixed or resolved finding still prese
 |---|---|---|
 | `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict). If the check stops finding it, it is removed from the list |
 | `confirmed` | a verifier agrees it is real. With a partial fix recorded and waiting for review it stays `confirmed` (`fix.review` is `pending`); a fix recorded as `needs_decision` moves it to `needs_decision` | `fixed` (a fix record), `needs_decision` (the fix cap, or a fixer record), `uncertain` or `rejected` (a later verdict), `resolved` (the code no longer has it), `candidate` (the code it rests on changed) |
-| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `candidate` (the code changed). If it disappears it is removed from the list, not `resolved`: nobody confirmed it |
+| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `candidate` (the code changed). If it disappears it is removed from the list and never marked fixed or gone: nobody confirmed it |
 | `rejected` | a verifier says it is a false positive | `confirmed`, `uncertain` (a later verdict), `candidate` (the code changed). If it disappears it is removed |
 | `fixed` | a fix record was applied and waits for a re-run, and for its fix review while `fix.review` is `pending` | `resolved` (a re-run shows it gone), `reopened` (a re-run shows it still there), `confirmed` (the review rejected the fix), `needs_decision` (the review rejected it for the third time) |
 | `reopened` | a fix was applied (or it was resolved) and the finding is still there or back | `fixed`, `confirmed` (the review rejected the fix), `needs_decision`, `resolved`, `candidate` (the code changed: verify again) |

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -189,29 +190,45 @@ class WorkdirInsideTheRepo(unittest.TestCase):
 
 
 class LockAndSnapshots(unittest.TestCase):
-    def test_the_lock_is_exclusive_and_a_dead_holders_lock_is_taken_over(self):
+    def test_the_lock_is_exclusive_and_a_dead_holders_lock_is_free(self):
         out = Path(tempfile.mkdtemp(prefix="statemap-lock-"))
         try:
             with util.out_lock(out):
-                self.assertTrue((out / util.LOCK_NAME).exists())
-                with self.assertRaises(StatemapError):
+                with self.assertRaises(StatemapError):  # a second contender in this process holds a second descriptor
                     with util.out_lock(out, wait=0.3):
                         pass
-            self.assertFalse((out / util.LOCK_NAME).exists())
-            (out / util.LOCK_NAME).write_text("99999999")  # no such process
-            with util.out_lock(out, wait=0.3):
+            with util.out_lock(out, wait=0.3):  # released on exit
                 pass
-            (out / util.LOCK_NAME).write_text(str(os.getpid()))  # a live holder is never taken from, however old
-            os.utime(out / util.LOCK_NAME, (1, 1))
+            # A file left by a dead run, with any text in it (a pid, nothing), is simply free: the kernel held the lock.
+            for text in ("99999999", "", str(os.getpid())):
+                (out / util.LOCK_NAME).write_text(text)
+                with util.out_lock(out, wait=0.3):
+                    pass
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_two_processes_never_hold_the_lock_together(self):
+        out = Path(tempfile.mkdtemp(prefix="statemap-lock-"))
+        code = (
+            "import sys, time\n"
+            f"sys.path.insert(0, {str(util.__file__.rsplit('/smlib/', 1)[0])!r})\n"
+            "from pathlib import Path\n"
+            "from smlib import util\n"
+            f"with util.out_lock(Path({str(out)!r})):\n"
+            "    print('held', flush=True)\n"
+            "    time.sleep(1.5)\n"
+        )
+        try:
+            holder = subprocess.Popen([sys.executable, "-I", "-c", code], stdout=subprocess.PIPE, text=True)
+            self.assertEqual(holder.stdout.readline().strip(), "held")
             with self.assertRaises(StatemapError):
                 with util.out_lock(out, wait=0.3):
                     pass
-            (out / util.LOCK_NAME).unlink()
-            (out / util.LOCK_NAME).write_text("")  # a writer that died before filling it in
-            os.utime(out / util.LOCK_NAME, (1, 1))
-            with util.out_lock(out, wait=0.3):
+            holder.kill()  # a holder that dies without releasing: the lock is free at once
+            holder.wait()
+            holder.stdout.close()
+            with util.out_lock(out, wait=2):
                 pass
-            self.assertFalse((out / util.LOCK_NAME).exists())
         finally:
             shutil.rmtree(out, ignore_errors=True)
 

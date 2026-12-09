@@ -378,7 +378,7 @@ def _orphan_consume(model):
         channel = key.split(":", 1)[0]
         if channel not in CROSS_CHANNELS or e["emitters"]:
             continue
-        waiting = [c for c in e["consumers"] if not c["entry"]]
+        waiting = [c for c in e["consumers"] if not c["entry"] and not c.get("registered")]
         if not waiting:
             continue
         first = waiting[0]
@@ -442,7 +442,9 @@ def _orphan_component(model):
 
 @check("nondeterministic-transition", "paradox")
 def _nondeterministic(model):
-    for m in machines(model):
+    # The generated system view is skipped: two components that both mention one outside event (a command and the
+    # document that describes it) are a fan-out, not one entity moving to two states.
+    for m in machines(model, generated=False):
         groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         for frm, t in expanded(m):
             groups[(frm, event_key(t.get("channel"), t["event"]))].append(t)
@@ -458,7 +460,7 @@ def _nondeterministic(model):
                     level = guards_overlap(a, b)
                     if not level:
                         continue
-                    if a.get("source") == b.get("source") == "inferred" and level != "definite":
+                    if a.get("sources") == b.get("sources") == ["inferred"] and level != "definite":
                         continue
                     reported.add(pair)
                     # Two moves with no guard recorded on either usually means the extractor
