@@ -389,9 +389,11 @@ own capability.
   A sticky contents list works without the script.
 - **Plain labels and "Check this".** Extractors give every stage and move a plain `label`; the report
   builds its sentences from them and keeps the code name in small print. A stage or move without one is
-  worded from its code name and marked "auto-worded" (`validate` only warns). A condition with OR is
-  split into one move per alternative, and a move's conditions show as a list ("All of these must be
-  true"). Beside every move, "Check this" shows the evidence line and a link to the code; with scripting
+  worded from its code name and marked "auto-worded" (`validate` only warns). **Full condition logic:**
+  a move's `guard_expr` is a tree (`all`, `any`, `not`, comparisons, and `call` for a function call or side
+  effect), and the report shows it as a nested list ("All of these", "Any one of these", "Not"). The
+  overlap, impossible-branch and uncovered-case checks reason over the tree and say "could not decide"
+  (sent to a verifier) when it is too big or too odd, never "no overlap". Beside every move, "Check this" shows the evidence line and a link to the code; with scripting
   on, a "looks right / looks wrong" tick is saved in this browser only and never sent anywhere.
   Audits and verifiers note a label that does not match the code (`label_notes`); it shows against
   the machine and never rejects the label.

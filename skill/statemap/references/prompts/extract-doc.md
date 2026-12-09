@@ -50,8 +50,9 @@ is a finding, not something to fill in.
 ## When you have written all fragments
 
 Give every stage and every move a plain `label` (a short phrase at a 12-year-old's reading level saying
-what it means, not the name again; a move's starts with when, if or after). Split a condition with OR into
-one move per alternative, each with its own `guard`. Both are explained in the extraction guide.
+what it means, not the name again; a move's starts with when, if or after). Write every condition as a
+`guard_expr` tree too (`all`, `any`, `not`, comparisons, `call` for anything that is not a comparison).
+Both are explained in the extraction guide.
 
 Check: a document that only describes code (a command, a file, a lifecycle table) has no
 transition that consumes what the code consumes, and prose like "a gap closes" is not a

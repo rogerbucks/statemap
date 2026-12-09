@@ -306,6 +306,34 @@ def normal_list(m: dict[str, Any]) -> str:
             f'<p class="muted">The shortest way from the start to a proper finish: what it looks like when all goes well.</p>{steps_ol(steps)}</details>')
 
 
+COND_HEAD = {"all": "All of these", "any": "Any one of these", "not": "Not"}
+
+
+def cond_html(node: dict[str, Any], n: int) -> str:
+    """A condition tree as a nested list. Groups are <details>, so they fold and unfold with scripting off."""
+    if node["k"] in ("term", "call"):
+        code = f' data-code="{esc(node["code"])}"' if node["code"] else ""
+        return f'<li><span class="cnd"{code} data-n="{n}">{esc(node["text"])}</span></li>'
+    inner = "".join(cond_html(k, n) for k in node["kids"])
+    if node["k"] == "not" and node["kids"] and node["kids"][0]["k"] in ("term", "call"):
+        return f'<li><span class="grp">Not:</span><ul>{inner}</ul></li>'
+    return f'<li><details open class="cgrp"><summary>{COND_HEAD[node["k"]]}:</summary><ul>{inner}</ul></details></li>'
+
+
+def cond_block(t: dict[str, Any], n: int) -> str:
+    """The condition on a move: the old one-level list when it is a plain AND, else the nested tree."""
+    if t.get("guard_expr") not in (None, []):
+        node = plain.cond_node(t["guard_expr"])
+        if plain.is_flat(node):
+            head = "This must be true:" if len(node["kids"]) == 1 else "All of these must be true:"
+            return f'<div class="conds"><strong>{head}</strong><ul>{"".join(cond_html(k, n) for k in node["kids"])}</ul></div>'
+        return f'<div class="conds tree"><ul>{cond_html(node, n)}</ul></div>'
+    lines = plain.condition_list(t)
+    if not lines:
+        return ""
+    return f'<div class="conds"><strong>This must be true:</strong><ul>{"".join(f"<li>{esc(c)}</li>" for c in lines)}</ul></div>'
+
+
 def paths_list(m: dict[str, Any], ctx: Ctx) -> str:
     """Every path in words, numbered as in the drawing: 'From X, when Y, it goes to Z.'"""
     sts = states_of(m)
@@ -325,11 +353,7 @@ def paths_list(m: dict[str, Any], ctx: Ctx) -> str:
         if auto:
             tags.append("auto-worded from the code names")
         note = f' <span class="muted">({esc("; ".join(tags))})</span>' if tags else ""
-        conds = plain.condition_list(t)
-        cond_html = ""
-        if conds:
-            head = "This must be true:" if len(conds) == 1 else "All of these must be true:"
-            cond_html = f'<div class="conds"><strong>{head}</strong><ul>{"".join(f"<li>{esc(c)}</li>" for c in conds)}</ul></div>'
+        cond_html = cond_block(t, n)
         code_bits = [f"<code>{esc(t['from'])}</code>", f"<code>{esc(t.get('channel', 'internal'))}:{esc(t['event'])}</code>", f"<code>{esc(t['to'])}</code>"]
         small = f'<br><span class="muted code-names">In the code: {" → ".join(code_bits)}' + (f" when <code>{esc(t['guard'])}</code>" if t.get("guard") else "") + "</span>"
         key = f"{m['id']}#{t['id']}"
@@ -385,7 +409,8 @@ def interaction_data(ctx: Ctx) -> str:
         machines[slug_of[m["id"]]] = {
             "id": m["id"], "title": plain.machine_title(m),
             "ex": {sid: plain.state_explain(m, sid) for sid in sts},
-            "tr": [{"n": n, "f": t["from"], "t": t["to"], "s": re.sub(r"[`*]", "", plain.edge_sentence(t, m, sts))}
+            "tr": [{"n": n, "f": t["from"], "t": t["to"], "s": re.sub(r"[`*]", "", plain.edge_sentence(t, m, sts)),
+                    "ev": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in t.get("evidence", [])[:4]]}
                    for n, t in enumerate(m["transitions"], 1)],
             "normal": plain.normal_flow(m),
         }
@@ -981,6 +1006,7 @@ ul.toc a{display:inline-block;padding:4px 8px;min-height:28px;border-radius:6px}
 .tools .live{flex-basis:100%;margin:0;font-size:13px}
 details.chk{margin:4px 0 2px;font-size:14px}details.chk summary{cursor:pointer;min-height:24px;color:var(--link,#0B57D0)}
 .tick{border:0;margin:6px 0;padding:0}.tick label{display:inline-block;margin-right:10px;padding:2px 0}.tick input{width:18px;height:18px;vertical-align:-3px;margin-right:4px}
+.cnd[role=button]{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}.cgrp>summary{cursor:pointer;font-weight:600;min-height:24px}.grp{font-weight:600}.codeline{font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-wrap:anywhere}
 .conds{margin:4px 0 2px;font-size:14px}.conds ul{margin:2px 0 2px 20px;padding:0}.code-names{font-size:12px}.wnote{font-size:13px}
 #alt-o:checked~nav label[for=alt-o],#alt-w:checked~nav label[for=alt-w],#alt-f:checked~nav label[for=alt-f]{background:var(--fg);color:var(--bg)}
 #alt-o:checked~main .lvl-w,#alt-o:checked~main .lvl-f,#alt-w:checked~main .lvl-f{display:none}
@@ -1178,6 +1204,17 @@ function explainEdge(mid,n,trigger){
   pB.appendChild(mk('h3','What happens next, from “'+(m.ex[t.t]?m.ex[t.t].title:t.t)+'”'));pB.appendChild(ul(m.ex[t.t]?m.ex[t.t].next:['This stage is not declared in the code.']));
   mark({m:mid,n:+n,state:t.t},'hl-now');
 }
+function explainCond(mid,n,el){
+  var s=sec(mid),m=s&&DATA.machines[s.id],t=m&&m.tr.filter(function(x){return x.n===+n;})[0];if(!t){return;}
+  openPanel('A condition on path '+n,el);
+  pB.appendChild(mk('p',el.textContent));
+  pB.appendChild(mk('h3','How the code says it'));
+  pB.appendChild(mk('p',el.getAttribute('data-code'),'codeline'));
+  pB.appendChild(mk('h3','Where the code does this'));
+  if(t.ev.length){var u=mk('ul');t.ev.forEach(function(e){var li=mk('li'),a=mk('a',e.t);a.href=e.h;li.appendChild(a);u.appendChild(li);});pB.appendChild(u);}
+  else{pB.appendChild(mk('p','No evidence line was recorded.'));}
+  pB.appendChild(mk('p','This is one part of path '+n+': '+t.s,'muted'));
+}
 function explainTerm(key,trigger){
   var def=DATA.terms[key];if(!def){return;}
   openPanel(key.charAt(0).toUpperCase()+key.slice(1),trigger);pB.appendChild(mk('p',def));
@@ -1319,6 +1356,13 @@ all('.machine').forEach(function(m){
   all('ol.paths li[data-n]',m).forEach(function(li){
     var b=mk('button','Explain','why-btn');b.type='button';b.setAttribute('data-n',li.getAttribute('data-n'));
     b.setAttribute('aria-label','Explain path '+li.getAttribute('data-n'));li.appendChild(d.createTextNode(' '));li.appendChild(b);
+    all('.cnd[data-code]',li).forEach(function(c){
+      c.setAttribute('role','button');c.setAttribute('tabindex','0');
+      c.setAttribute('aria-label','Show the code behind: '+c.textContent);
+      var go=function(){explainCond(m.getAttribute('data-mid'),c.getAttribute('data-n'),c);};
+      c.addEventListener('click',go);
+      c.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});
+    });
   });
 });
 /* "Check this": a tick that stays in this browser only (localStorage). Nothing is sent anywhere. */

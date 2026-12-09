@@ -604,11 +604,14 @@ class Labels(Drawings):
         refs = ROOT / "skill/statemap/references"
         guide = (refs / "extraction-guide.md").read_text()
         self.assertIn("## Plain labels", guide)
-        self.assertIn("Split an OR into separate moves", guide)
+        self.assertNotIn("Split an OR", guide)  # an OR stays inside one condition tree
+        for word in ('{"any"', '{"all"', '{"not"', '{"call"'):
+            self.assertIn(word, guide)
         for name in ("extract.md", "extract-doc.md", "lift.md", "security.md", "audit.md"):
             text = (refs / "prompts" / name).read_text()
             self.assertIn("label", text, name)
-            self.assertIn("OR", text, name)
+            self.assertIn("guard_expr", text, name)
+            self.assertNotIn("one move per alternative", text, name)
         for name in ("audit.md", "verify.md"):
             self.assertIn("label_notes", (refs / "prompts" / name).read_text(), name)
 

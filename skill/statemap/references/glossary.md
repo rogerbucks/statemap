@@ -19,6 +19,17 @@ page says what each word means. Back to the [README](../../../README.md), [SKILL
   (`architecture`), the business things (`workflow`), the functions (`code`) and who may do what (`security`).
 - **Guard** (code word: `guard`): the condition that must be true for a move to happen. A move can list
   several; the report shows them as "all of these must be true".
+- **Condition** (code word: `guard_expr`): a guard written as a small tree, so a computer can reason about
+  it. Its leaves are comparisons ("total is more than 100") or a call the review cannot look inside
+  ("is_admin(user)"); the branches are *all*, *any* and *not*, nested as deep as the code is.
+- **All of these** (code word: `all`): a group of conditions that must every one be true (AND).
+- **Any one of these** (code word: `any`): a group where at least one condition must be true (OR).
+- **Not** (code word: `not`): true exactly when the condition inside it is false.
+- **Overlap** (code word: `nondeterministic-transition`): two moves from the same stage on the same event
+  whose conditions can both be true at once, so nobody knows which one wins. The report gives an example,
+  such as "total = 20 and region = EU".
+- **Could not decide** (code word: `undecided`): the condition is too big or too odd for the checks to settle
+  (for example, a comparison of dates written as text). It is never read as "no overlap": a reviewer reads it.
 - **Label** (code word: `label`): a short plain phrase for a stage or a move, written by the reader who
   looked at the code. Without one, the report words the code name itself and marks it "auto-worded".
 - **Evidence** (code word: `evidence`): the file and line of code that a stage, move or finding comes from.

@@ -137,13 +137,25 @@ in a machine where other declared transitions are observed.
 **`nondeterministic-transition`** (high when the guards are recorded and overlap; low when a
 guard is missing on either side, since that is usually a dropped if/else; not raised when
 both moves are inferred and the overlap is not certain): the same state and event lead to
-two different states.
+two different states. The guards are compared as condition trees (`all`, `any`, `not`, comparisons
+and opaque calls; see "Guards" in the extraction guide): two moves overlap when both conditions can be
+true at once, and the finding gives an example ("total = 150 and region = EU"). When the trees are too
+big to expand (more than 256 branches) or use a comparison that cannot be decided here (an order test
+on text), the finding says "could not be shown to be exclusive", is low severity, and goes to the
+verifier: it is never read as "no overlap".
 - Verify: are both handlers live for the same event? Is there an ordering that makes them
   exclusive (if/elif, priority, first-match router)? If the code makes them exclusive,
   reject and say how; the guard was extracted wrongly.
 - Real when: two listeners or rules fire on one event and both move the entity.
 
-**`unsatisfiable-guard`** (medium): a guard that can never be true.
+**`uncovered-case`** (info): from one state, on one event, every move is guarded by a condition tree and
+some case matches none of them (the finding gives an example). Raised only when the whole question can be
+decided; not raised when the only uncovered values lie past the lowest or highest number written for a
+variable (counts are usually never negative), nor when the tree is too big to decide.
+- Verify: is something else handling that case (a default branch, a caller that cannot send it)? If
+  nothing should happen there, reject and say so.
+
+**`unsatisfiable-guard`** (medium): a guard that can never be true (proved from its condition tree).
 - Verify the guard against the code; extraction may have dropped an OR.
 
 **`terminal-with-exit`** (medium): a state marked terminal has an outgoing transition.

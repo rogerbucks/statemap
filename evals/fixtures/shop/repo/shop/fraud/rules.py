@@ -15,3 +15,10 @@ def score(order):
         return "low_risk"
     if risk >= 0.3:
         return "high_risk"
+
+
+def route(order):
+    if order.total > 100 or order.region == "EU":
+        return "manual_review"
+    if order.region == "EU" and order.total < 50:
+        return "fast_track"

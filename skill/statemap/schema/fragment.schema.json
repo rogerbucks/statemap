@@ -299,6 +299,21 @@
         "handoff"
       ]
     },
+    "condition": {
+      "description": "The guard as a condition tree. One of: a comparison {var, op, value}; an opaque call {call: \"is_admin(user)\"} (a function call or side effect, in the code's own words, treated as an unknown true/false); {all: [...]} for AND; {any: [...]} for OR; {not: node} for NOT, nested as deep as needed. A bare array is the old flat form and means all. Copy the guard text as written into `guard` as well. The shape is checked by `validate` (logic.tree_errors); the lightweight schema validator only checks the type.",
+      "type": [
+        "array",
+        "object"
+      ],
+      "anyOf": [
+        {"type": "array", "items": {"$ref": "#/$defs/condition"}},
+        {"$ref": "#/$defs/guard_term"},
+        {"type": "object", "required": ["call"], "additionalProperties": false, "properties": {"call": {"type": "string", "minLength": 1}}},
+        {"type": "object", "required": ["all"], "additionalProperties": false, "properties": {"all": {"type": "array", "items": {"$ref": "#/$defs/condition"}}}},
+        {"type": "object", "required": ["any"], "additionalProperties": false, "properties": {"any": {"type": "array", "items": {"$ref": "#/$defs/condition"}}}},
+        {"type": "object", "required": ["not"], "additionalProperties": false, "properties": {"not": {"$ref": "#/$defs/condition"}}}
+      ]
+    },
     "guard_term": {
       "type": "object",
       "required": [
@@ -359,11 +374,7 @@
           "description": "The guard as written in the code"
         },
         "guard_expr": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/guard_term"
-          },
-          "description": "The guard as an AND of simple terms, when it can be put that way"
+          "$ref": "#/$defs/condition"
         },
         "auth": {
           "type": "array",

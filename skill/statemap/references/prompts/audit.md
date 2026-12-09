@@ -44,8 +44,10 @@ gap is not real, say so in `notes` with the gap id and the reason.
    ids unless they are wrong. Keep the `sha256`.
 4. Read each plain `label` against the code. Add a missing label. If a label does not match what the code
    does, correct it, and record it in the fragment's `label_notes` (`target` is `machine#transition-id` or
-   `machine@state-id`, `note` says what the label claimed and what the code does). Split any condition with
-   OR into one move per alternative. The guide's "Plain labels" and "Guards" sections say how.
+   `machine@state-id`, `note` says what the label claimed and what the code does). Check each move's
+   `guard_expr` against the code: it is a tree (`all`, `any`, `not`, comparisons, `call`), so an OR, a NOT or a
+   nested condition must be in it, and a call or side effect becomes a `call` leaf. Add what is missing. The
+   guide's "Plain labels" and "Guards" sections say how.
 5. Add one line to the fragment's `notes`: `audit: <what you added or corrected>` or
    `audit: no changes`.
 

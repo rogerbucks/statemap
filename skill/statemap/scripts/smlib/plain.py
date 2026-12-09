@@ -15,6 +15,8 @@ import json
 import re
 from typing import Any
 
+from . import logic
+
 SEV_PLAIN = {
     "critical": "Fix first: an attacker or a user could do real harm.",
     "high": "Serious: should be fixed soon.",
@@ -189,16 +191,53 @@ def move_auto(t: dict[str, Any]) -> bool:
     return not t.get("label")
 
 
+def term_text(g: dict[str, Any]) -> str:
+    val = g["value"]
+    val = ", ".join(map(str, val)) if isinstance(val, list) else (f"“{val}”" if isinstance(val, str) else json.dumps(val))
+    return f"{humanise(g['var'].replace('.', ' '))} {OPS_PLAIN.get(g['op'], g['op'])} {val}"
+
+
+def cond_node(expr: Any, depth: int = 0) -> dict[str, Any]:
+    """A condition tree ready to show: {'k': 'term'|'call'|'all'|'any'|'not', 'text', 'code', 'kids'}.
+    A leaf's `code` is the condition as the code writes it."""
+    if isinstance(expr, list):
+        expr = {"all": expr}
+    if depth > 24 or not isinstance(expr, dict):
+        return {"k": "term", "text": "(too deeply nested to show)", "code": "", "kids": []}
+    if "op" in expr:
+        return {"k": "term", "text": term_text(expr), "code": f"{expr['var']} {expr['op']} {json.dumps(expr['value'])}", "kids": []}
+    if "call" in expr:
+        return {"k": "call", "text": f"{expr['call']} is true (a call the review treats as an unknown yes or no)", "code": expr["call"], "kids": []}
+    if "not" in expr:
+        return {"k": "not", "text": "", "code": "", "kids": [cond_node(expr["not"], depth + 1)]}
+    kind = "all" if "all" in expr else "any"
+    return {"k": kind, "text": "", "code": "", "kids": [cond_node(x, depth + 1) for x in expr[kind]]}
+
+
+def cond_text(n: dict[str, Any], top: bool = True) -> str:
+    """The same tree on one line: 'a and (b or c)'."""
+    if n["k"] in ("term", "call"):
+        return n["text"] if n["k"] == "term" else n["code"] + " is true"
+    if n["k"] == "not":
+        return "not (" + cond_text(n["kids"][0], False) + ")"
+    word = " and " if n["k"] == "all" else " or "
+    s = word.join(cond_text(k, False) for k in n["kids"])
+    return s if top or len(n["kids"]) < 2 else f"({s})"
+
+
+def is_flat(n: dict[str, Any]) -> bool:
+    """An AND of comparisons only: shown as the simple list."""
+    return n["k"] == "all" and all(k["k"] in ("term", "call") for k in n["kids"])
+
+
 def condition_list(t: dict[str, Any]) -> list[str]:
-    """A move's conditions as plain lines, from `guard_expr`; the guard's own words (or its plain label) when there is none."""
-    terms = t.get("guard_expr") or []
-    if terms:
-        out = []
-        for g in terms:
-            val = g["value"]
-            val = ", ".join(map(str, val)) if isinstance(val, list) else (f"“{val}”" if isinstance(val, str) else json.dumps(val))
-            out.append(f"{humanise(g['var'].replace('.', ' '))} {OPS_PLAIN.get(g['op'], g['op'])} {val}")
-        return out
+    """A move's conditions as plain lines, from `guard_expr`; the guard's own words (or its plain label) when there is none.
+    A flat AND gives one line per term; anything with any / not / nesting gives one line that says it all."""
+    if t.get("guard_expr") is not None and t["guard_expr"] != []:
+        node = cond_node(t["guard_expr"])
+        if is_flat(node):
+            return [k["text"] if k["k"] == "term" else k["code"] + " is true" for k in node["kids"]]
+        return [cond_text(node)]
     if t.get("guard"):
         return [re.sub(r"^(if|when)\s+", "", t["label"]).strip(" .") if t.get("label") else guard_plain(t["guard"])]
     return []
@@ -316,6 +355,11 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         why="When both conditions are true at once, the program has to pick one, and nothing says which.",
         impact="It may behave differently from one run to the next, which makes bugs hard to repeat and fix.",
         todo="Rewrite the conditions so only one can be true, or say clearly which one wins."),
+    "uncovered-case": T(
+        what="In {who}, from “{t_from}” there are conditions for what happens next, but none of them covers the case where {eg}.",
+        why="When a case has no matching condition, the program does nothing or falls through, and a reader cannot tell if that is on purpose.",
+        impact="That case can get stuck or be handled in a way nobody planned, with no message.",
+        todo="If something should happen in that case, add a condition for it. If nothing should, say so in the code."),
     "unsatisfiable-guard": T(
         what="A condition in {who} can never be true, so the step behind it never happens.",
         why="Code behind an impossible condition is dead, which usually means a mistake in the condition.",
@@ -510,7 +554,7 @@ def _values(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
     m = _machine(model, mid)
     v: dict[str, str] = {"who": machine_ref(m), "subject": subj, "message": f["message"].rstrip(),
                          "state": "", "event": subj, "res": resource_plain(subj), "file": "", "kind": "", "symbol": "",
-                         "where": subj}
+                         "where": subj, "eg": ""}
     tid = subj.split(":")[-1] if ":" in subj else subj
     if f["check"] == "undeclared-state-ref":
         t_id, _, end = subj.partition(":")
@@ -543,6 +587,16 @@ def _values(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
         ta, tb = _transition(model, mid, a), _transition(model, mid, b)
         v["t_from"] = humanise((ta or {}).get("from", "…"))
         v["a_to"], v["b_to"] = humanise((ta or {}).get("to", "…")), humanise((tb or {}).get("to", "…"))
+        if ta and tb and ta.get("guard_expr") is not None and tb.get("guard_expr") is not None:
+            verdict, wit = logic.solve(logic.both(ta["guard_expr"], tb["guard_expr"]))
+            if verdict == logic.SAT and wit:
+                v["eg"] = f"For example, when {logic.example_text(wit)}, both apply."
+            elif verdict == logic.UNKNOWN:
+                v["eg"] = "The review could not work out by itself whether they can both be true, so a person or reviewer needs to read them."
+    elif f["check"] == "uncovered-case":
+        m_ = re.search(r"none applies when (.*)\.$", f["message"])
+        v["eg"] = m_.group(1) if m_ else "some values"
+        v["t_from"] = humanise(subj.split("|")[0])
     elif f["check"] == "duplicate-transition":
         a = subj.split("|")[0]
         v["t_from"] = humanise((_transition(model, mid, a) or {}).get("from", "…"))
@@ -574,7 +628,9 @@ def plain_finding(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
     if tpl is None:
         base["why"] = (GENERIC["why"] + " " + CATEGORY_WHY.get(f.get("category", ""), "")).strip()
     vals = _Safe(_values(f, model))
-    out = {k: s.format_map(vals) for k, s in base.items()}
+    out = {k: s.format_map(vals).strip() for k, s in base.items()}
+    if f["check"] == "nondeterministic-transition" and vals.get("eg"):
+        out["why"] = f"{out['why']} {vals['eg']}"  # a worked example: the values that make both conditions true
     out = {k: (v[:1].upper() + v[1:] if v else v) for k, v in out.items()}
     if f.get("suggestion") and tpl is None:
         out["todo"] = f["suggestion"]

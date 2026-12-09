@@ -1,7 +1,7 @@
 {
   "schema": "statemap.fragment/1",
   "file": "shop/fraud/rules.py",
-  "sha256": "459743442866475068fb52caed994e611eb6250fd08613b62b8d54b97e15f652",
+  "sha256": "ec5106f221ac69580fc209a132c6740fabb5d22d7c7af4f8c38ec971725577de",
   "language": "python",
   "extractor": "gold (hand-written)",
   "component": "fraud",
@@ -132,6 +132,113 @@
               "value": 0.3
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": "shop.fraud:route",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "new"
+      ],
+      "states": [
+        {
+          "id": "new",
+          "kind": "initial",
+          "label": "an order waiting to be routed",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 20
+            }
+          ]
+        },
+        {
+          "id": "manual_review",
+          "kind": "terminal",
+          "label": "sent to a person to check",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 22
+            }
+          ]
+        },
+        {
+          "id": "fast_track",
+          "kind": "terminal",
+          "label": "let through quickly",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 24
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "to_manual_review",
+          "from": "new",
+          "to": "manual_review",
+          "event": "route",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 21,
+              "end_line": 22
+            }
+          ],
+          "label": "if the order is big or from the EU",
+          "guard": "order.total > 100 or order.region == \"EU\"",
+          "guard_expr": {
+            "any": [
+              {
+                "var": "order.total",
+                "op": ">",
+                "value": 100
+              },
+              {
+                "var": "order.region",
+                "op": "==",
+                "value": "EU"
+              }
+            ]
+          }
+        },
+        {
+          "id": "to_fast_track",
+          "from": "new",
+          "to": "fast_track",
+          "event": "route",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "shop/fraud/rules.py",
+              "line": 23,
+              "end_line": 24
+            }
+          ],
+          "label": "if it is a small order from the EU",
+          "guard": "order.region == \"EU\" and order.total < 50",
+          "guard_expr": {
+            "all": [
+              {
+                "var": "order.region",
+                "op": "==",
+                "value": "EU"
+              },
+              {
+                "var": "order.total",
+                "op": "<",
+                "value": 50
+              }
+            ]
+          }
         }
       ]
     }

@@ -30,8 +30,8 @@ All components: {{COMPONENTS}}
 ## What to do
 
 Every stage and move you add gets a plain `label` (a short phrase at a 12-year-old's reading level that says
-what it means, not the code name again; a move's starts with when, if or after). Split a condition with OR into
-one move per alternative. See "Plain labels" and "Guards" in the extraction guide.
+what it means, not the code name again; a move's starts with when, if or after). Give every condition a
+`guard_expr` tree (OR, NOT and nesting included). See "Plain labels" and "Guards" in the extraction guide.
 
 1. Find the business entities and processes this component manages (orders, invoices,
    users, sign-up, sync runs). For each one not yet a workflow machine, add one, with its

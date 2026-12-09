@@ -108,7 +108,7 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
   - `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission, expectation and planned schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
-- `evals/fixtures/shop/`: a small app with 23 planted defects and 16 negative controls,
+- `evals/fixtures/shop/`: a small app with 24 planted defects and 16 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
 - `evals/fixtures/notes/`: a small UI with five planted UX gaps and controls, scored by
   `evals/run_ui_gold.sh`

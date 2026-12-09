@@ -11,6 +11,7 @@ import re
 from collections import defaultdict, deque
 from typing import Any, Callable, Iterator
 
+from . import logic
 from .model import CROSS_CHANNELS, event_key
 from .util import StatemapError, fingerprint, sev_rank
 
@@ -201,65 +202,27 @@ def _num(v: Any) -> float | None:
     return None
 
 
-def satisfiable(terms: list[dict[str, Any]]) -> bool:
-    """Could an AND of simple guard terms be true? Sound for ==, !=, in, not in and numeric bounds."""
-    by_var: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for t in terms:
-        by_var[t["var"]].append(t)
-    for ts in by_var.values():
-        eq: list[Any] = []
-        neq: list[Any] = []
-        allowed: list[list[Any]] = []
-        lo, lo_strict, hi, hi_strict = None, False, None, False
-        for t in ts:
-            op, val = t["op"], t["value"]
-            if op == "==":
-                eq.append(val)
-            elif op == "!=":
-                neq.append(val)
-            elif op == "in" and isinstance(val, list):
-                allowed.append(val)
-            elif op == "not in" and isinstance(val, list):
-                neq.extend(val)
-            elif op in ("<", "<=", ">", ">=") and _num(val) is not None:
-                n = _num(val)
-                if op in (">", ">="):
-                    if lo is None or n > lo or (n == lo and op == ">"):
-                        lo, lo_strict = n, op == ">"
-                else:
-                    if hi is None or n < hi or (n == hi and op == "<"):
-                        hi, hi_strict = n, op == "<"
-        if any(e != eq[0] for e in eq[1:]):
-            return False
-        if lo is not None and hi is not None and (lo > hi or (lo == hi and (lo_strict or hi_strict))):
-            return False
-        candidates = None
-        if eq:
-            candidates = [eq[0]]
-        for a in allowed:
-            candidates = list(a) if candidates is None else [c for c in candidates if c in a]
-        if candidates is not None:
-            def ok(c: Any) -> bool:
-                if c in neq:
-                    return False
-                n = _num(c)
-                if n is None:
-                    return lo is None and hi is None
-                if lo is not None and (n < lo or (n == lo and lo_strict)):
-                    return False
-                if hi is not None and (n > hi or (n == hi and hi_strict)):
-                    return False
-                return True
-            if not any(ok(c) for c in candidates):
-                return False
-    return True
+def satisfiable(expr: Any) -> bool:
+    """Could this condition be true? False only when it is proved impossible. `expr` is a condition tree or the old
+    flat list of comparisons (see logic.py)."""
+    return logic.satisfiable(expr)
+
+
+def guard_overlap_detail(a: dict[str, Any], b: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
+    """('definite' | 'undecided' | 'likely' | None, example). 'undecided' means the tree was too big or used a comparison
+    that cannot be decided here: it goes to a verifier, it is never read as 'no overlap'."""
+    ga, gb = a.get("guard_expr"), b.get("guard_expr")
+    if ga is not None and gb is not None:
+        verdict, wit = logic.solve(logic.both(ga, gb))
+        return {logic.SAT: "definite", logic.UNKNOWN: "undecided"}.get(verdict), wit
+    return guards_overlap(a, b), {}
 
 
 def guards_overlap(a: dict[str, Any], b: dict[str, Any]) -> str | None:
-    """'definite', 'likely' or None (cannot tell / disjoint)."""
+    """'definite', 'undecided', 'likely' or None (disjoint)."""
     ga, gb = a.get("guard_expr"), b.get("guard_expr")
     if ga is not None and gb is not None:
-        return "definite" if satisfiable(list(ga) + list(gb)) else None
+        return guard_overlap_detail(a, b)[0]
     ta, tb = (a.get("guard") or "").strip(), (b.get("guard") or "").strip()
     if not ta and not tb and ga is None and gb is None:
         return "definite"
@@ -457,7 +420,7 @@ def _nondeterministic(model):
                     pair = tuple(sorted((a["id"], b["id"])))
                     if pair in reported:
                         continue
-                    level = guards_overlap(a, b)
+                    level, example = guard_overlap_detail(a, b)
                     if not level:
                         continue
                     if a.get("sources") == b.get("sources") == ["inferred"] and level != "definite":
@@ -466,19 +429,42 @@ def _nondeterministic(model):
                     # Two moves with no guard recorded on either usually means the extractor
                     # dropped an if/else, not that the code is ambiguous.
                     unknown = not (a.get("guard") or a.get("guard_expr") or b.get("guard") or b.get("guard_expr"))
-                    sev = "low" if unknown or level == "likely" else "high"
+                    sev = "low" if unknown or level in ("likely", "undecided") else "high"
+                    how = {"definite": "overlap", "undecided": "could not be shown to be exclusive (too large or too odd to decide here), so a verifier should read them"}.get(level, "may overlap")
+                    eg = f" For example when {logic.example_text(example)}, both can happen." if example and level == "definite" else ""
                     yield finding("nondeterministic-transition", "paradox", sev,
-                                  f"In `{m['id']}`, state `{frm}` on `{evk}` can go to both `{a['to']}` and `{b['to']}`: the guards ({a.get('guard') or 'none'} / {b.get('guard') or 'none'}) {'overlap' if level == 'definite' else 'may overlap'}.",
+                                  f"In `{m['id']}`, state `{frm}` on `{evk}` can go to both `{a['to']}` and `{b['to']}`: the guards ({a.get('guard') or 'none'} / {b.get('guard') or 'none'}) {how}.{eg}",
                                   machine=m["id"], subject=f"{pair[0]}|{pair[1]}", layer=m["layer"],
                                   evidence=ev(a) + ev(b),
                                   suggestion="Make the guards mutually exclusive, or order them explicitly.")
+
+
+@check("uncovered-case", "paradox")
+def _uncovered_case(model):
+    """A completeness note: on one event, from one state, the guarded moves leave some case with no move at all."""
+    for m in machines(model, generated=False):
+        groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for frm, t in expanded(m):
+            if frm != "*":
+                groups[(frm, event_key(t.get("channel"), t["event"]))].append(t)
+        for (frm, evk), ts in groups.items():
+            if len(ts) < 2 or any(t.get("guard_expr") is None for t in ts):
+                continue  # only when every move's condition is written as a tree, so the gap can be decided
+            verdict, wit = logic.solve(logic.none_of([t["guard_expr"] for t in ts]))
+            if verdict != logic.SAT or not wit or logic.open_ended([t["guard_expr"] for t in ts], wit):
+                continue  # covered, not decidable, or only open at the far end of a number line: no note
+            eg = logic.example_text(wit)
+            yield finding("uncovered-case", "paradox", "info",
+                          f"In `{m['id']}`, state `{frm}` on `{evk}` has {len(ts)} guarded moves, but none applies when {eg}.",
+                          machine=m["id"], subject=f"{frm}|{evk}", layer=m["layer"], evidence=[e for t in ts for e in ev(t)][:4],
+                          suggestion="If something should happen in that case, add a move for it; if nothing should, say so with a self-loop or a comment.")
 
 
 @check("unsatisfiable-guard", "paradox")
 def _unsat_guard(model):
     for m in machines(model):
         for t in m["transitions"]:
-            if t.get("guard_expr") and not satisfiable(t["guard_expr"]):
+            if t.get("guard_expr") and logic.solve(t["guard_expr"])[0] == logic.UNSAT:
                 yield finding("unsatisfiable-guard", "paradox", "medium",
                               f"The guard on `{t['id']}` in `{m['id']}` ({t.get('guard') or t['guard_expr']}) can never be true, so the transition never fires.",
                               machine=m["id"], subject=t["id"], layer=m["layer"], evidence=ev(t))
@@ -995,7 +981,7 @@ def _ui_empty_state(model):
             touching = [t for t in m["transitions"] if sid in (t["to"], t["from"])]
             if any(EMPTY_GUARD.search(t.get("guard") or "") or any(
                     g.get("value") in (0, [], "", None) or _has(EMPTY_STEMS + ("count", "len", "size"), g.get("var"))
-                    for g in t.get("guard_expr") or []) for t in touching):
+                    for g in logic.leaves(t.get("guard_expr"))) for t in touching):
                 continue
             yield finding("ui-no-empty-state", "experience", "low",
                           f"`{sid}` in `{m['id']}` looks like a list or collection view, but nothing in the model shows "

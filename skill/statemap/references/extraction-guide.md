@@ -258,26 +258,30 @@ Terms used in these notes are explained once in `glossary.md`.
 
 ## Guards
 
-Copy the condition as written into `guard`. When it is an AND of simple comparisons,
-also give `guard_expr` so overlaps can be checked mechanically:
+Copy the condition as written into `guard`. For **every** condition, also give `guard_expr`, a condition
+tree, so overlaps, impossible branches and uncovered cases can be checked mechanically. A tree is:
+
+- a comparison `{"var": "order.total", "op": ">", "value": 100}`
+  (ops `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`; for `in` and `not in` the value is a list)
+- an opaque call `{"call": "is_admin(user)"}`: a function call or side effect, written in the code's
+  own words. It stands for an unknown true or false, so the rest of the tree still counts
+- `{"all": [...]}` for AND, `{"any": [...]}` for OR, `{"not": node}` for NOT, nested as deep as the
+  code is. A bare list is the old flat form and means `all`.
 
 ```json
-"guard": "order.total > 100 and order.region == 'EU'",
-"guard_expr": [
+"guard": "order.total > 100 and (order.region == 'EU' or user.is_vip()) and not order.held",
+"guard_expr": {"all": [
   {"var": "order.total", "op": ">", "value": 100},
-  {"var": "order.region", "op": "==", "value": "EU"}
-]
+  {"any": [{"var": "order.region", "op": "==", "value": "EU"}, {"call": "user.is_vip()"}]},
+  {"not": {"var": "order.held", "op": "==", "value": true}}
+]}
 ```
 
-Ops: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in` (value a list). Leave `guard_expr`
-out for function calls or side effects.
-
-**Split an OR into separate moves.** When a move's condition contains OR (`a or b`, `x == 1 || y`),
-write one move per alternative. Each keeps the same `event` and the same `to`, and gets its own `guard`
-and, where it is a plain AND of comparisons, its own `guard_expr`. Do not write one move with an OR in
-its guard: the overlap check can only compare AND lists, so an OR hides contradictions from it.
-Example: `if user.is_admin or user.owns(doc): allow` becomes two moves to `allowed`, one guarded by
-`user.is_admin == true` and one by `user.owns(doc)` (no `guard_expr`, because of the call).
+Write one move per branch of the code, not one move with an OR hidden in a string: keep an OR
+as `any` inside one `guard_expr` when the code treats it as one branch. Do not drop a part of the
+condition because it is awkward: put it in as a `call`, so the check knows it exists and treats it as
+unknown. When the tree is too large or odd to decide, the checks say "could not decide" and a verifier
+reads it; that is safe, a missing or wrong tree is not.
 
 When branches are an `if/elif`
 chain, each later branch's guard includes the negation of the earlier ones (that is what

@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import logic
 from .jsonschema_lite import validate as schema_validate
 from .util import SCHEMA_DIR, read_json, read_json_checked
 
@@ -168,6 +169,8 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
                 errors.append(f"{tw}: declared or observed transitions need evidence")
             if files is not None:
                 errors.extend(_evidence_errors(t["evidence"], files, tw))
+            if t.get("guard_expr") is not None:
+                errors.extend(f"{tw}: {e}" for e in logic.tree_errors(t["guard_expr"]))
             if t.get("label") and _restates(t["label"], t["event"], t.get("guard"), t["from"], t["to"]):
                 errors.append(f"{tw}: label {t['label']!r} only repeats the code name; say what it means in plain words")
         for s in m["states"]:

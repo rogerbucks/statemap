@@ -124,6 +124,25 @@ FRAGMENTS = {
                       guard_expr=[{"var": "risk", "op": ">=", "value": 0.3}]),
                 ],
             },
+            {
+                # Two rules whose OR hides an overlap: a flat list of comparisons cannot say "or", so only the
+                # condition tree lets the check see that EU orders under 50 match both.
+                "id": "shop.fraud:route", "layer": "code", "kind": "function",
+                "initial": ["new"],
+                "states": [S("new", "initial", E(FR, 20), label="an order waiting to be routed"),
+                           S("manual_review", "terminal", E(FR, 22), label="sent to a person to check"),
+                           S("fast_track", "terminal", E(FR, 24), label="let through quickly")],
+                "transitions": [
+                    T("to_manual_review", "new", "manual_review", "route", E(FR, 21, 22), label="if the order is big or from the EU",
+                      guard='order.total > 100 or order.region == "EU"',
+                      guard_expr={"any": [{"var": "order.total", "op": ">", "value": 100},
+                                          {"var": "order.region", "op": "==", "value": "EU"}]}),
+                    T("to_fast_track", "new", "fast_track", "route", E(FR, 23, 24), label="if it is a small order from the EU",
+                      guard='order.region == "EU" and order.total < 50',
+                      guard_expr={"all": [{"var": "order.region", "op": "==", "value": "EU"},
+                                          {"var": "order.total", "op": "<", "value": 50}]}),
+                ],
+            },
         ],
     },
     WK: {
