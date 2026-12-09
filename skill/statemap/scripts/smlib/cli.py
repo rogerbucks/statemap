@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import re
 import sys
 from collections import Counter
@@ -33,13 +34,16 @@ from .shard import (
 )
 from .util import (
     DEFAULT_CONFIG,
+    SEVERITY_ORDER,
     StatemapError,
     bundle_paths,
     fingerprint,
     load_config,
     now_iso,
     out_dir,
+    out_lock,
     read_json,
+    sev_rank,
     warn,
     write_json,
 )
@@ -247,9 +251,11 @@ def cmd_analyse(args, out: Path) -> int:
         for f in rechecks[:10]:
             print(f"  {f['id']} {f['check']}: {f['recheck']['reason']}")
     _save(out, cfg, model)
+    for what in model.get("search_cut_short", []):
+        warn(f"search cut short: {what}; a missing path here is unknown, not proven absent")
     sev = Counter(f["severity"] for f in model["findings"] if f["status"] in ("candidate", "confirmed", "uncertain"))
     print(f"{len(model['findings'])} findings (" + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) + "); open by severity: "
-          + ", ".join(f"{sev[s]} {s}" for s in ("critical", "high", "medium", "low", "info") if sev[s]))
+          + ", ".join(f"{sev[s]} {s}" for s in SEVERITY_ORDER if sev[s]))
     batches = verify_batches(model)
     if batches:
         print(f"{len(batches)} verify batch(es): `statemap brief verify 1` .. `{len(batches)}`")
@@ -299,9 +305,11 @@ def _finding_files(f: dict[str, Any]) -> set[str]:
 def _add_gaps(model: dict[str, Any], v: dict[str, Any]) -> int:
     """Keep what a verifier says the model missed, once per place in the code."""
     gaps = model.setdefault("gaps", [])
-    have = {(g.get("check", ""), g["evidence"][0]["file"], g["evidence"][0]["line"]) for g in gaps}
+    have = {(g.get("check", ""), g["evidence"][0]["file"], g["evidence"][0]["line"]) for g in gaps if g.get("evidence")}
     added = 0
     for m in v.get("missed", []):
+        if not m.get("evidence"):
+            continue  # nothing to anchor a gap to
         key = (m.get("check", ""), m["evidence"][0]["file"], m["evidence"][0]["line"])
         if key in have:
             continue
@@ -349,7 +357,6 @@ def cmd_verdicts(args, out: Path) -> int:
         gaps_added += _add_gaps(model, v)
         done.append(path)
     disagreements = 0
-    order = ["critical", "high", "medium", "low", "info"]
     for fid, fresh in new.items():
         f = index[fid]
         records = dict(f.get("verdict_records") or {})
@@ -378,7 +385,8 @@ def cmd_verdicts(args, out: Path) -> int:
         sevs = [v["severity"] for v in vs if v.get("severity") and v["verdict"] == "confirmed"]
         f.pop("verdict_severity", None)
         if sevs:
-            f["verdict_severity"] = min(sevs, key=order.index)
+            f.setdefault("found_severity", f["severity"])  # what the check said, so a lowered severity cannot skip the second opinion
+            f["verdict_severity"] = min(sevs, key=sev_rank)
             f["severity"] = f["verdict_severity"]
         f["verdict_hashes"] = {p: hashes[p] for p in sorted(_finding_files(f)) if p in hashes}
     match_gaps(model)
@@ -399,11 +407,20 @@ def cmd_fixes(args, out: Path) -> int:
     done: list[Path] = []
     applied = refused = 0
     fdir = out / "fixes"
+    here = {p.name for p in fdir.glob("*.json")} if fdir.exists() else set()
+    # Only records still waiting in fixes/ matter: one that was archived cannot be applied again.
+    applied_records = {k for k in model.get("applied_fix_records", []) if k.rsplit(":", 1)[0] in here}
     for path in sorted(fdir.glob("*.json")) if fdir.exists() else []:
         rec, err = _read_record(path)
         if err:
             warn(f"{path.name}: unreadable ({err})")
             refused += 1
+            continue
+        st = path.stat()  # the same file left in place has the same stamp; a new file of the same name does not
+        key = f"{path.name}:{fingerprint(json.dumps(rec, sort_keys=True), str(st.st_mtime_ns), str(st.st_size))}"
+        if key in applied_records:
+            # Applied on an earlier run whose move into applied/ failed: never apply it twice.
+            done.append(path)
             continue
         errors = check_fix(rec, set(index))
         if errors:
@@ -421,8 +438,12 @@ def cmd_fixes(args, out: Path) -> int:
         f["fix_rounds"] = f.get("fix_rounds", 0) + 1
         if rec["status"] == "fixed":
             move(f, "fixed")
+        elif rec["status"] == "needs_decision":
+            move(f, "needs_decision")  # the fixer says a person must decide: show it as stuck, do not re-brief it
+        applied_records.add(key)
         applied += 1
         done.append(path)
+    model["applied_fix_records"] = sorted(applied_records)
     _save_then_archive(out, cfg, model, done)
     print(f"applied {applied} fix record(s), refused {refused}. Next: the adversarial fix review "
           "(`statemap plan`), then re-run inventory, extraction of changed files, build and analyse.")
@@ -532,9 +553,8 @@ def cmd_tasks(args, out: Path) -> int:
     """Write <name>.tasks.md: the confirmed and uncertain findings as an action list."""
     cfg = load_config(out)
     model = _load(out, cfg)
-    order = ["critical", "high", "medium", "low", "info"]
     rows = [f for f in model.get("findings", []) if f.get("status") in statuses("real") + ("uncertain", "fixed")]
-    rows.sort(key=lambda f: (f["status"] not in ("needs_decision", "reopened"), order.index(f["severity"]), f["id"]))
+    rows.sort(key=lambda f: (f["status"] not in ("needs_decision", "reopened"), sev_rank(f["severity"]), f["id"]))
     paths = bundle_paths(out, cfg["name"])
     lines = [
         "---", f"bundle: {cfg['name']}", "bundle_role: tasks", "---", "",
@@ -594,7 +614,7 @@ def cmd_tasks(args, out: Path) -> int:
     if open_gaps:
         lines += ["", "## Reported as missed by verifiers", "",
                   "No check has caught these yet. The audit stage re-reads their files; until then, treat each as unverified.", ""]
-        for g in sorted(open_gaps, key=lambda g: (order.index(g.get("severity", "info")), g["id"])):
+        for g in sorted(open_gaps, key=lambda g: (sev_rank(g.get("severity", "info")), g["id"])):
             e = g["evidence"][0]
             lines.append(f"- [ ] **{g.get('severity', '?')}{' · ' + g['check'] if g.get('check') else ''}** ({g['id']}): "
                          f"{g['summary']} ({e['file']}:{e['line']}; seen while verifying {g['while_verifying']})")
@@ -987,22 +1007,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("expected")
     s.add_argument("--min-recall", type=float, default=1.0)
     args = p.parse_args(argv)
-    if not hasattr(args, "only"):
-        args.only = None
-    if not hasattr(args, "link_template"):
-        args.link_template = None
-    for flag in ("verdicts", "fixes", "reviews", "simplify", "opportunities", "planned", "second", "run_tests",
-                 "with_planned"):
-        if not hasattr(args, flag):
-            setattr(args, flag, False)
-    if not hasattr(args, "since"):
-        args.since = None
-    if not hasattr(args, "workdir"):
-        args.workdir = None
+    # Options only some subcommands define read as unset on the others.
+    for name, default in (("only", None), ("link_template", None), ("since", None), ("workdir", None),
+                          *((f, False) for f in ("verdicts", "fixes", "reviews", "simplify", "opportunities", "planned",
+                                                 "second", "run_tests", "with_planned"))):
+        if not hasattr(args, name):
+            setattr(args, name, default)
     out = out_dir(args.out)
     handler = globals()[f"cmd_{args.cmd}"]
     try:
-        return handler(args, out)
+        with out_lock(out):
+            return handler(args, out)
     except StatemapError as exc:
         print(f"statemap: {exc}", file=sys.stderr)
         return 2

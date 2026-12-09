@@ -12,7 +12,7 @@ from collections import defaultdict, deque
 from typing import Any, Callable, Iterator
 
 from .model import CROSS_CHANNELS, event_key
-from .util import StatemapError, fingerprint
+from .util import StatemapError, fingerprint, sev_rank
 
 Finding = dict[str, Any]
 CHECKS: list[tuple[str, str, Callable[[dict[str, Any]], Iterator[Finding]]]] = []
@@ -44,7 +44,7 @@ LIFECYCLE: dict[str, dict[str, Any]] = {
     "confirmed":      {"real": True, "open": True,  "shown": True,  "locked": False, "fixable": True,  "reviewable": True,  "done": False,
                        "moves": ("confirmed", "rejected", "uncertain", "fixed", "needs_decision", "resolved", "candidate")},
     "uncertain":      {"real": False, "open": True,  "shown": True,  "locked": False, "fixable": False, "reviewable": False, "done": False,
-                       "moves": ("confirmed", "rejected", "uncertain", "resolved", "candidate")},
+                       "moves": ("confirmed", "rejected", "uncertain", "candidate")},
     "rejected":       {"real": False, "open": False, "shown": False, "locked": False, "fixable": False, "reviewable": False, "done": True,
                        "moves": ("confirmed", "rejected", "uncertain", "candidate")},
     "fixed":          {"real": False, "open": False, "shown": True,  "locked": True,  "fixable": False, "reviewable": True,  "done": False,
@@ -52,7 +52,7 @@ LIFECYCLE: dict[str, dict[str, Any]] = {
     "reopened":       {"real": True, "open": True,  "shown": True,  "locked": True,  "fixable": True,  "reviewable": True,  "done": False,
                        "moves": ("fixed", "confirmed", "needs_decision", "resolved", "candidate")},
     "needs_decision": {"real": True, "open": True,  "shown": True,  "locked": True,  "fixable": False, "reviewable": False, "done": False,
-                       "moves": ("confirmed", "resolved")},
+                       "moves": ("confirmed", "resolved", "candidate")},
     "resolved":       {"real": False, "open": False, "shown": False, "locked": True,  "fixable": False, "reviewable": False, "done": True,
                        "moves": ("reopened", "resolved")},
 }
@@ -717,10 +717,20 @@ def _successors(model: dict[str, Any]) -> tuple[dict, dict]:
     return index, succ
 
 
-def _bfs_path(start, succ, index, allow: Callable[[dict], bool], goal: Callable[[dict, dict], bool], limit: int = 5000):
+def note_cut_short(model: dict[str, Any], what: str) -> None:
+    """Record that a bounded search stopped at its limit, so a missing path reads as unknown, not as none."""
+    cut = model.setdefault("search_cut_short", [])
+    if what not in cut:
+        cut.append(what)
+
+
+def _bfs_path(model, start, succ, index, allow: Callable[[dict], bool], goal: Callable[[dict, dict], bool], limit: int = 5000):
     parents = {start: None}
     queue = deque([start])
-    while queue and len(parents) < limit:
+    while queue:
+        if len(parents) >= limit:
+            note_cut_short(model, f"path search from {start[0]}#{start[1]} (limit {limit})")
+            break
         cur = queue.popleft()
         m, t = index[cur]
         if goal(m, t):
@@ -752,7 +762,10 @@ def _auth_bypass(model):
         parents: dict[tuple, tuple | None] = {(start, first): None}
         queue = deque([(start, first)])
         hit = None
-        while queue and len(parents) < 5000:
+        while queue:
+            if len(parents) >= 5000:
+                note_cut_short(model, f"auth-bypass search from {mid}#{tid} (limit 5000)")
+                break
             cur = queue.popleft()
             node, proven = cur
             mm, tt = index[node]
@@ -795,7 +808,7 @@ def _taint(model):
     for (mid, tid), (_m, t) in index.items():
         if not t.get("untrusted_input") or t.get("sanitises"):
             continue
-        path = _bfs_path((mid, tid), succ, index, allow=lambda x: not x.get("sanitises"),
+        path = _bfs_path(model, (mid, tid), succ, index, allow=lambda x: not x.get("sanitises"),
                          goal=lambda mm, tt: bool(tt.get("sink")) and not tt.get("sanitised"))
         if path:
             end_m, end_t = index[path[-1]]
@@ -897,7 +910,10 @@ def _downstream_fails(model: dict[str, Any], node: tuple[str, str], index: dict,
     own = node[0]
     queue = deque(n for n in succ.get(node, []) if n[0] != own and n in index)
     seen = set(queue)
-    while queue and len(seen) < limit:
+    while queue:
+        if len(seen) >= limit:
+            note_cut_short(model, f"downstream-failure search from {node[0]}#{node[1]} (limit {limit})")
+            break
         cur = queue.popleft()
         if index[cur][1].get("can_fail"):
             return True
@@ -1063,7 +1079,10 @@ def user_steps(model: dict[str, Any], starts: list[tuple[str, str]], goal_ref: s
                 cost[s], parent[s] = c, None
                 (dq.appendleft if c == 0 else dq.append)(s)
     done: set = set()
-    while dq and len(done) < limit:
+    while dq:
+        if len(done) >= limit:
+            note_cut_short(model, f"user-steps search to {goal_ref} (limit {limit})")
+            break
         cur = dq.popleft()
         if cur in done:
             continue
@@ -1138,6 +1157,7 @@ def _transition_evidence(model: dict[str, Any], ref: dict[str, Any]) -> list[dic
 
 def run_checks(model: dict[str, Any], only: set[str] | None = None) -> list[Finding]:
     found: dict[str, Finding] = {}
+    model["search_cut_short"] = []
     for check_id, _cat, fn in CHECKS:
         if only and check_id not in only:
             continue
@@ -1145,11 +1165,20 @@ def run_checks(model: dict[str, Any], only: set[str] | None = None) -> list[Find
             found.setdefault(f["id"], f)
     model.pop("_transition_index", None)
     model.pop("_mission_eval", None)
-    return sorted(found.values(), key=lambda f: (["critical", "high", "medium", "low", "info"].index(f["severity"]), f["check"], f["id"]))
+    return sorted(found.values(), key=lambda f: (sev_rank(f["severity"]), f["check"], f["id"]))
 
+
+VERIFIED = ("confirmed", "rejected", "uncertain", "reopened", "needs_decision")  # statuses that hold a verdict code changes can stale
 
 VERDICT_KEYS = ("status", "verdict_reason", "verifier", "verdict_evidence", "verdict_records", "verdict_hashes", "verdict_severity", "fix",
-                "fix_rejections", "fix_rounds_extra")
+                "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity")
+
+
+def _keep_fix_count(f: dict[str, Any], old: dict[str, Any]) -> None:
+    """A finding sent back to candidate keeps how many fixes were rejected, so only a person (`retry`) lifts the cap."""
+    for k in ("fix_rejections", "fix_rounds_extra", "fix_rounds"):
+        if k in old:
+            f[k] = old[k]
 
 
 def _code_changed(model: dict[str, Any], old: dict[str, Any]) -> bool:
@@ -1221,10 +1250,10 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
     previous = {f["id"]: f for f in model.get("findings", [])}
     fresh = run_checks(model, only)
     changed = delta.changed_files(model, baseline)
-    carried = {f["id"]: f for f in fresh if previous.get(f["id"], {}).get("status", "candidate") in ("confirmed", "rejected", "uncertain")}
+    carried = {f["id"]: f for f in fresh if previous.get(f["id"], {}).get("status", "candidate") in VERIFIED}
     reasons = delta.neighbour_reasons(model, list(carried.values()), changed)
     if len(reasons) > delta.MAX_NEIGHBOURS:
-        keep = sorted(reasons, key=lambda i: (["critical", "high", "medium", "low", "info"].index(carried[i]["severity"]), i))
+        keep = sorted(reasons, key=lambda i: (sev_rank(carried[i]["severity"]), i))
         reasons = {i: reasons[i] for i in keep[:delta.MAX_NEIGHBOURS]}
     for f in fresh:
         old = previous.get(f["id"])
@@ -1239,6 +1268,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
         if f["id"] in reasons:
             f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
                                      "note": "a machine this finding depends on changed; verify again"}
+            _keep_fix_count(f, old)
             f["recheck"] = {"reason": reasons[f["id"]]}
             continue
         if old.get("status") in ("fixed", "resolved") and f.get("stale"):
@@ -1248,14 +1278,18 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             continue
         if old.get("status") in ("fixed", "resolved"):
             # The finding is still there after a fix: reopen it.
-            f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "fix", "fix_rejections", "fix_rounds_extra")
-                      if k in old})
+            f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "verdict_records", "fix",
+                                          "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity") if k in old})
+            # The fix itself changed the code: judge later changes against the code as it is now.
+            now = model.get("file_hashes") or {}
+            f["verdict_hashes"] = {p: now[p] for p in (old.get("verdict_hashes") or {}) if p in now}
             f["status"] = old["status"]
             move(f, "reopened")
         elif old.get("status", "candidate") != "candidate":
-            if old.get("status") in ("confirmed", "rejected", "uncertain") and _code_changed(model, old):
+            if old.get("status") in VERIFIED and _code_changed(model, old):
                 f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
                                          "note": "the code changed since this verdict; verify again"}
+                _keep_fix_count(f, old)
                 continue
             for k in VERDICT_KEYS:
                 if k in old:
@@ -1272,8 +1306,11 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             fresh.append(old)  # its mission or simplify record could not be read: hold it as it was
         elif _source_withdrawn(model, old):
             continue  # the person dropped that capability, invariant or simplify pass: not a fix
-        elif old.get("status") in statuses("real") + ("uncertain", "fixed"):  # a candidate nobody judged just drops away
+        elif old.get("status") in statuses("real") + ("fixed",):  # only what a verifier confirmed can be resolved
             fresh.append(move(dict(old), "resolved"))
+        elif old.get("status") == "resolved":
+            fresh.append(old)  # stays on the list, so it can be reopened if the code brings it back
+        # a candidate, an uncertain or a rejected finding nobody acted on just drops away
     model["findings"] = fresh
     mission.adjust_findings(model)
     fresh = model["findings"]

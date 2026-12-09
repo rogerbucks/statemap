@@ -49,6 +49,23 @@ strongest kind any file gives a state, so one wrong `terminal` wins.
 - A file that only reads or sets a status declares it `normal`, unless the code in front of
   you shows it is final (the declaration says so, or code refuses to move it on).
 
+## Statuses that are stored, recomputed or only labels
+
+Many "statuses" are not a lifecycle that moves on: an inventory label (`new`, `ignored`,
+`unsafe-name`), a link or reference resolution (`resolved`, `unresolved`), an invariant
+that held or was violated, a landed or drift mark, a plan that is `accepted`, an
+opportunity that is `promoted`. They are written once, or worked out again on every run
+from scratch, and nothing moves them on.
+
+- Mark the final ones `kind: terminal`. A state a run only ever ends in is a resting place,
+  and `dead-end-state` and `cannot-finish` then leave it alone.
+- Mark the machine `long_lived: true` when the statuses are recomputed each run, or kept
+  in a store that other runs read, so the entity as a whole is never "finished".
+- **Count a move made without an `if`.** A status can change by direct assignment
+  (`f["status"] = "resolved"`) or by not copying the old status forward (a fresh record
+  replaces the old one). Both are transitions: record them as `observed`, with the
+  assignment or the replacing line as evidence, so the state is not seen as unreachable.
+
 ## What to look for, by layer
 
 **Workflow** (`layer: workflow`, `kind: entity|workflow|saga`)
@@ -75,7 +92,9 @@ strongest kind any file gives a state, so one wrong `terminal` wins.
   can run in parallel with itself (web handlers, queue consumers with >1 worker).
 - A loop that waits (sleep, poll, await an event) is a state of `kind: wait`; set
   `has_timeout: true` if it gives up after a deadline. Asking the person running the
-  program is not such a wait (see "Asking a person").
+  program is not such a wait (see "Asking a person"), and neither is a **synchronous call**
+  to a subagent, a child process or another function that returns before the next line
+  runs: that is one step (`can_fail: true` if it can fail), not an open-ended wait.
 
 **Architecture** (`layer: architecture`, `kind: component`)
 - Process or service lifecycles: boot, ready, degraded, draining, stopped. Only when the
@@ -108,6 +127,11 @@ conversation) is a choice, not a privilege check and not a stalled wait.
 - No `auth` on these transitions, even if the privilege order has a name such as
   `operator` or `user`. Use `auth` only where something verifies who is answering or
   limits the step to a role.
+- **The user's own request is the guard on a step the operator triggers.** When a step
+  runs because the person typed the command or asked for it ("on request", "only when the
+  user asks"), put that request in `guard` and leave it as a `cli` entry transition. It is
+  not an unguarded `ui` boundary and not a missing check: the operator is in their own trust
+  zone (see "Untrusted data").
 - A request that sits until somebody else gets to it (an approval queue, an email awaiting
   a reply) is a real wait: `kind: wait`.
 
@@ -150,7 +174,10 @@ Most false "nothing calls this" findings are calls the extractor read past.
   - an alias: `import smlib.shard as sh` then `sh.run_shard(x)` is `shard.run_shard`, never
     `sh.run_shard`
   - a dispatch table, callback or `set_defaults(func=...)`: emit it from the step that
-    dispatches
+    dispatches. A function registered in a table (a decorator such as `@check(...)` that
+    appends to `CHECKS`, a `COMMANDS = {...}` map) is called through that table: it is not
+    an orphan, so do not leave its `call` transition without a caller. Emit from the loop
+    that walks the table.
 
   The brief lists the imports in your files that point at other files in the repo.
 - **Calls inside one file count too.** If a function has its own machine or `call`

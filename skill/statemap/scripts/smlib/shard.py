@@ -25,11 +25,11 @@ from .util import (
     fragment_name,
     pass_fragment_name,
     read_json,
+    sev_rank,
     write_json,
 )
 
 SCRIPT = Path(__file__).resolve().parents[1] / "statemap.py"
-SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"]
 RISK_ORDER = ["light", "standard", "critical"]
 VERIFY_BATCH = 12
 
@@ -156,8 +156,8 @@ def _workdir(workdir: str | None, cfg: dict[str, Any], kind: str) -> str:
                             "so nothing is changed in the reviewed repo by accident")
     wd = Path(workdir).expanduser().resolve()  # follows symlinks
     repo = Path(cfg["repo"]).expanduser().resolve()
-    if wd == repo:
-        raise StatemapError(f"brief {kind}: --workdir {wd} is the reviewed repo itself. Fixes never run there: make a "
+    if wd == repo or repo in wd.parents or wd in repo.parents:
+        raise StatemapError(f"brief {kind}: --workdir {wd} is the reviewed repo itself, or inside or around it. Fixes never run there: make a "
                             f"git worktree on a new branch (`git -C {repo} worktree add <path> -b <branch>`) and pass its path")
     return str(wd)
 
@@ -184,9 +184,10 @@ def _known_machines(out: Path, limit: int = 120, components: set[str] | None = N
         for path in sorted(frag_dir.glob("*.json")):
             try:
                 frag = read_json(path)
-            except ValueError:
+                machines = [m for m in frag.get("machines", []) if isinstance(m, dict) and isinstance(m.get("id"), str)]
+            except (OSError, ValueError, AttributeError, TypeError):
                 continue
-            for m in frag.get("machines", []):
+            for m in machines:
                 seen.setdefault(m["id"], set()).update(s["id"] for s in m.get("states", []))
                 layers[m["id"]] = m.get("layer", "?")
                 comp_of.setdefault(m["id"], m.get("component") or frag.get("component", ""))
@@ -206,8 +207,11 @@ def _symbol_slice(out: Path, repo: Path, files: list[str], limit: int = 150, com
     sym_path = out / "symbols.json"
     if not sym_path.exists():
         return "(no symbol index)"
-    index = read_json(sym_path)
-    symbols = index["symbols"]
+    try:
+        index = read_json(sym_path)
+        symbols = index["symbols"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StatemapError(f"{sym_path.name} is unreadable ({exc}); re-run `statemap inventory`") from exc
     words: set[str] = set()
     for rel in files:
         try:
@@ -218,7 +222,7 @@ def _symbol_slice(out: Path, repo: Path, files: list[str], limit: int = 150, com
     own = set(files)
     comp_of: dict[str, str] = {}
     if (out / "inventory.json").exists():
-        comp_of = {f["path"]: f.get("component", "") for f in read_json(out / "inventory.json")["files"]}
+        comp_of = {f["path"]: f.get("component", "") for f in _read_inventory(out)["files"]}
     near = components or set()
     hits = [s for s in symbols if s["file"] not in own and s["name"] in words and s["kind"] != "route"]
     hits.sort(key=lambda s: (comp_of.get(s["file"]) not in near, s["file"], s["line"]))
@@ -243,17 +247,38 @@ def _symbol_slice(out: Path, repo: Path, files: list[str], limit: int = 150, com
     return "\n".join(lines) if lines else "(no symbols from other files are used here)"
 
 
+def _read_inventory(out: Path) -> dict[str, Any]:
+    try:
+        inv = read_json(out / "inventory.json")
+        inv["files"]
+        return inv
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StatemapError(f"inventory.json is unreadable ({exc}); re-run `statemap inventory`") from exc
+
+
+def _read_shards(out: Path) -> dict[str, Any]:
+    try:
+        doc = read_json(out / "shards.json")
+        doc["shards"], doc["waves"]
+        return doc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise StatemapError(f"shards.json is unreadable ({exc}); re-run `statemap shard`") from exc
+
+
 def wave_shards(out: Path, wave: str) -> list[str]:
     """Shard ids in wave W<n> (1-based), as `statemap plan` numbers them."""
-    waves = read_json(out / "shards.json")["waves"]
-    n = int(wave[1:])
+    waves = _read_shards(out)["waves"]
+    try:
+        n = int(wave[1:])
+    except ValueError:
+        raise StatemapError(f"wave must look like W1..W{len(waves)}, not {wave!r}") from None
     if not 1 <= n <= len(waves):
         raise StatemapError(f"wave must be W1..W{len(waves)}")
     return list(waves[n - 1])
 
 
 def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
-    shards = read_json(out / "shards.json")["shards"]
+    shards = _read_shards(out)["shards"]
     shard = next((s for s in shards if s["id"] == shard_id), None)
     if shard is None:
         raise StatemapError(f"no shard {shard_id}; run `statemap shard` and pick an id from shards.json")
@@ -284,10 +309,7 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
         "VALIDATE": _cmd(out) + " validate " + " ".join(
             _q(out / "fragments" / fragment_name(f["path"])) for f in shard["files"]),
     })
-    path = out / "briefs" / f"extract-{shard_id}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
+    return _write_brief(out, f"extract-{shard_id}.md", text)
 
 
 def _load_model(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -297,7 +319,19 @@ def _load_model(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     return read_json(src)
 
 
-def component_summary(model: dict[str, Any], component: str, security: bool = False) -> str:
+def evidence_line(f: dict[str, Any]) -> str:
+    """Where a finding points, as file:line pairs for a brief."""
+    evs = f.get("verdict_evidence") or f.get("evidence") or []
+    return "; ".join(f"{e['file']}:{e['line']}" for e in evs[:6]) or "(no evidence lines)"
+
+
+def first_evidence(item: dict[str, Any]) -> dict[str, Any]:
+    """The first evidence entry of a state, transition or finding, or {} when it has none."""
+    evs = item.get("evidence")
+    return evs[0] if isinstance(evs, list) and evs and isinstance(evs[0], dict) else {}
+
+
+def component_summary(model: dict[str, Any], component: str) -> str:
     """A compact text view of one component's machines, for lift and security briefs."""
     lines: list[str] = []
     for m in model["machines"]:
@@ -308,7 +342,7 @@ def component_summary(model: dict[str, Any], component: str, security: bool = Fa
         lines.append(f"Initial: {init}")
         for s in m["states"]:
             extra = [f"{k}={s[k]}" for k in ("kind", "trust", "privilege", "requires") if s.get(k)]
-            ev = s.get("evidence", [{}])[0] if s.get("evidence") else {}
+            ev = first_evidence(s)
             where = f" {ev.get('file')}:{ev.get('line')}" if ev else ""
             lines.append(f"- state `{s['id']}` {' '.join(extra)}{where}")
         for t in m["transitions"]:
@@ -317,7 +351,7 @@ def component_summary(model: dict[str, Any], component: str, security: bool = Fa
                 flags.append(f"sink={t['sink']}" + ("(sanitised)" if t.get("sanitised") else ""))
             if t.get("auth"):
                 flags.append("auth=" + "|".join(t["auth"]))
-            ev = t["evidence"][0] if t.get("evidence") else {}
+            ev = first_evidence(t)
             guard = f" [{t['guard']}]" if t.get("guard") else ""
             lines.append(
                 f"- `{t['id']}`: {t['from']} --{t.get('channel', 'internal')}:{t['event']}{guard}--> {t['to']}"
@@ -359,17 +393,14 @@ def brief_pass(out: Path, cfg: dict[str, Any], kind: str, component: str) -> Pat
         "TARGET": str(target),
         "FRAGMENT_FILE": name,
         "FILES": "\n".join(f"- `{safe_path(f)}`" for f in files) or "(none)",
-        "SUMMARY": fence(component_summary(model, component, security=(kind == "security"))),
+        "SUMMARY": fence(component_summary(model, component)),
         "COMPONENTS": ", ".join(f"`{c}`" for c in comps),
         "PRIVILEGES": " < ".join(cfg["privilege_order"]),
         "SCHEMA": str(SCHEMA_DIR / "fragment.schema.json"),
         "GUIDE": str(REFERENCES_DIR / "extraction-guide.md"),
         "VALIDATE": _cmd(out) + f" validate {_q(target)}",
     })
-    path = out / "briefs" / f"{kind}-{component}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
+    return _write_brief(out, f"{kind}-{component}.md", text)
 
 
 def pass_state(out: Path, model: dict[str, Any], kind: str, component: str) -> str:
@@ -389,7 +420,9 @@ def pass_state(out: Path, model: dict[str, Any], kind: str, component: str) -> s
 
 
 def needs_second_opinion(f: dict[str, Any]) -> bool:
-    return f["severity"] == "critical" or (f["category"] == "security" and f["severity"] == "high")
+    # The more severe of what the check said and what a verifier ruled: lowering must not skip it, raising must not either.
+    sev = min(f.get("found_severity") or f["severity"], f["severity"], key=sev_rank)
+    return sev == "critical" or (f["category"] == "security" and sev == "high")
 
 
 def verify_batches(model: dict[str, Any], second: bool = False) -> list[list[dict[str, Any]]]:
@@ -400,8 +433,13 @@ def verify_batches(model: dict[str, Any], second: bool = False) -> list[list[dic
                    and not any(k.endswith(".2") for k in (f.get("verdict_records") or {}))]
     else:
         pending = [f for f in model.get("findings", []) if f.get("status", "candidate") == "candidate"]
-    pending.sort(key=lambda f: (SEVERITY_ORDER.index(f["severity"]), f["id"]))
+    pending.sort(key=lambda f: (sev_rank(f["severity"]), f["id"]))
     return [pending[i:i + VERIFY_BATCH] for i in range(0, len(pending), VERIFY_BATCH)]
+
+
+def _check_batch(batch: int, batches: list) -> None:
+    if not 1 <= batch <= len(batches):
+        raise StatemapError(f"batch must be 1..{len(batches)}")
 
 
 def _write_brief(out: Path, name: str, text: str) -> Path:
@@ -416,8 +454,7 @@ def brief_verify(out: Path, cfg: dict[str, Any], batch: int, second: bool = Fals
     batches = verify_batches(model, second)
     if not batches:
         raise StatemapError("no candidate findings left to verify" + (" that need a second opinion" if second else ""))
-    if not 1 <= batch <= len(batches):
-        raise StatemapError(f"batch must be 1..{len(batches)}")
+    _check_batch(batch, batches)
     suffix = ".2.json" if second else ".json"
     items = []
     for f in batches[batch - 1]:
@@ -453,7 +490,7 @@ def audit_batches(out: Path, cfg: dict[str, Any]) -> list[list[dict[str, Any]]]:
     and light, so the measured recall covers every tier. Within a tier the pick is random
     but seeded by the file hashes, so the same code gives the same sample.
     """
-    inv = read_json(out / "inventory.json")
+    inv = _read_inventory(out)
     done = [f for f in extractable(inv) if fragment_state(out, f) == "done"]
     if not done:
         return []
@@ -482,8 +519,7 @@ def brief_audit(out: Path, cfg: dict[str, Any], batch: int) -> Path:
     batches = audit_batches(out, cfg)
     if not batches:
         raise StatemapError("no extracted files to audit yet")
-    if not 1 <= batch <= len(batches):
-        raise StatemapError(f"batch must be 1..{len(batches)}")
+    _check_batch(batch, batches)
     lines = [f"- `{safe_path(f['path'])}` ({f.get('risk', '?')} risk, {f['lines']} lines) · fragment "
              f"`{out / 'fragments' / fragment_name(f['path'])}`" for f in batches[batch - 1]]
     src = bundle_paths(out, cfg["name"])["source"]
@@ -518,11 +554,11 @@ def fix_batches(model: dict[str, Any]) -> list[list[dict[str, Any]]]:
     by_file: dict[str, list[dict[str, Any]]] = {}
     for f in todo:
         ev = (f.get("verdict_evidence") or f.get("evidence") or [{"file": "(none)"}])[0]
-        by_file.setdefault(ev["file"], []).append(f)
+        by_file.setdefault(ev.get("file", "(none)"), []).append(f)
     batches: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
-    for file in sorted(by_file, key=lambda k: min(SEVERITY_ORDER.index(f["severity"]) for f in by_file[k])):
-        group = sorted(by_file[file], key=lambda f: SEVERITY_ORDER.index(f["severity"]))
+    for file in sorted(by_file, key=lambda k: min(sev_rank(f["severity"]) for f in by_file[k])):
+        group = sorted(by_file[file], key=lambda f: sev_rank(f["severity"]))
         if current and len(current) + len(group) > FIX_BATCH:
             batches.append(current)
             current = []
@@ -549,7 +585,7 @@ def _review_note(f: dict[str, Any]) -> str:
 def review_batches(model: dict[str, Any]) -> list[list[dict[str, Any]]]:
     """Fixed or partial findings whose fix has not been reviewed, grouped like fix batches."""
     todo = [f for f in model.get("findings", []) if (f.get("fix") or {}).get("review") == "pending"]
-    todo.sort(key=lambda f: (SEVERITY_ORDER.index(f["severity"]), f["id"]))
+    todo.sort(key=lambda f: (sev_rank(f["severity"]), f["id"]))
     return [todo[i:i + FIX_BATCH] for i in range(0, len(todo), FIX_BATCH)]
 
 
@@ -564,13 +600,11 @@ def brief_review(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None
     batches = review_batches(model)
     if not batches:
         raise StatemapError("no fixes waiting for review: apply fix records first (`statemap fixes`)")
-    if not 1 <= batch <= len(batches):
-        raise StatemapError(f"batch must be 1..{len(batches)}")
+    _check_batch(batch, batches)
     items = []
     for f in batches[batch - 1]:
         fx = f["fix"]
-        evs = f.get("verdict_evidence") or f.get("evidence") or []
-        ev = "; ".join(f"{e['file']}:{e['line']}" for e in evs[:6]) or "(no evidence lines)"
+        ev = evidence_line(f)
         tests = fx.get("tests") or {}
         items.append(
             f"### {f['id']} · {f['check']} · {f['severity']}\n- Problem: {f['message']}\n"
@@ -598,12 +632,10 @@ def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, r
     batches = fix_batches(model)
     if not batches:
         raise StatemapError("no confirmed findings to fix: verify first (`statemap verdicts`)")
-    if not 1 <= batch <= len(batches):
-        raise StatemapError(f"batch must be 1..{len(batches)}")
+    _check_batch(batch, batches)
     items = []
     for f in batches[batch - 1]:
-        evs = f.get("verdict_evidence") or f.get("evidence") or []
-        ev = "; ".join(f"{e['file']}:{e['line']}" for e in evs[:6]) or "(no evidence lines)"
+        ev = evidence_line(f)
         items.append(
             f"### {f['id']} · {f['check']} · {f['severity']}\n- Problem: {f['message']}\n"
             f"- Verifier: {f.get('verdict_reason', '-')}\n- Suggested fix: {f.get('suggestion', '-')}\n"
@@ -629,7 +661,7 @@ def brief_fix(out: Path, cfg: dict[str, Any], batch: int, workdir: str | None, r
 
 def _tests_for(out: Path, repo: Path, files: list[str], limit: int = 40) -> list[str]:
     """Test files that belong to the component or name one of its modules."""
-    inv = read_json(out / "inventory.json")["files"] if (out / "inventory.json").exists() else []
+    inv = _read_inventory(out)["files"] if (out / "inventory.json").exists() else []
     own = set(files)
     stems = {Path(f).stem for f in files if Path(f).stem not in ("__init__", "index", "main", "mod")}
     found = []
@@ -687,7 +719,9 @@ def mission_summary(out: Path) -> str:
         return "(no mission accepted for this review: judge by the code and the finding alone)"
     try:
         ms = read_json(path)
-    except ValueError:
+        if not isinstance(ms, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError):
         return "(mission.json could not be read)"
     lines = [f"- Outcome: {ms.get('outcome', {}).get('text', '-')}", f"- Intent: {ms.get('intent', {}).get('text', '-')}"]
     if ms.get("decision_order"):
@@ -717,8 +751,12 @@ def brief_mission(out: Path, cfg: dict[str, Any], kind: str) -> Path:
     """Brief for the mission deriver (drafts mission.proposed.json from the repo) or the
     binder (drafts expectations.proposed.json against the model's ids)."""
     from .mission import digest
+    if kind not in ("derive", "bind"):
+        raise StatemapError(f"brief mission: kind must be derive or bind, not {kind!r}")
     model = _load_model(out, cfg)
-    inv = read_json(out / "inventory.json") if (out / "inventory.json").exists() else None
+    if kind == "bind" and not (out / "mission.json").exists():
+        raise StatemapError("no accepted mission: write mission.json, or derive one and `statemap mission accept`")
+    inv = _read_inventory(out) if (out / "inventory.json").exists() else None
     dig = out / "mission-digest.md"
     dig.write_text(digest(model, inv), encoding="utf-8")
     values = {
@@ -730,8 +768,6 @@ def brief_mission(out: Path, cfg: dict[str, Any], kind: str) -> Path:
         "MACHINES": _cmd(out) + " machines",
     }
     if kind == "bind":
-        if not (out / "mission.json").exists():
-            raise StatemapError("no accepted mission: write mission.json, or derive one and `statemap mission accept`")
         values["MISSION"] = str(out / "mission.json")
     return _write_brief(out, f"mission-{kind}.md", _fill(_template(f"mission-{kind}"), values))
 
@@ -777,7 +813,7 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     shards_path = out / "shards.json"
     if shards_path.exists():
-        data = read_json(shards_path)
+        data = _read_shards(out)
         pending = {s["id"]: s for s in data["shards"]
                    if any(fragment_state(out, {"path": f["path"], "sha256": f["sha256"]}) != "done" for f in s["files"])}
         for n, wave in enumerate(data["waves"], start=1):
@@ -792,7 +828,7 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
             lines.append(f"audit: {n} batch(es) on {m['audit']}  ({S} brief audit <n>)")
     if src.exists():
         model = read_json(src)
-        risk = {f["path"]: f.get("risk", "standard") for f in read_json(out / "inventory.json")["files"]}
+        risk = {f["path"]: f.get("risk", "standard") for f in _read_inventory(out)["files"]}
         names = [c for c in model.get("components", {}) if model["components"][c].get("machines")]
         comps = {c: {"security_model": m["security_critical"] if any(
             risk.get(f) == "critical" for f in model["components"][c].get("files", [])) else m["security"]} for c in names}
@@ -859,7 +895,7 @@ def _cost_line(out: Path, lines: list[str], shards: dict[str, Any] | None) -> st
         return None
     todo = [f for s in shards["shards"] for f in s["files"]
             if fragment_state(out, {"path": f["path"], "sha256": f["sha256"]}) != "done"]
-    kept = len(extractable(read_json(out / "inventory.json"))) - len(todo)
+    kept = len(extractable(_read_inventory(out))) - len(todo)
     return (f"re-run cost: {len(todo)} file(s) to extract (~{sum(f['tokens'] for f in todo)} tokens), {kept} reused"
             + (f"; scoped to changes since {shards['scope']['since']}" if shards.get("scope") else ""))
 

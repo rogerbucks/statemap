@@ -58,6 +58,9 @@ def load(out: Path) -> tuple[list[dict[str, Any]], list[str]]:
             continue
         used: dict[str, int] = {}
         for o in rec["opportunities"]:
+            if not o.get("evidence"):
+                warn(f"{OPP_DIR}/{path.name}: an opportunity with no evidence is skipped")
+                continue
             key = f"{o['kind']}:{o['evidence'][0].get('file')}:{o['evidence'][0].get('line', 0)}"
             used[key] = used.get(key, 0) + 1
             opps.append(dict(o, id=opp_id(rec["component"], o["kind"], o["evidence"][0], used[key]),

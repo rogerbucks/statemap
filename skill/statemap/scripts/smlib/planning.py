@@ -49,11 +49,11 @@ from .checks import (
     states_of,
 )
 from .model import build_events, event_key, lift_architecture
-from .util import SCHEMA_DIR, StatemapError, bundle_paths, now_iso, read_json, warn, write_json
+from .util import SCHEMA_DIR, SEVERITY_ORDER, StatemapError, bundle_paths, now_iso, read_json, sev_rank, warn, write_json
 
 PLANNED_DIR = "planned"
 CONFIDENCE = ("high", "medium", "low")
-SEVERITIES = ["critical", "high", "medium", "low", "info"]
+SEVERITIES = SEVERITY_ORDER
 ID = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 # What a copy of the model needs for the checks to run on it; findings and verdicts stay behind.
 BASE_KEYS = ("schema", "bundle", "repo", "privilege_order", "experience_settings", "coverage", "file_hashes",
@@ -826,7 +826,7 @@ def evaluate_plan(plan: dict[str, Any], model: dict[str, Any], reached: dict[tup
         "summary": plan.get("summary", ""), "status": plan.get("status", "proposed"), "accepted": plan.get("accepted"),
         "confidence": max((e["confidence"] for e in layout["elements"]), key=CONFIDENCE.index, default="high"),
         "milestones": milestones, "elements": elements, "counts": counts,
-        "design_findings": sorted(design.values(), key=lambda f: (SEVERITIES.index(f["severity"]), f["id"])),
+        "design_findings": sorted(design.values(), key=lambda f: (sev_rank(f["severity"]), f["id"])),
         "questions": plan.get("questions", []),
     }
 

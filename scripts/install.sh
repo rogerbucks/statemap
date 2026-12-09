@@ -39,8 +39,14 @@ if [ -e "$DEST" ]; then
   mv "$DEST" "$OLD/statemap"
 fi
 if ! mv "$STAGE" "$DEST"; then
-  [ -n "$OLD" ] && mv "$OLD/statemap" "$DEST" && rmdir "$OLD"
-  echo "install: could not move the new copy into place; the previous install is unchanged" >&2
+  if [ -z "$OLD" ]; then
+    echo "install: could not move the new copy into place; nothing was installed" >&2
+  elif mv "$OLD/statemap" "$DEST"; then
+    rmdir "$OLD" 2>/dev/null || true
+    echo "install: could not move the new copy into place; the previous install is unchanged" >&2
+  else
+    echo "install: could not move the new copy into place, and the previous install could not be put back: it is in $OLD/statemap" >&2
+  fi
   exit 1
 fi
 trap - EXIT
