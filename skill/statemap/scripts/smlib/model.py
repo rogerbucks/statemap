@@ -24,7 +24,7 @@ STATE_FIELDS = {"label", "declared", "trust", "privilege", "requires", "has_time
 TRANSITION_FIELDS = {
     "guard", "guard_expr", "auth", "action", "emits", "entry", "can_fail", "failure_to", "retries",
     "idempotent", "writes", "locked", "concurrent", "untrusted_input", "sink", "sanitised",
-    "sanitises", "crosses_boundary", "channel", "confidence", "propagates",
+    "sanitises", "crosses_boundary", "channel", "confidence", "propagates", "registered",
 }
 
 
@@ -107,7 +107,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
             if frag["file"] not in cur["files"]:
                 cur["files"].append(frag["file"])
             # The machine belongs to the component that declares it, else the one that touches it most.
-            declared = sum(1 for t in m["transitions"] if t["source"] == "declared")
+            declared = sum(1 for t in m["transitions"] if t["source"] in ("declared", "both"))
             cur["_votes"][m.get("component") or comp] += 1 + 2 * declared + len(m["transitions"])
             cur["evidence"] = _merge_evidence(cur["evidence"], m.get("evidence", []))
             for init in m.get("initial", []):
@@ -134,17 +134,19 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
                 tid = transition_id(t)
                 old = cur["transitions"].get(tid)
                 if old is None:
-                    nt = dict(t, id=tid, sources=[t["source"]])
+                    nt = dict(t, id=tid, sources=_sources_of(t))
                     nt.pop("source", None)
                     cur["transitions"][tid] = nt
                     continue
-                if t["source"] == "observed" and "observed" not in old["sources"]:
+                t_sources = _sources_of(t)
+                if "observed" in t_sources and "observed" not in old["sources"]:
                     # The code's own event name and channel win over a declaration's label.
                     old["event"] = t["event"]
                     if t.get("channel"):
                         old["channel"] = t["channel"]
-                if t["source"] not in old["sources"]:
-                    old["sources"].append(t["source"])
+                for src in t_sources:
+                    if src not in old["sources"]:
+                        old["sources"].append(src)
                 _merge_transition(old, t, m["id"], tid, frag["file"], problems)
         for link in frag.get("links", []):
             links.append(dict(link, file=frag["file"]))
@@ -179,7 +181,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
 
 # When two files describe one transition differently, keep the riskier reading so a check
 # is never silenced by whichever file happened to be merged last.
-RISK_TRUE_WINS = ("can_fail", "retries", "concurrent", "untrusted_input", "crosses_boundary", "entry")
+RISK_TRUE_WINS = ("can_fail", "retries", "concurrent", "untrusted_input", "crosses_boundary", "entry", "registered")
 SAFE_FALSE_WINS = ("idempotent", "locked", "sanitised", "sanitises", "propagates")
 UNION_FIELDS = ("writes",)
 
@@ -251,7 +253,8 @@ def build_events(machines: list[dict[str, Any]]) -> dict[str, dict[str, list]]:
             ch = t.get("channel", "internal")
             if ch != "internal":
                 events[event_key(ch, t["event"])]["consumers"].append(
-                    {"machine": m["id"], "transition": t["id"], "component": m["component"], "entry": bool(t.get("entry"))})
+                    {"machine": m["id"], "transition": t["id"], "component": m["component"],
+                     "entry": bool(t.get("entry")), "registered": bool(t.get("registered"))})
     return {k: events[k] for k in sorted(events)}
 
 
@@ -333,6 +336,11 @@ def resolve_refs(model: dict[str, Any], out: Path) -> list[dict[str, Any]]:
             continue
         unresolved.append(ref)
     return unresolved
+
+
+def _sources_of(t: dict[str, Any]) -> list[str]:
+    """A transition's source as a list. `both` is a move one file declares (a table, an enum) and also makes."""
+    return ["declared", "observed"] if t["source"] == "both" else [t["source"]]
 
 
 def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:

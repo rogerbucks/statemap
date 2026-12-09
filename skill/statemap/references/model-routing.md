@@ -13,7 +13,29 @@ statemap names tiers, not models, so the skill works with any vendor. `config.js
 | `fast` | Haiku | short, simple, low-risk reading |
 | `mid` | Sonnet | careful reading and writing at volume |
 | `strong` | Opus | judgement, synthesis across files, adversarial review |
-| `deepest` | Fable. If it is not available, use `strong` (Opus) at high effort, for every `deepest` job alike | the costliest calls: security of auth and payment code, second opinions on critical findings, the opportunities pass |
+| `deepest` | Fable. If it is not available, see "When `deepest` is not available" below | exactly four jobs, listed under "When `deepest` is used" |
+
+### When `deepest` is used
+
+One rule: `deepest` is for a job where a wrong call is costly and nothing later recovers it. In the
+config these are the four `deepest` entries and no others:
+
+- `security_critical`: the security pass on components with critical files
+- `verify_second`: the independent second verifier on critical findings and high security findings
+- `review_critical`: the fix review of critical or security fixes
+- `opportunities`: the opportunities pass (5d)
+
+Every other job uses `fast`, `mid` or `strong`, as the job table says. SKILL.md and the job table
+repeat this list; if the config changes, change all three.
+
+### When `deepest` is not available
+
+- **Every `deepest` job except the second verifier** runs on `strong` (Opus) at high effort.
+- **The second verifier must stay independent of the first**, which already ran on `strong`. The same
+  tier on the same brief is not a second opinion, it is a rerun. So the second verifier runs in a
+  fresh subagent that never saw the first ruling, at high effort, **and** its brief is the `--second`
+  one, which tells it to try to refute the claim before it confirms it. If a different model of the
+  `strong` tier or a different vendor's model is available, use that instead.
 
 The orchestrating session (the one following SKILL.md) should be `strong`: it decides
 scope, reads subagent reports, retries failures and writes the summary.
@@ -36,9 +58,9 @@ scope, reads subagent reports, retries failures and writes the summary.
 | 5d | **opportunities** pass per component (the diverge lane) | `deepest` | Proposing what a product could become, from its model, its mission's experience block and its confirmed findings, is the most open-ended judgement in the review. A weaker model either repeats the findings or offers generic advice ("add onboarding"). Few jobs, optional, and none of their output becomes work until a person promotes it, so the cost is bounded and spent where taste matters. |
 | 5e | **plan** a feature or **work back** to an unmet capability (planned fragments) | `strong` | Designing the missing hops from a real anchor to a goal, under the mission's invariants and experience, is judgement across the model. The scripts find the anchors, order the milestones, run the checks and work out confidence, so the model only designs; a weaker one drafts hops that do not fit the code's routes and auth. One job per capability, and a person accepts each plan. |
 | 6b | **verify** every candidate finding | `strong` | Adversarial reading against the code. Rejecting false positives well is what makes the report trustworthy. |
-| 6b | **second verify**: critical findings and high security findings | `deepest`, independently | Two independent rulings; if they disagree the finding becomes `uncertain` for a person to settle. Catches both a false alarm and a wrongly dismissed real one on the findings that matter most. |
+| 6b | **second verify**: critical findings and high security findings | `deepest`, independently (see "When `deepest` is not available") | Two independent rulings; if they disagree the finding becomes `uncertain` for a person to settle. Catches both a false alarm and a wrongly dismissed real one on the findings that matter most. |
 | 6c | **audit again** on files where verifiers saw a missed defect | `strong` | Verifiers notice real defects while reading around a finding. Feeding those back to a re-read fixes the miss in the model, so it is checked and verified like any other finding. |
-| 8b | **adversarial fix review**: does the fix remove the defect, and is the code more fragile? | `strong`; `deepest` for critical or security fixes | Fixers are on the cheaper tier and grade their own work. A hostile, read-only reviewer on a stronger tier catches fixes that patch one path, hide the symptom or add brittle special cases, before the re-run. A rejected fix goes back with reasons. |
+| 8b | **adversarial fix review**: does the fix remove the defect, and is the code more fragile? | `strong`; `deepest` for critical or security fixes (`review_critical`) | Fixers are on the cheaper tier and grade their own work. A hostile, read-only reviewer on a stronger tier catches fixes that patch one path, hide the symptom or add brittle special cases, before the re-run. A rejected fix goes back with reasons. |
 | 8 | **fix** confirmed findings | `mid`; `strong` for critical, security or paradox findings | Most fixes are small and local. Security fixes and contradictions between layers need judgement about intent, so they get the stronger tier. |
 
 ## Why not one model for everything

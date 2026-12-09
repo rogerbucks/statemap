@@ -302,20 +302,78 @@ def _finding_files(f: dict[str, Any]) -> set[str]:
     return {e["file"] for e in (f.get("evidence") or []) + (f.get("verdict_evidence") or []) if e.get("file")}
 
 
+GAP_TEXT_SIMILAR = 0.3  # share of words in common (stopwords left out) for two gaps on the same lines to be one defect
+GAP_STOPWORDS = frozenset("""the and that this with from for are was not but its into when then than also only any
+    does did has have had can may will would should could which what where who whom there their them they been being
+    one two each both every all some such more most other same just here these those about after before because
+    while still even over under again further once their his her you your""".split())
+
+
+def _gap_words(g: dict[str, Any]) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9_]{4,}", str(g.get("summary", "")).lower()) if w not in GAP_STOPWORDS}
+
+
+def _gap_ranges(g: dict[str, Any]) -> list[tuple[str, int, int]]:
+    out = []
+    for e in g.get("evidence") or []:
+        try:
+            line = int(e["line"])
+            out.append((e["file"], line, int(e.get("end_line") or line)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _same_gap(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Two verifiers describing one defect: lines of the same file overlap and the texts share their content words.
+
+    Neither alone is enough: two defects can sit in one function, and two misses in one file can be worded from a
+    template. A gap someone dismissed only absorbs a report anchored at the very same first line, so a new defect
+    that happens to read alike is never lost to an old dismissal. Verifiers name the same defect with different
+    checks, so the check is not compared.
+    """
+    ra, rb = _gap_ranges(a), _gap_ranges(b)
+    if not ra or not rb:
+        return False
+    wa, wb = _gap_words(a), _gap_words(b)
+    if not wa or not wb or len(wa & wb) / len(wa | wb) < GAP_TEXT_SIMILAR:
+        return False
+    if a.get("status") == "dismissed" and ra[0][:2] != rb[0][:2]:
+        return False
+    return any(x[0] == y[0] and x[1] <= y[2] and y[1] <= x[2] for x in ra for y in rb)
+
+
 def _add_gaps(model: dict[str, Any], v: dict[str, Any]) -> int:
-    """Keep what a verifier says the model missed, once per place in the code."""
+    """Keep what a verifier says the model missed, once per defect.
+
+    A report that matches a gap already kept (the same code and a similar text) is folded into it: the gap keeps one
+    entry, with every reporter and every finding that surfaced it listed.
+    """
     gaps = model.setdefault("gaps", [])
-    have = {(g.get("check", ""), g["evidence"][0]["file"], g["evidence"][0]["line"]) for g in gaps if g.get("evidence")}
     added = 0
+    who = v.get("verifier", "?")
     for m in v.get("missed", []):
         if not m.get("evidence"):
             continue  # nothing to anchor a gap to
-        key = (m.get("check", ""), m["evidence"][0]["file"], m["evidence"][0]["line"])
-        if key in have:
+        dup = next((g for g in gaps if _same_gap(g, m)), None)
+        if dup is not None:
+            if who != dup.get("reported_by") and who not in dup.setdefault("also_reported_by", []):
+                dup["also_reported_by"].append(who)
+            if v["finding"] != dup.get("while_verifying") and v["finding"] not in dup.setdefault("also_while_verifying", []):
+                dup["also_while_verifying"].append(v["finding"])
+            # The most severe report wins; the anchor (first evidence) stays, so the gap keeps its id and its match.
+            if sev_rank(m.get("severity", "info")) < sev_rank(dup.get("severity", "info")):
+                dup["severity"] = m["severity"]
+            # Other reporters' lines are kept beside the anchor, not in it: widening the anchor would let later
+            # reports match it too easily.
+            known = {(e["file"], e["line"], e.get("end_line")) for e in dup["evidence"] + dup.get("also_evidence", [])}
+            extra = [e for e in m["evidence"] if (e["file"], e["line"], e.get("end_line")) not in known]
+            if extra:
+                dup.setdefault("also_evidence", []).extend(extra)
             continue
-        have.add(key)
+        key = (m.get("check", ""), m["evidence"][0]["file"], m["evidence"][0]["line"])
         gaps.append(dict(m, id="G-" + fingerprint("gap", *map(str, key))[2:], status="open",
-                         reported_by=v.get("verifier", "?"), while_verifying=v["finding"]))
+                         reported_by=who, while_verifying=v["finding"]))
         added += 1
     return added
 

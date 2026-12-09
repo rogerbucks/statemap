@@ -15,14 +15,14 @@ refused.
 
 | Status | Meaning | Moves to (and what moves it) |
 |---|---|---|
-| `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict) |
-| `confirmed` | a verifier agrees it is real | `fixed` (a fix record), `needs_decision` (the fix cap), `uncertain` or `rejected` (a later verdict), `resolved` (the code no longer has it), `candidate` (the code it rests on changed) |
-| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `resolved`, `candidate` |
-| `rejected` | a verifier says it is a false positive | `confirmed`, `uncertain` (a later verdict), `candidate` (the code changed) |
+| `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict). If the check stops finding it, it is removed from the list |
+| `confirmed` | a verifier agrees it is real. With a partial fix recorded and waiting for review it stays `confirmed` (`fix.review` is `pending`); a fix recorded as `needs_decision` moves it to `needs_decision` | `fixed` (a fix record), `needs_decision` (the fix cap, or a fixer record), `uncertain` or `rejected` (a later verdict), `resolved` (the code no longer has it), `candidate` (the code it rests on changed) |
+| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `candidate` (the code changed). If it disappears it is removed from the list and never marked fixed or gone: nobody confirmed it |
+| `rejected` | a verifier says it is a false positive | `confirmed`, `uncertain` (a later verdict), `candidate` (the code changed). If it disappears it is removed |
 | `fixed` | a fix record was applied and waits for a re-run, and for its fix review while `fix.review` is `pending` | `resolved` (a re-run shows it gone), `reopened` (a re-run shows it still there), `confirmed` (the review rejected the fix), `needs_decision` (the review rejected it for the third time) |
-| `reopened` | a fix was applied and the finding is still there | `fixed`, `confirmed` (the review rejected the fix), `needs_decision`, `resolved` |
-| `needs_decision` | the fix was rejected three times: no further fix is briefed | `confirmed` (`S retry <id>`, one more round) or `resolved` |
-| `resolved` | gone from the code since the last run | `reopened` (it came back) |
+| `reopened` | a fix was applied (or it was resolved) and the finding is still there or back | `fixed`, `confirmed` (the review rejected the fix), `needs_decision`, `resolved`, `candidate` (the code changed: verify again) |
+| `needs_decision` | the fix was rejected three times, or a fixer said a person must decide: no further fix is briefed | `confirmed` (`S retry <id>`, one more round), `resolved`, `candidate` (the code changed) |
+| `resolved` | a confirmed or fixed finding gone from the code since the last run; stays on the list | `reopened` (it came back) |
 
 A finding with no status is `candidate`. Verdicts are not applied to `fixed`, `reopened`,
 `needs_decision` or `resolved` findings: the fix loop owns them. Only `confirmed` and

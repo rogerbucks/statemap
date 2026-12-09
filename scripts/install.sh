@@ -17,7 +17,10 @@ mkdir -p "$DEST_DIR"
 # Build the new copy beside the old one and swap it in at the end, so a failure part-way
 # never leaves a half-installed folder that the next run would refuse to replace.
 STAGE=$(mktemp -d "$DEST_DIR/.statemap-install.XXXXXX")
-trap 'chmod -R u+w "$STAGE" 2>/dev/null; rm -rf "$STAGE"' EXIT
+OLD=""
+# On any exit path the stage goes, and so does the aside folder if nothing was moved into it
+# (rmdir only removes an empty folder, so a previous install parked there is never deleted).
+trap 'chmod -R u+w "$STAGE" 2>/dev/null; rm -rf "$STAGE"; if [ -n "$OLD" ]; then rmdir "$OLD" 2>/dev/null || true; fi' EXIT
 cp -R "$SRC/." "$STAGE/"
 find "$STAGE" -name __pycache__ -type d -prune -exec rm -r {} +
 COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo "uncommitted")
@@ -32,7 +35,6 @@ chmod u+w "$STAGE"
 
 # Move the old copy aside, put the new one in place, and only then delete the old one, so a
 # failed move leaves the previous install working rather than nothing.
-OLD=""
 if [ -e "$DEST" ]; then
   OLD=$(mktemp -d "$DEST_DIR/.statemap-old.XXXXXX")
   chmod u+w "$DEST"

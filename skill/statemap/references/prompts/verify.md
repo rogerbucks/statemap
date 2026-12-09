@@ -26,7 +26,7 @@ The verdict schema: `{{SCHEMA}}`
 
 `{{REPO}}`
 
-## Findings
+{{SECOND_NOTE}}## Findings
 
 {{FINDINGS}}
 

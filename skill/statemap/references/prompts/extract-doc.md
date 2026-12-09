@@ -49,7 +49,9 @@ is a finding, not something to fill in.
 
 ## When you have written all fragments
 
-Run:
+Check: a document that only describes code (a command, a file, a lifecycle table) has no
+transition that consumes what the code consumes, and prose like "a gap closes" is not a
+`terminal` state (the document guide explains both). Then run:
 
 ```
 {{VALIDATE}}

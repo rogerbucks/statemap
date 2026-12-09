@@ -401,6 +401,22 @@ class SmallFixes(TempDirs):
         self.assertTrue((dest / "statemap" / "GENERATED.md").exists())
         self.assertEqual(sorted(p.name for p in dest.iterdir()), ["statemap"])
 
+    def test_install_leaves_no_aside_folder_when_moving_the_old_copy_fails(self):
+        dest = self.out / "skills-fail"
+        install = str(ROOT / "scripts" / "install.sh")
+        res = subprocess.run(["sh", install, str(dest)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        fake = self.out / "fakebin"
+        fake.mkdir()
+        real_mv = shutil.which("mv")
+        (fake / "mv").write_text(f'#!/bin/sh\ncase "$2" in */.statemap-old.*) exit 1;; esac\nexec {real_mv} "$@"\n')
+        (fake / "mv").chmod(0o755)
+        env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
+        res = subprocess.run(["sh", install, str(dest)], capture_output=True, text=True, timeout=120, env=env)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["statemap"])  # no stage, no empty aside folder
+        self.assertTrue((dest / "statemap" / "GENERATED.md").exists())  # the old install is untouched
+
 
 if __name__ == "__main__":
     unittest.main()
