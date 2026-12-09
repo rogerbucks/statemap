@@ -442,6 +442,10 @@ def cmd_verdicts(args, out: Path) -> int:
             said = [v[src] for v in vs if v.get(src) and len(rulings) == 1]
             if said:
                 f[key] = " ".join(dict.fromkeys(said))
+        notes = [n for v in vs for n in v.get("label_notes", [])]  # a label that does not match the code: noted, never rejected
+        f.pop("verdict_label_notes", None)
+        if notes:
+            f["verdict_label_notes"] = notes
         evs = [e for v in vs for e in v.get("evidence", [])]
         if evs:
             f["verdict_evidence"] = evs

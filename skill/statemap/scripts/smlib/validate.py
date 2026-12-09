@@ -98,6 +98,18 @@ def _evidence_errors(evs: list[dict], files: dict[str, dict], where: str) -> lis
     return errors
 
 
+def _squash(text: str) -> str:
+    """Letters and digits only, lower case, and none of the little words a label adds: `when the build happens` -> `build`."""
+    words = re.findall(r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(text)).lower())
+    return "".join(w for w in words if w not in {"when", "if", "the", "a", "an", "is", "it", "happens", "has", "been", "after", "then", "to"})
+
+
+def _restates(label: str, *names: Any) -> bool:
+    """True when a plain label only says the code name again (any case, spaces or underscores)."""
+    mine = _squash(label)
+    return bool(mine) and any(n and _squash(n) == mine for n in names)
+
+
 def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[list[str], list[str]]:
     """Return (errors, warnings) for one fragment. files maps path -> inventory entry."""
     errors = schema_validate(frag, _schema("fragment"))
@@ -156,6 +168,16 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
                 errors.append(f"{tw}: declared or observed transitions need evidence")
             if files is not None:
                 errors.extend(_evidence_errors(t["evidence"], files, tw))
+            if t.get("label") and _restates(t["label"], t["event"], t.get("guard"), t["from"], t["to"]):
+                errors.append(f"{tw}: label {t['label']!r} only repeats the code name; say what it means in plain words")
+        for s in m["states"]:
+            if s.get("label") and _restates(s["label"], s["id"]):
+                errors.append(f"{where} state {s['id']}: label {s['label']!r} only repeats the code name; say what it means in plain words")
+        unlabelled_s = sum(1 for s in m["states"] if not s.get("label"))
+        unlabelled_t = sum(1 for t in m["transitions"] if not t.get("label"))
+        if unlabelled_s or unlabelled_t:
+            warnings.append(f"{where}: {unlabelled_s} stage(s) and {unlabelled_t} move(s) have no plain `label`; "
+                            "the report words them automatically and marks them as auto-worded")
         if files is not None:
             for s in m["states"]:
                 errors.extend(_evidence_errors(s.get("evidence", []), files, f"{where} state {s['id']}"))

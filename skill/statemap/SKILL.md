@@ -353,6 +353,14 @@ own capability.
   step at a time, with play, pause and step controls; it moves only when asked, and with
   `prefers-reduced-motion` it shows the same path as a static highlight with numbered steps.
   A sticky contents list works without the script.
+- **Plain labels and "Check this".** Extractors give every stage and move a plain `label`; the report
+  builds its sentences from them and keeps the code name in small print. A stage or move without one is
+  worded from its code name and marked "auto-worded" (`validate` only warns). A condition with OR is
+  split into one move per alternative, and a move's conditions show as a list ("All of these must be
+  true"). Beside every move, "Check this" shows the evidence line and a link to the code; with scripting
+  on, a "looks right / looks wrong" tick is saved in this browser only and never sent anywhere.
+  Audits and verifiers note a label that does not match the code (`label_notes`); it shows against
+  the machine and never rejects the label.
 - **Show the report; do not just name a file.** After `S finish`, open the report with whatever
   viewer the host has (a browser pane, a render panel, an artifact viewer), and give a short
   inline summary if the host can render one: the counts, the top problems in plain words, and a

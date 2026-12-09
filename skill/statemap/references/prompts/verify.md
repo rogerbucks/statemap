@@ -77,6 +77,12 @@ wrong and `impact` what happens if it is left. For `rejected`, `plain` says why 
 command takes one lock for the whole folder first, so two writes cannot overlap") and `impact` is left out.
 For `uncertain`, `plain` says what is not known. `reason` stays the technical ruling, shown below, smaller.
 
+While you read the code, also read the plain `label` of every stage and move your finding touches. If one
+does not match what the code does, add it to the verdict's optional `label_notes`:
+`[{"target": "machine#transition-id" or "machine@state-id", "note": "The label says X; the code does Y."}]`.
+This only notes it against the machine in the report. It never changes your ruling and is never a reason to
+reject the finding.
+
 When all verdicts are written, run:
 
 ```

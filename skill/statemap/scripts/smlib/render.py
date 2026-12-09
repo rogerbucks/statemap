@@ -321,14 +321,50 @@ def paths_list(m: dict[str, Any], ctx: Ctx) -> str:
             tags.append("can fail")
         if sev:
             tags.append(f"▲ open {sev} problem")
+        auto = plain.move_auto(t) or plain.state_auto(sts.get(t["from"], t["from"])) or plain.state_auto(sts.get(t["to"], t["to"]))
+        if auto:
+            tags.append("auto-worded from the code names")
         note = f' <span class="muted">({esc("; ".join(tags))})</span>' if tags else ""
-        guard = f'<br><span class="muted">Written in the code as <code>{esc(t["guard"])}</code></span>' if t.get("guard") else ""
-        items.append(f'<li value="{n}" data-n="{n}">{mdb(plain.edge_sentence(t, m, sts))}{note}{guard}</li>')
+        conds = plain.condition_list(t)
+        cond_html = ""
+        if conds:
+            head = "This must be true:" if len(conds) == 1 else "All of these must be true:"
+            cond_html = f'<div class="conds"><strong>{head}</strong><ul>{"".join(f"<li>{esc(c)}</li>" for c in conds)}</ul></div>'
+        code_bits = [f"<code>{esc(t['from'])}</code>", f"<code>{esc(t.get('channel', 'internal'))}:{esc(t['event'])}</code>", f"<code>{esc(t['to'])}</code>"]
+        small = f'<br><span class="muted code-names">In the code: {" → ".join(code_bits)}' + (f" when <code>{esc(t['guard'])}</code>" if t.get("guard") else "") + "</span>"
+        key = f"{m['id']}#{t['id']}"
+        check = (f'<details class="chk" data-key="{esc(key)}"><summary>Check this</summary>'
+                 f'<p>{mdb(plain.edge_sentence(t, m, sts))}</p><p>Where the code does this: {ctx.links(t.get("evidence", []), 3)}</p></details>')
+        items.append(f'<li value="{n}" data-n="{n}">{mdb(plain.edge_sentence(t, m, sts))}{note}{cond_html}{small}{check}</li>')
     if not items:
         return ""
     return ('<h5 class="pl">Every path, in words</h5><p class="muted keyline">The numbers match the circles in the picture. '
-            '“Any stage” means the path can happen from wherever it is.</p>'
+            '“Any stage” means the path can happen from wherever it is. “Check this” shows the lines of code behind a path, '
+            'so you can see for yourself that it is right.</p>'
             f'<ol class="paths">{"".join(items)}</ol>')
+
+
+def label_notes_for(m: dict[str, Any], ctx: Ctx) -> list[str]:
+    """Where a reader said a plain label does not match the code (from audits and verifiers). Noted, never used to reject a label."""
+    out = [n["note"] for n in ctx.model.get("label_notes", []) if n["target"].split("#")[0].split("@")[0] == m["id"]]
+    for f in ctx.model.get("findings", []):
+        out += [n["note"] for n in f.get("verdict_label_notes", []) if n["target"].split("#")[0].split("@")[0] == m["id"]]
+    return list(dict.fromkeys(out))
+
+
+def wording_note(m: dict[str, Any], ctx: Ctx) -> str:
+    """A short note on a machine: how many names are auto-worded, and any label a reader found wrong."""
+    parts = []
+    n_auto = sum(1 for s in m["states"] if plain.state_auto(s)) + sum(1 for t in m["transitions"] if plain.move_auto(t))
+    total = len(m["states"]) + len(m["transitions"])
+    if n_auto:
+        parts.append(f'<p class="muted wnote">{n_auto} of {total} names here are auto-worded from the code names, '
+                     'not written by a reader, so they may read stiffly.</p>')
+    notes = label_notes_for(m, ctx)
+    if notes:
+        parts.append('<div class="warnline wnote"><strong>A reader found a label that may not match the code:</strong><ul>'
+                     + "".join(f"<li>{esc(x)}</li>" for x in notes) + "</ul></div>")
+    return "".join(parts)
 
 
 def states_of(m: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -845,7 +881,7 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
             f'<p class="msum">{md(plain.summary_of(m, ctx.model))}</p><p class="mstart"><strong>What starts it:</strong> {md(plain.starts_text(m, ctx.model))}</p>'
             f'<p class="muted tech">Name in the code <code>{esc(m["id"])}</code> · {esc(plain.KIND_PLAIN.get(m["kind"], m["kind"]))} · '
             f'part “{esc(m.get("component", ""))}”{" · meant to run for ever" if m.get("long_lived") else ""} · files: {files}</p>'
-            f'{drawing}{normal_list(m)}{paths_list(m, ctx)}{flist}'
+            f'{drawing}{wording_note(m, ctx)}{normal_list(m)}{paths_list(m, ctx)}{flist}'
             f'<details><summary>Technical table: {len(m["transitions"])} paths of {esc(plain.machine_title(m))}</summary>{table}</details></section>')
 
 
@@ -943,6 +979,9 @@ ul.toc a{display:inline-block;padding:4px 8px;min-height:28px;border-radius:6px}
 .tools input[type=checkbox]{width:18px;height:18px;vertical-align:-3px;margin-right:4px}
 .tools button{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 .tools .live{flex-basis:100%;margin:0;font-size:13px}
+details.chk{margin:4px 0 2px;font-size:14px}details.chk summary{cursor:pointer;min-height:24px;color:var(--link,#0B57D0)}
+.tick{border:0;margin:6px 0;padding:0}.tick label{display:inline-block;margin-right:10px;padding:2px 0}.tick input{width:18px;height:18px;vertical-align:-3px;margin-right:4px}
+.conds{margin:4px 0 2px;font-size:14px}.conds ul{margin:2px 0 2px 20px;padding:0}.code-names{font-size:12px}.wnote{font-size:13px}
 #alt-o:checked~nav label[for=alt-o],#alt-w:checked~nav label[for=alt-w],#alt-f:checked~nav label[for=alt-f]{background:var(--fg);color:var(--bg)}
 #alt-o:checked~main .lvl-w,#alt-o:checked~main .lvl-f,#alt-w:checked~main .lvl-f{display:none}
 #alt-o:checked~main .done,#alt-w:checked~main .done{display:none}
@@ -1282,6 +1321,34 @@ all('.machine').forEach(function(m){
     b.setAttribute('aria-label','Explain path '+li.getAttribute('data-n'));li.appendChild(d.createTextNode(' '));li.appendChild(b);
   });
 });
+/* "Check this": a tick that stays in this browser only (localStorage). Nothing is sent anywhere. */
+var CK='statemap-checks:'+location.pathname,marks={};
+try{marks=JSON.parse(localStorage.getItem(CK)||'{}')||{};}catch(e){marks={};}
+function keep(){try{localStorage.setItem(CK,JSON.stringify(marks));}catch(e){}}
+var chks=all('details.chk'),ckn=mk('p','','live'),ckc=0;
+ckn.id='chk-count';ckn.setAttribute('role','status');ckn.setAttribute('aria-live','polite');bar.appendChild(ckn);
+function recount(){
+  var n=0,r=0,w=0;
+  chks.forEach(function(k){var v=marks[k.getAttribute('data-key')];if(v){n++;if(v==='right'){r++;}else{w++;}}});
+  ckn.textContent='Checked '+n+' of '+chks.length+' paths: '+r+' look right, '+w+' look wrong. Your ticks stay in this browser only.';
+}
+chks.forEach(function(det){
+  var key=det.getAttribute('data-key'),sum=det.querySelector('summary'),id='ck'+(ckc++);
+  var fs=d.createElement('fieldset');fs.className='tick';
+  fs.innerHTML='<legend>Does this look right to you?</legend>'+
+   '<label><input type="radio" name="'+id+'" value="right"> Looks right</label> '+
+   '<label><input type="radio" name="'+id+'" value="wrong"> Looks wrong</label> '+
+   '<button type="button" class="clr">Clear</button>';
+  det.appendChild(fs);
+  function show(){
+    var v=marks[key];all('input',fs).forEach(function(i){i.checked=(i.value===v);});
+    sum.textContent='Check this'+(v?' (you marked it: looks '+v+')':'');
+  }
+  all('input',fs).forEach(function(i){i.addEventListener('change',function(){marks[key]=i.value;keep();show();recount();});});
+  fs.querySelector('.clr').addEventListener('click',function(){delete marks[key];keep();show();recount();});
+  show();
+});
+recount();
 fromHash();
 })();"""
 

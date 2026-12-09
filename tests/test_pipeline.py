@@ -282,14 +282,35 @@ class ValidateTests(unittest.TestCase):
 
     def frag(self, **machine):
         m = {"id": "a:m", "layer": "code", "kind": "function", "initial": ["s"],
-             "states": [{"id": "s", "kind": "initial"}, {"id": "t", "kind": "terminal"}],
-             "transitions": [{"from": "s", "to": "t", "event": "go", "source": "observed", "confidence": "high",
-                              "evidence": [{"file": "a.py", "line": 3}]}]}
+             "states": [{"id": "s", "kind": "initial", "label": "where it begins"}, {"id": "t", "kind": "terminal", "label": "all done"}],
+             "transitions": [{"from": "s", "to": "t", "event": "go", "label": "when someone asks it to go", "source": "observed",
+                              "confidence": "high", "evidence": [{"file": "a.py", "line": 3}]}]}
         m.update(machine)
         return {"schema": "statemap.fragment/1", "file": "a.py", "sha256": "0" * 64, "machines": [m]}
 
     def test_valid(self):
         self.assertEqual(check_fragment(self.frag(), self.files), ([], []))
+
+    def test_a_missing_label_is_a_warning_not_an_error(self):
+        f = self.frag()
+        del f["machines"][0]["states"][0]["label"]
+        del f["machines"][0]["transitions"][0]["label"]
+        errors, warnings = check_fragment(f, self.files)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("no plain `label`" in w for w in warnings))
+
+    def test_a_label_that_only_repeats_the_code_name_is_refused(self):
+        for label in ("go", "Go", "when go happens", "the go"):
+            f = self.frag()
+            f["machines"][0]["transitions"][0]["label"] = label
+            errors, _ = check_fragment(f, self.files)
+            self.assertTrue(any("only repeats the code name" in e for e in errors), label)
+        f = self.frag()
+        f["machines"][0]["states"][1]["label"] = "terminal_state"
+        f["machines"][0]["states"][1]["id"] = "terminal_state"
+        f["machines"][0]["transitions"][0]["to"] = "terminal_state"
+        errors, _ = check_fragment(f, self.files)
+        self.assertTrue(any("only repeats the code name" in e for e in errors))
 
     def test_undeclared_state_and_bad_evidence(self):
         f = self.frag()

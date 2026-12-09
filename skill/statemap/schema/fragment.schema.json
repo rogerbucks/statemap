@@ -83,6 +83,28 @@
         "pattern": "^[0-9a-f]{64}$"
       },
       "description": "Pass fragments only: {repo path: sha256} of every source file the pass read. A pass whose files changed is stale and is not applied."
+    },
+    "label_notes": {
+      "type": "array",
+      "description": "Places where a plain `label` does not match what the code does. Never reject a label: say what is wrong so the report can note it against the machine.",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "note"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "machine#transition-id for a move, or machine@state-id for a stage"
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain sentence: what the label says and what the code actually does."
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -217,7 +239,9 @@
           ]
         },
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 90,
+          "description": "Plain name for this stage at a 12-year-old's reading level: a short phrase saying what it means, not the code name again. Example: `need_lift` -> `needs the bigger picture drawn`. Missing labels are worded automatically from the id and marked as such in the report."
         },
         "declared": {
           "type": "boolean",
@@ -440,6 +464,11 @@
         "propagates": {
           "type": "boolean",
           "description": "A failure here is raised to the caller on purpose (an exception left to propagate, set -e), so the caller handles it"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Plain phrase for what makes this move happen, at a 12-year-old's reading level, starting with when/if/after. Example: event `build` -> `when the model has been rebuilt`. Do not just repeat the event or guard."
         }
       }
     },

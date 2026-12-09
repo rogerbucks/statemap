@@ -11,6 +11,7 @@ part of the program: the stages it can be in and what moves it from one to the n
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -175,8 +176,39 @@ def guard_plain(guard: str) -> str:
     return g
 
 
+OPS_PLAIN = {"==": "is", "!=": "is not", "<": "is less than", "<=": "is at most", ">": "is more than", ">=": "is at least",
+             "in": "is one of", "not in": "is not one of"}
+
+
+def state_auto(s: dict[str, Any] | str) -> bool:
+    """True when a stage's words were made from its code name, because nobody wrote a plain label."""
+    return isinstance(s, str) or not s.get("label")
+
+
+def move_auto(t: dict[str, Any]) -> bool:
+    return not t.get("label")
+
+
+def condition_list(t: dict[str, Any]) -> list[str]:
+    """A move's conditions as plain lines, from `guard_expr`; the guard's own words (or its plain label) when there is none."""
+    terms = t.get("guard_expr") or []
+    if terms:
+        out = []
+        for g in terms:
+            val = g["value"]
+            val = ", ".join(map(str, val)) if isinstance(val, list) else (f"“{val}”" if isinstance(val, str) else json.dumps(val))
+            out.append(f"{humanise(g['var'].replace('.', ' '))} {OPS_PLAIN.get(g['op'], g['op'])} {val}")
+        return out
+    if t.get("guard"):
+        return [re.sub(r"^(if|when)\s+", "", t["label"]).strip(" .") if t.get("label") else guard_plain(t["guard"])]
+    return []
+
+
 def edge_phrase(t: dict[str, Any], m: dict[str, Any]) -> str:
-    """What makes this path happen: the condition if there is one, else the trigger. Never just the function's own name."""
+    """What makes this path happen: the plain label if the extractor wrote one, else the condition, else the trigger.
+    Never just the function's own name."""
+    if t.get("label"):
+        return t["label"].strip().rstrip(".")
     if t.get("guard"):
         return "if " + guard_plain(t["guard"])
     ev = t["event"]

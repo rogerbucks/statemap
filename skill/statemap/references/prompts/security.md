@@ -32,6 +32,9 @@ Privilege order for this review: {{PRIVILEGES}}
 
 ## What to do
 
+Any stage or move you add gets a plain `label` (a short phrase at a 12-year-old's reading level, not the code
+name again). A check with OR becomes one move per alternative. See the extraction guide.
+
 1. **Entry points.** Every route, command, scheduled job, UI handler and consumer of
    outside messages should have `entry: true`. Annotate any that do not.
 2. **Auth.** For each entry, work out the checks that really apply: decorators, middleware,

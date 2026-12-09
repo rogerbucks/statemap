@@ -132,6 +132,28 @@
     "impact": {
       "type": "string",
       "description": "One line, plain words: what happens to a real user or the project if this is not fixed. Leave out when rejected."
+    },
+    "label_notes": {
+      "type": "array",
+      "description": "Places where a plain `label` does not match what the code does. Never reject a label: say what is wrong so the report can note it against the machine.",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "note"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "machine#transition-id for a move, or machine@state-id for a stage"
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain sentence: what the label says and what the code actually does."
+          }
+        }
+      }
     }
   }
 }

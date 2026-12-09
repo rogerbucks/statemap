@@ -45,6 +45,10 @@ directly; do not leave helper scripts or other files behind.
 Check each fragment for the mistakes that cause most false findings (the guide explains
 each):
 
+- every stage and every move has a plain `label` (a short phrase at a 12-year-old's reading level that says
+  what it means, not the code name again; a move's starts with when, if or after); see "Plain labels" in the guide
+- a condition with OR is split into one move per alternative, each with its own `guard` (and `guard_expr` where
+  it is a plain AND of comparisons)
 - every call to another function with states, in this file or another, is in `emits`
 - work handed to a person, subagent or other program uses channel `external`
 - a person saying yes or no is a guard with both answers, not `auth` and not a `wait`

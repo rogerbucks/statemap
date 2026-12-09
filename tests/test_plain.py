@@ -506,6 +506,113 @@ class Slugs(unittest.TestCase):
         self.assertIn("!panel.contains(tg)", js)
 
 
+class Labels(Drawings):
+    def labelled(self):
+        m = machine("x:build", [{"id": "need_lift", "kind": "initial", "label": "needs the bigger picture drawn"},
+                                {"id": "drawn", "kind": "terminal"}],
+                    [{"from": "need_lift", "to": "drawn", "event": "build", "label": "when the model has been rebuilt",
+                      "guard": "model.fresh and n > 2", "guard_expr": [{"var": "model.fresh", "op": "==", "value": True}, {"var": "n", "op": ">", "value": 2}],
+                      "evidence": [{"file": "a.py", "line": 7}]},
+                     {"from": "drawn", "to": "need_lift", "event": "again", "evidence": [{"file": "a.py", "line": 9}]}],
+                    initial=["need_lift"])
+        return m
+
+    def paths(self, m):
+        return render.paths_list(m, self.ctx(m))
+
+    def test_labels_make_the_sentence_and_the_code_name_stays_in_small_print(self):
+        html_ = self.paths(self.labelled())
+        self.assertIn("needs the bigger picture drawn", html_)
+        self.assertIn("when the model has been rebuilt", html_)
+        self.assertIn('class="muted code-names"', html_)
+        self.assertIn("<code>need_lift</code>", html_)
+
+    def test_names_made_from_code_are_marked_auto_worded_and_labelled_ones_are_not(self):
+        m = self.labelled()
+        m["states"][1]["label"] = "all drawn"
+        first, second = self.paths(m).split('<li value="2"')
+        self.assertNotIn("auto-worded", first)  # path 1: both stages and the move have written words
+        self.assertIn("auto-worded", second)  # path 2: the move has none
+        m["transitions"][1]["label"] = "if someone asks again"
+        self.assertNotIn("auto-worded", self.paths(m))
+        self.assertNotIn("auto-worded", render.wording_note(m, self.ctx(m)))
+        self.assertIn("auto-worded", render.wording_note(self.labelled(), self.ctx(self.labelled())))
+
+    def test_conditions_are_a_plain_list_from_guard_expr_else_the_guard_words(self):
+        m = self.labelled()
+        self.assertEqual(plain.condition_list(m["transitions"][0]), ["model fresh is true", "n is more than 2"])
+        html_ = self.paths(m)
+        self.assertIn("All of these must be true:", html_)
+        self.assertEqual(plain.condition_list({"guard": "a == b", "event": "e"}), ["a is b"])
+        self.assertEqual(plain.condition_list({"guard": "a == b", "label": "if a matches b", "event": "e"}), ["a matches b"])
+        self.assertEqual(plain.condition_list({"event": "e"}), [])
+        single = dict(m["transitions"][0], guard_expr=[{"var": "kind", "op": "in", "value": ["x", "y"]}])
+        self.assertEqual(plain.condition_list(single), ["kind is one of x, y"])
+
+    def test_check_this_sits_beside_every_move_with_its_evidence_and_works_without_scripting(self):
+        m = self.labelled()
+        html_ = self.paths(m)
+        self.assertEqual(html_.count('<details class="chk"'), len(m["transitions"]))
+        self.assertIn('<a class="ev" href="file:///r/a.py:7">a.py:7</a>', html_)
+        self.assertIn("<summary>Check this</summary>", html_)  # a plain details element: no script needed
+
+    def test_the_tick_is_saved_only_in_this_browser(self):
+        js = render.JS
+        self.assertIn("localStorage", js)
+        self.assertIn("Looks right", js)
+        self.assertIn("Looks wrong", js)
+        self.assertIn("stay in this browser only", js)
+        for net in ("fetch(", "XMLHttpRequest", "sendBeacon", "WebSocket", "new Image"):
+            self.assertNotIn(net, js)
+
+    def test_a_label_a_reader_found_wrong_is_noted_against_the_machine_and_not_used_to_reject(self):
+        m = self.labelled()
+        ctx = self.ctx(m)
+        ctx.model["label_notes"] = [{"target": "x:build#t", "note": "The label says rebuilt; the code only checks.", "file": "a.py"}]
+        ctx.model["findings"] = [{"id": "F1", "status": "confirmed", "machine": "x:build",
+                                  "verdict_label_notes": [{"target": "x:build@drawn", "note": "Drawn means saved, not shown."}]}]
+        note = render.wording_note(m, ctx)
+        self.assertIn("The label says rebuilt", note)
+        self.assertIn("Drawn means saved", note)
+        self.assertIn("may not match the code", note)
+
+    def test_an_old_fragment_without_labels_still_reads_as_words(self):
+        m = machine("x:go", ["need_lift", "done"], [{"from": "need_lift", "to": "done", "event": "go"}], initial=["need_lift"])
+        sts = {s["id"]: s for s in m["states"]}
+        self.assertIn("need lift", plain.edge_sentence(m["transitions"][0], m, sts))
+        self.assertTrue(plain.move_auto(m["transitions"][0]) and plain.state_auto(sts["need_lift"]))
+
+    def test_the_label_fields_exist_in_the_schemas_and_reach_the_model(self):
+        frag = json.loads((ROOT / "skill/statemap/schema/fragment.schema.json").read_text())
+        self.assertIn("label", frag["$defs"]["transition"]["properties"])
+        self.assertIn("label", frag["$defs"]["state"]["properties"])
+        self.assertIn("label_notes", frag["properties"])
+        self.assertIn("label_notes", json.loads((ROOT / "skill/statemap/schema/verdict.schema.json").read_text())["properties"])
+        from smlib import model as model_mod
+        f = {"schema": "statemap.fragment/1", "file": "a.py", "sha256": "0" * 64,
+             "label_notes": [{"target": "a:m#t", "note": "n"}],
+             "machines": [{"id": "a:m", "layer": "code", "kind": "function", "initial": ["s"],
+                           "states": [{"id": "s", "kind": "initial", "label": "start here"}],
+                           "transitions": [{"from": "s", "to": "s", "event": "go", "label": "when told", "source": "observed",
+                                            "confidence": "high", "evidence": [{"file": "a.py", "line": 1}]}]}]}
+        out = model_mod.stitch([f], [], {})
+        self.assertEqual(out["machines"][0]["transitions"][0]["label"], "when told")
+        self.assertEqual(out["machines"][0]["states"][0]["label"], "start here")
+        self.assertEqual(out["label_notes"][0]["note"], "n")
+
+    def test_briefs_and_the_guide_ask_for_labels_label_notes_and_or_splits(self):
+        refs = ROOT / "skill/statemap/references"
+        guide = (refs / "extraction-guide.md").read_text()
+        self.assertIn("## Plain labels", guide)
+        self.assertIn("Split an OR into separate moves", guide)
+        for name in ("extract.md", "extract-doc.md", "lift.md", "security.md", "audit.md"):
+            text = (refs / "prompts" / name).read_text()
+            self.assertIn("label", text, name)
+            self.assertIn("OR", text, name)
+        for name in ("audit.md", "verify.md"):
+            self.assertIn("label_notes", (refs / "prompts" / name).read_text(), name)
+
+
 class Docs(unittest.TestCase):
     def test_plain_language_is_a_stated_output_requirement(self):
         skill = (ROOT / "skill/statemap/SKILL.md").read_text()

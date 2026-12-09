@@ -236,6 +236,26 @@ folder, a report someone fills in. The worker in the middle is not code in this 
 - When this program both writes a file and reads it back with nobody in between, it is
   just a `writes: ["file:..."]`, not an event.
 
+## Plain labels
+
+Every stage and every move gets a plain `label`: a short phrase a 12-year-old can read, saying what
+it **means**, not the code name again. The report builds its sentences from them
+("From *needs the bigger picture drawn*, when the model has been rebuilt, it goes to *drawing the picture*")
+and keeps the code name in small print.
+
+- **Stage:** `need_lift` -> `needs the bigger picture drawn`; `terminal_ok` -> `finished without trouble`.
+- **Move:** start with *when*, *if* or *after*: event `build` -> `when the model has been rebuilt`;
+  guard `retries < 3` -> `if it has tried fewer than three times`.
+- No jargon, no ids, no backticks, under about 90 characters (a move's, 120). Do not just repeat the
+  event, the guard or the id: `validate` refuses a label that only restates the code name.
+- A missing label is only a warning; the report words it automatically from the id and marks it
+  "auto-worded". Write the label anyway: it is what makes the report readable.
+- If you read a label already in a fragment and it does not match the code, correct it; if you are a
+  reviewer who must not edit, record it under `label_notes` (`target` is `machine#transition-id` or
+  `machine@state-id`, `note` says what the label claims and what the code does). Never reject a label.
+
+Terms used in these notes are explained once in `glossary.md`.
+
 ## Guards
 
 Copy the condition as written into `guard`. When it is an AND of simple comparisons,
@@ -250,7 +270,16 @@ also give `guard_expr` so overlaps can be checked mechanically:
 ```
 
 Ops: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in` (value a list). Leave `guard_expr`
-out for anything with OR, function calls or side effects. When branches are an `if/elif`
+out for function calls or side effects.
+
+**Split an OR into separate moves.** When a move's condition contains OR (`a or b`, `x == 1 || y`),
+write one move per alternative. Each keeps the same `event` and the same `to`, and gets its own `guard`
+and, where it is a plain AND of comparisons, its own `guard_expr`. Do not write one move with an OR in
+its guard: the overlap check can only compare AND lists, so an OR hides contradictions from it.
+Example: `if user.is_admin or user.owns(doc): allow` becomes two moves to `allowed`, one guarded by
+`user.is_admin == true` and one by `user.owns(doc)` (no `guard_expr`, because of the call).
+
+When branches are an `if/elif`
 chain, each later branch's guard includes the negation of the earlier ones (that is what
 makes them exclusive); write it that way.
 
