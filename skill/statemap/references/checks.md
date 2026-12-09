@@ -7,6 +7,31 @@ section of each check says what to look at and the false positives to expect.
 Severity: critical > high > medium > low > info. Finding ids (`F-` + 10 hex) come from
 the check and its subject, so the same defect keeps its id, and its verdict, across runs.
 
+## Finding lifecycle
+
+Every finding carries one status. Defined once, in `LIFECYCLE` in `scripts/smlib/checks.py`;
+the CLI, the report, the mission check and the docs all read it, and an illegal move is
+refused.
+
+| Status | Meaning | Moves to (and what moves it) |
+|---|---|---|
+| `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict) |
+| `confirmed` | a verifier agrees it is real | `fixed` (a fix record), `needs_decision` (the fix cap), `uncertain` or `rejected` (a later verdict), `resolved` (the code no longer has it), `candidate` (the code it rests on changed) |
+| `uncertain` | verifiers disagree, or could not settle it | `confirmed`, `rejected`, `resolved`, `candidate` |
+| `rejected` | a verifier says it is a false positive | `confirmed`, `uncertain` (a later verdict), `candidate` (the code changed) |
+| `fixed` | a fix record was applied and waits for a re-run, and for its fix review while `fix.review` is `pending` | `resolved` (a re-run shows it gone), `reopened` (a re-run shows it still there), `confirmed` (the review rejected the fix), `needs_decision` (the review rejected it for the third time) |
+| `reopened` | a fix was applied and the finding is still there | `fixed`, `confirmed` (the review rejected the fix), `needs_decision`, `resolved` |
+| `needs_decision` | the fix was rejected three times: no further fix is briefed | `confirmed` (`S retry <id>`, one more round) or `resolved` |
+| `resolved` | gone from the code since the last run | `reopened` (it came back) |
+
+A finding with no status is `candidate`. Verdicts are not applied to `fixed`, `reopened`,
+`needs_decision` or `resolved` findings: the fix loop owns them. Only `confirmed` and
+`reopened` findings are briefed for fixing; a fix review applies only to `fixed`,
+`confirmed` and `reopened` findings with a fix waiting. Any other move is refused with a
+message saying where the finding is and where it may go. The code is the source of this
+table: `LIFECYCLE` in `scripts/smlib/checks.py`; gaps (`open`, `covered`, `dismissed`) have
+their own small table next to it.
+
 ## Missing states
 
 **`no-initial-state`** (medium): a machine with states but none marked initial.
