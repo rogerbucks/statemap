@@ -108,13 +108,44 @@ class GapDuplicates(unittest.TestCase):
         self.assertEqual(self.add(mdl, "fable", "F-2", self.missed(
             "Takeover of a stale lock is check then act: run B judges the lock stale, then renames away run A's live lock",
             line=155, end=163)), 0)
-        self.assertEqual(self.add(mdl, "sonnet", "F-3", self.missed(text, line=186, end=197)), 0)  # same words, other lines of the file
+        self.assertEqual(self.add(mdl, "sonnet", "F-3", self.missed(text, line=160, end=170)), 0)  # same words, lines that overlap the first anchor
         gaps = mdl["gaps"]
         self.assertEqual(len(gaps), 1)
         self.assertEqual(gaps[0]["reported_by"], "opus")
         self.assertEqual(gaps[0]["also_reported_by"], ["fable", "sonnet"])
         self.assertEqual(gaps[0]["also_while_verifying"], ["F-2", "F-3"])
         self.assertEqual(gaps[0]["status"], "open")
+        self.assertEqual(len(gaps[0]["evidence"]), 1)  # the anchor is not widened by later reports
+        self.assertTrue(gaps[0]["also_evidence"])
+
+    def test_two_misses_worded_alike_in_one_file_stay_apart(self):
+        mdl = {}
+        self.add(mdl, "a", "F-1", self.missed("Transition pending -> paid on payment_received is missing from the model", line=10, end=12))
+        self.add(mdl, "b", "F-2", self.missed("Transition paid -> shipped on dispatch is missing from the model", line=300, end=305))
+        self.assertEqual(len(mdl["gaps"]), 2)
+
+    def test_filler_words_do_not_merge_two_defects_in_one_function(self):
+        mdl = {}
+        self.add(mdl, "a", "F-1", self.missed("The cancel handler does not check that the order is already shipped", line=40, end=60))
+        self.add(mdl, "b", "F-2", self.missed("The refund path does not record the payment as refunded when the order is cancelled", line=50, end=55))
+        self.assertEqual(len(mdl["gaps"]), 2)
+
+    def test_a_merge_keeps_the_most_severe_report(self):
+        mdl = {}
+        text = "fragment_name is not one to one so two files overwrite one fragment"
+        self.add(mdl, "a", "F-1", self.missed(text))
+        crit = self.missed(text)
+        crit["severity"] = "high"
+        self.add(mdl, "b", "F-2", crit)
+        self.assertEqual(mdl["gaps"][0]["severity"], "high")
+
+    def test_a_dismissed_gap_only_absorbs_the_same_anchor(self):
+        mdl = {}
+        text = "fragment_name is not one to one so two files overwrite one fragment"
+        self.add(mdl, "a", "F-1", self.missed(text, line=10, end=30))
+        mdl["gaps"][0]["status"] = "dismissed"
+        self.assertEqual(self.add(mdl, "b", "F-2", self.missed(text, line=20, end=25)), 1)  # another anchor: a new gap
+        self.assertEqual(self.add(mdl, "c", "F-3", self.missed(text, line=10, end=12)), 0)  # the same anchor: folded in
 
     def test_different_defects_stay_apart_even_on_overlapping_lines(self):
         mdl = {}

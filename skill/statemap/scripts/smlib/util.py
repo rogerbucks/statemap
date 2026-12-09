@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import datetime as _dt
+import errno
 import hashlib
 import json
 import os
@@ -120,24 +121,15 @@ def write_json(path: Path, data: Any) -> None:
 
 LOCK_NAME = ".statemap.lock"
 LOCK_WAIT = 30.0  # seconds to wait for another statemap run in the same OUT folder
-LOCK_EMPTY_GRACE = 5.0  # seconds before a lock file with no process id in it counts as abandoned
-
-
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True  # exists, not ours to signal
-    return True
 
 
 @contextlib.contextmanager
 def out_lock(out: Path, wait: float = LOCK_WAIT):
     """One lock for the whole OUT folder: model, proposals and snapshots are read, changed and written under it.
 
-    Created with O_EXCL, so two runs never both hold it. A lock left by a dead process is taken over.
+    An advisory `flock` on a lock file that is never deleted. The kernel drops the lock when the holder dies, so
+    there is no stale lock to judge or take over (the check-then-delete races of a pid file cannot happen), and
+    the pid written inside is only for a person who wants to know who holds it.
     """
     import time
     if not out.is_dir():
@@ -147,113 +139,35 @@ def out_lock(out: Path, wait: float = LOCK_WAIT):
     if not os.access(out, os.W_OK):
         yield  # a read-only folder: nothing here can be written, so there is nothing to lock against
         return
-    mine = str(os.getpid())
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-        except FileExistsError:
-            stale = _stale_owner(path)
-            if stale is not None:
-                _take_over(path, stale, mine)
-                continue
-            if time.monotonic() >= deadline:
-                raise StatemapError(f"another statemap run holds {path}; wait for it, or delete that file if it is stale") from None
-            time.sleep(0.1)
-            continue
-        except OSError as exc:
-            raise StatemapError(f"cannot take the lock {path}: {exc}") from exc
-        with os.fdopen(fd, "w") as fh:
-            fh.write(mine)
-        break
     try:
+        import fcntl
+    except ImportError:  # no flock on this platform: run unlocked rather than not at all
+        yield
+        return
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    except OSError as exc:
+        raise StatemapError(f"cannot take the lock {path}: {exc}") from exc
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
+                    raise StatemapError(f"cannot take the lock {path}: {exc}") from exc
+            if time.monotonic() >= deadline:
+                raise StatemapError(f"another statemap run holds {path}; wait for it to finish") from None
+            time.sleep(0.1)
+        try:
+            os.ftruncate(fd, 0)
+            os.write(fd, str(os.getpid()).encode())
+        except OSError:
+            pass  # the pid is a courtesy
         yield
     finally:
-        _release(path, mine)
-
-
-def _grave(path: Path, mine: str) -> Path:
-    return path.with_name(f"{LOCK_NAME}.{mine}.{os.urandom(4).hex()}.grave")
-
-
-def _restore(grave: Path, path: Path) -> None:
-    """Put a lock we moved aside by mistake back. link() fails rather than overwrite a lock taken since."""
-    try:
-        os.link(grave, path)
-    except OSError:
-        pass
-    try:
-        grave.unlink()
-    except OSError:
-        pass
-
-
-def _take_over(path: Path, stale: str, mine: str) -> None:
-    """Remove a lock judged stale, without ever removing a live run's lock that replaced it.
-
-    Reading the lock and removing it are two steps, and another run may take it over in between. So move it to a
-    name only this call uses, read what was moved, and delete it only if it still holds the owner judged stale;
-    otherwise it is a live lock that was swapped in meanwhile, and it goes back.
-    """
-    import time
-    grave = _grave(path, mine)
-    try:
-        os.rename(path, grave)
-    except OSError:
-        return  # someone else got there first
-    try:
-        moved = grave.read_text().strip()
-    except OSError:
-        return
-    try:
-        fresh = stale == "" and time.time() - grave.stat().st_mtime <= LOCK_EMPTY_GRACE
-    except OSError:
-        return
-    if moved == stale and not fresh:
-        try:
-            grave.unlink()
-        except OSError:
-            pass
-    else:
-        _restore(grave, path)
-
-
-def _release(path: Path, mine: str) -> None:
-    """Remove our lock only if the file still holds our token, moving it aside first so the check and the delete
-    cannot straddle another run's takeover."""
-    grave = _grave(path, mine)
-    try:
-        os.rename(path, grave)
-    except OSError:
-        return
-    try:
-        held = grave.read_text().strip()
-    except OSError:
-        return
-    if held == mine:
-        try:
-            grave.unlink()
-        except OSError:
-            pass
-    else:
-        _restore(grave, path)  # never remove a lock another run now holds
-
-
-def _stale_owner(path: Path) -> str | None:
-    """The text of a lock that is stale, else None.
-
-    Stale: held by a process that is gone; or a file never filled in (its writer died first) that is a few seconds
-    old. A live holder keeps the lock however long it runs.
-    """
-    import time
-    try:
-        text = path.read_text().strip()
-        age = time.time() - path.stat().st_mtime
-    except OSError:
-        return None
-    if text.isdigit() and int(text) > 0:
-        return text if not _pid_alive(int(text)) else None
-    return text if age > LOCK_EMPTY_GRACE else None
+        os.close(fd)  # closing the descriptor releases the lock
 
 
 def sha256_file(path: Path) -> str:

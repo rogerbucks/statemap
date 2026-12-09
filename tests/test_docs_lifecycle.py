@@ -21,7 +21,7 @@ def parse_table(path):
             break
         cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
         status = cells[0].strip("`")
-        moves = re.split(r"\.\s", cells[2])[0]
+        moves = cells[2]
         rows[status] = {m for m in re.findall(r"`([a-z_]+)`", moves) if m in LIFECYCLE}
     return rows
 

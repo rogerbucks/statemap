@@ -375,7 +375,7 @@
         },
         "registered": {
           "type": "boolean",
-          "description": "Called by name through a registry the code walks (a decorator that appends to a list, a dispatch table), so no direct caller exists. A `call` transition so marked is not an orphan"
+          "description": "Called by name through a registry the code walks (a decorator that appends to a list, a dispatch table), so no direct caller exists. A consumer so marked is not reported as an orphan, and a mission path may start at it"
         },
         "can_fail": {
           "type": "boolean"

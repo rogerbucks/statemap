@@ -24,7 +24,7 @@ STATE_FIELDS = {"label", "declared", "trust", "privilege", "requires", "has_time
 TRANSITION_FIELDS = {
     "guard", "guard_expr", "auth", "action", "emits", "entry", "can_fail", "failure_to", "retries",
     "idempotent", "writes", "locked", "concurrent", "untrusted_input", "sink", "sanitised",
-    "sanitises", "crosses_boundary", "channel", "confidence", "propagates",
+    "sanitises", "crosses_boundary", "channel", "confidence", "propagates", "registered",
 }
 
 
@@ -181,7 +181,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
 
 # When two files describe one transition differently, keep the riskier reading so a check
 # is never silenced by whichever file happened to be merged last.
-RISK_TRUE_WINS = ("can_fail", "retries", "concurrent", "untrusted_input", "crosses_boundary", "entry")
+RISK_TRUE_WINS = ("can_fail", "retries", "concurrent", "untrusted_input", "crosses_boundary", "entry", "registered")
 SAFE_FALSE_WINS = ("idempotent", "locked", "sanitised", "sanitises", "propagates")
 UNION_FIELDS = ("writes",)
 
