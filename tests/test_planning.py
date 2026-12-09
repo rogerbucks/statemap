@@ -263,9 +263,11 @@ class Evaluate(unittest.TestCase):
 
     def test_design_findings_never_reach_verifiers_or_fixers(self):
         self.assertFalse(any(f["category"] == "design" for f in self.model["findings"]))
-        design = {f["id"] for p in self.plans.values() for f in p["design_findings"]}
-        batched = {f["id"] for b in verify_batches(self.model) + fix_batches(self.model) for f in b}
-        self.assertFalse(design & batched)
+        self.assertTrue(any(p["design_findings"] for p in self.plans.values()))
+        real = {f["id"] for f in self.model["findings"]}
+        batched = [f for b in verify_batches(self.model) + fix_batches(self.model) for f in b]
+        self.assertTrue(batched)
+        self.assertTrue(all(f["id"] in real and f["category"] != "design" for f in batched))
 
     def test_proposals_are_not_combined(self):
         self.assertEqual(self.model["plans"]["combined"]["plans"], [])
@@ -315,8 +317,8 @@ class LandedAndDrift(unittest.TestCase):
             [{"id": "archiving", "kind": "wait"}],
             [{"id": "archive", "from": "done", "to": "archiving", "event": "POST /tasks/<tid>/archive",
               "channel": "http", "entry": True, "auth": ["user"]},
-             {"id": "undo_archive", "from": "archiving", "to": "done", "event": "POST /undo", "channel": "http",
-              "entry": True, "auth": ["user"]}])
+             {"id": "undo_archive", "from": "archiving", "to": "done", "event": "POST /tasks/<tid>/archive/cancel",
+              "channel": "http", "entry": True, "auth": ["user"]}])
         self.assertEqual(els["tasks.board:Task@archiving"]["status"], "landed")
         self.assertEqual(els["tasks.board:Task#archive"]["status"], "landed")
         self.assertEqual(els["tasks.board:Task#cancel_archive"]["status"], "landed")
@@ -394,6 +396,23 @@ class FeatureAndAccept(unittest.TestCase):
         assert run(out, "plan", "accept", "archive-fast") == 0
         comb = read_json(out / "tasks.statemap.json")["plans"]["combined"]
         self.assertEqual(comb["plans"], ["archive-fast", "archive-task"])
+        self.assertNotIn("plan-clash", {f["check"] for f in comb["design_findings"]})
+
+    def test_two_accepted_plans_with_one_id_clash(self):
+        out = tasks_out(("archive-task",))
+        assert run(out, "plan", "accept", "archive-task") == 0
+        other = copy.deepcopy(GOLD)
+        other.update(id="archive-direct", questions=[])
+        other["machines"][0]["states"] = []
+        other["machines"][0]["transitions"] = [
+            {"id": "archive", "from": "open", "to": "archived", "event": "nightly", "channel": "cron",
+             "entry": True, "planned": True}]
+        write_json(out / "planned" / "archive-direct.json", other)
+        assert run(out, "plan", "accept", "archive-direct") == 0
+        comb = read_json(out / "tasks.statemap.json")["plans"]["combined"]
+        clash = [f for f in comb["design_findings"] if f["check"] == "plan-clash"]
+        self.assertEqual(len(clash), 1)
+        self.assertIn("tasks.board:Task#archive", clash[0]["message"])
 
 
 class Workback(unittest.TestCase):
@@ -486,3 +505,96 @@ class ReportAndHistory(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixes(unittest.TestCase):
+    """Cases a review found the first version got wrong."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = tasks_out(())
+        cls.model = model_of(cls.out)
+
+    def evaluate(self, plan, model=None):
+        model = model or self.model
+        return planning.evaluate_plan(plan, model, planning.reached_states(model), None)
+
+    def with_real(self, states=(), transitions=()):
+        from smlib.model import build_events
+        m = copy.deepcopy(self.model)
+        task = next(x for x in m["machines"] if x["id"] == "tasks.board:Task")
+        ev = task["transitions"][0]["evidence"]
+        task["states"] += [dict(s, evidence=ev) for s in states]
+        task["transitions"] += [dict(t, evidence=ev, sources=["observed"], confidence="high") for t in transitions]
+        m["events"] = build_events([x for x in m["machines"] if not x.get("generated")])
+        m.pop("_mission_eval", None)
+        return m
+
+    def test_a_chain_is_not_blocked_by_its_own_next_hop(self):
+        p = copy.deepcopy(GOLD)
+        p["machines"][0]["transitions"] = [t for t in p["machines"][0]["transitions"] if t["id"] != "cancel_archive"]
+        r = self.evaluate(p)
+        self.assertEqual([m["status"] for m in r["milestones"]], ["ready", "ready"])
+        self.assertEqual(r["design_findings"], [])
+        self.assertTrue(r["milestones"][0]["interim"])
+
+    def test_a_parallel_route_is_not_taken_for_the_code(self):
+        p = copy.deepcopy(GOLD)
+        p["machines"][0]["transitions"].append(
+            {"id": "force_reopen", "from": "done", "to": "open", "event": "POST /admin/reopen", "channel": "http",
+             "entry": True, "auth": ["admin"], "planned": True})
+        els = {e["ref"]: e for e in self.evaluate(p)["elements"]}
+        self.assertEqual(els["tasks.board:Task#force_reopen"]["status"], "pending")
+
+    def test_a_change_is_landed_only_when_the_code_has_all_of_it(self):
+        p = copy.deepcopy(GOLD)
+        real = next(t for x in self.model["machines"] if x["id"] == "tasks.board:Task"
+                    for t in x["transitions"] if t["id"] == "complete")
+        p["machines"][0]["transitions"].append(
+            dict({k: real[k] for k in ("id", "from", "to", "event") if k in real}, planned=True, change=True,
+                 emits=[{"event": "task.done", "channel": "queue"}]))
+        els = {e["ref"]: e for e in self.evaluate(p)["elements"]}
+        self.assertEqual(els["tasks.board:Task#complete"]["status"], "pending")
+        self.assertIn("queue:task.done", els["tasks.board:Task#complete"]["detail"])
+
+    def test_breaking_a_broken_invariant_further_is_caught(self):
+        m = self.with_real(transitions=[{"id": "legacy_archive", "from": "done", "to": "archived",
+                                         "event": "POST /legacy", "channel": "http", "entry": True}])
+        p = copy.deepcopy(GOLD)
+        p["machines"][0]["transitions"].append({"id": "auto_archive", "from": "open", "to": "archived",
+                                                "event": "nightly", "channel": "cron", "entry": True, "planned": True})
+        self.assertIn("mission-invariant", {f["check"] for f in self.evaluate(p, m)["design_findings"]})
+        self.assertNotIn("mission-invariant", {f["check"] for f in self.evaluate(copy.deepcopy(GOLD), m)["design_findings"]})
+
+    def test_a_real_hop_carries_the_plan_on(self):
+        m = self.with_real(states=[{"id": "purged", "kind": "normal"}],
+                           transitions=[{"id": "purge", "from": "archived", "to": "purged", "event": "purge",
+                                         "channel": "internal"}])
+        p = copy.deepcopy(GOLD)
+        p["machines"][0]["states"] = [{"id": "gone", "kind": "terminal", "planned": True}]
+        p["machines"][0]["transitions"] = [
+            {"id": "archive", "from": "done", "to": "archived", "event": "POST /a", "channel": "http", "entry": True,
+             "auth": ["user"], "planned": True},
+            {"id": "forget", "from": "purged", "to": "gone", "event": "forget", "channel": "internal", "planned": True}]
+        r = self.evaluate(p, m)
+        self.assertNotIn("plan-orphan", {f["check"] for f in r["design_findings"]})
+        self.assertFalse(any(e["orphan"] for e in r["elements"]))
+
+    def test_removing_something_that_is_not_there_is_refused(self):
+        p = copy.deepcopy(GOLD)
+        p["removes"] = ["tasks.board:Task#reopn"]
+        errors = planning.model_errors(p, self.model, self.model.get("mission"), None)
+        self.assertTrue(any("reopn" in e for e in errors))
+
+    def test_a_hand_edited_mission_wins_over_a_stale_proposal(self):
+        import os
+        out = tasks_out(())
+        stale = read_json(out / "mission.json")
+        write_json(out / "mission.proposed.json", stale)
+        os.utime(out / "mission.proposed.json", (1, 1))
+        edited = copy.deepcopy(stale)
+        edited["invariants"].append({"id": "hand-edit", "text": "Added by hand.", "severity": "medium"})
+        write_json(out / "mission.json", edited)
+        planning.add_feature(out, "export-tasks", "A person can export their tasks.")
+        ids = {i["id"] for i in read_json(out / "mission.proposed.json")["invariants"]}
+        self.assertIn("hand-edit", ids)

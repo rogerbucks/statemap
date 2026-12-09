@@ -337,13 +337,19 @@ to the plan (or the mission), not the code. The real model is never changed.
 - Left out on purpose: the `mission-capability` finding for the capability the plan
   serves (it is expected to be unmet until the last milestone; `plan-goal-unreached` covers
   it there).
+- What a plan adds: a finding the copy with no milestone applied lacks, one it makes more
+  severe, or an invariant already broken in the code that the plan breaks in a further way.
 - A milestone with any design finding is **blocked**, and every later one **waiting**: each
   milestone must pass the checks before the next counts as planned.
+- **Interim** findings do not block: a finding at milestone k that a later milestone clears
+  (a planned state's way onward usually comes in the next milestone, so it looks like a dead
+  end until then). They are listed on the milestone as `interim`. Broken invariants and
+  security findings are never interim: each milestone ships on its own.
 - Verify: there is no code to read. A person reads the design finding against the plan:
   if the check's reading is right, change the plan; if the plan is right and the check is
   not, say so in the plan's `questions`.
 
-Three checks exist only for plans:
+Four checks exist only for plans:
 
 **`plan-drops-experience`** (high): an experience item in the accepted mission that binds
 states or transitions loses them under the plan: the plan removes one (`removes`), changes a
@@ -361,10 +367,18 @@ proving a lower privilege than its `reach` binding needs.
 through the plan, so no milestone can build it.
 - False positives: a machine started by an event the plan does not show; add the emit.
 
+**`plan-clash`** (high): two accepted plans plan the same state or transition id
+differently, so the overlay can apply only one of them. Reported in the combined check.
+- False positives: none known; rename one, or make one plan build on the other.
+
 **Landed and drift.** Each planned element is compared with the real model on every build:
 `pending` (not in the code), `landed` (the code has it as planned; a transition matches by
-id or by the same from and to states, with at least the planned auth) or `drift` (the code
-has it, differently: other states, a different kind, weaker auth). Landed and drifted
+id, or by the same from and to states and the same event, and must carry every field the
+plan sets — event, channel, failure route, entry, emits — with at least the planned auth;
+guard and action are free text and not compared) or `drift` (the code
+has it, differently: other states, a different kind, weaker auth, a missing emit). A
+`change: true` transition stays `pending` until the code carries all of the change, and a
+`removes` entry must name something in the model when the plan is drafted. Landed and drifted
 elements are left as the code has them in the overlay: the code wins. A milestone whose
 elements have all landed is `landed`. Snapshots keep each plan's milestone statuses and
 counts, so `statemap diff` shows plan progress from one scan to the next.
