@@ -12,16 +12,18 @@ lint:
 test:
 	$(PY) -m unittest discover -s tests
 
-# Score the deterministic pipeline on the planted-defect fixtures.
+# Score the deterministic pipeline on the planted-defect fixtures, and planning on the tasks fixture.
 eval:
 	@sh evals/run_gold.sh > /dev/null && echo "eval: shop fixture passes"
 	@sh evals/run_ui_gold.sh > /dev/null && echo "eval: notes (UI) fixture passes"
+	@sh evals/run_plan_gold.sh > /dev/null && echo "eval: tasks (planning) fixture passes"
 
 # Refresh the gold fragments' hashes after editing the fixture code.
 gold:
 	$(PY) evals/fixtures/shop/make_gold.py
 	$(PY) evals/fixtures/expenses/make_gold.py
 	$(PY) evals/fixtures/notes/make_gold.py
+	$(PY) evals/fixtures/tasks/make_gold.py
 
 hooks:
 	git config core.hooksPath .githooks

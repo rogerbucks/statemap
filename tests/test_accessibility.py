@@ -69,6 +69,7 @@ class Contrast(unittest.TestCase):
             self.need(t["focus"], t["bg"], 3, f"{scheme} focus ring on page")
             self.need(t["focus"], t["card"], 3, f"{scheme} focus ring on card")
             self.need(STYLE["opportunity"]["accent"], t["bg"], 3, f"{scheme} opportunity outline") if scheme == "light" else None
+            self.need(STYLE["planned"]["accent"], t["bg"], 3, f"{scheme} planned outline") if scheme == "light" else None
 
 
 class Page(HTMLParser):

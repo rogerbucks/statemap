@@ -1,6 +1,6 @@
 ---
 name: statemap
-description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file; or to check whether a codebase does what it is for (is feature X there and working, does it meet a stated mission, what is its likely mission); or to find what code and tests could be removed, merged or simplified; or to check procedures, policies, runbooks and process diagrams (Markdown, BPMN, Mermaid, PlantUML) for gaps and contradictions the same way. Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
+description: Use when asked to review a codebase (any size) for missing states, dead ends, missing links, contradictions, unhandled errors or security gaps by modelling it as state machines; when asked to turn code into a state machine or statechart; or for a workflow, code structure, security and solution architecture review done file by file; or to check whether a codebase does what it is for (is feature X there and working, does it meet a stated mission, what is its likely mission); or to find what code and tests could be removed, merged or simplified; or to plan a feature as draft states before any code exists, or work back from an unmet mission capability to the current code in checked milestones; or to check procedures, policies, runbooks and process diagrams (Markdown, BPMN, Mermaid, PlantUML) for gaps and contradictions the same way. Builds a layered state machine from per-file fragments, checks it mechanically, has every finding verified against the code, renders a report and action list, and can fix confirmed findings on request.
 ---
 
 # statemap: layered state machine review
@@ -20,6 +20,11 @@ for missing loading, error and success states, empty states, dead-end screens,
 unconfirmed destructive actions and friction, and an optional **opportunities** pass
 proposes bold improvements, shown apart from the findings and never turned into work
 until a person promotes one.
+
+**Feature planning** designs before code: a feature, or the missing hops from the code
+to an unmet capability, is drafted as planned states and transitions, checked with the same
+checks over a copy of the model, split into milestones that each must pass, and tracked as
+the code lands. Design findings are kept apart: never verified, listed or fixed.
 
 Works on a repo of any size: models only ever read one shard of files at a time, and
 scripts do the merging, checking and rendering.
@@ -56,6 +61,7 @@ subagent job still to run with the model tier for it.**
 | 5b | optional: `S mission derive` (or write `mission.json`), `S mission accept`; `S mission bind`, `S mission accept-bindings` | subagents, the user accepts |
 | 5c | optional: `S brief simplify <component>` | subagents |
 | 5d | optional diverge lane: `S brief opportunities <component>`; `S opportunity list`, `S opportunity promote <id>` | subagents, the user promotes |
+| 5e | optional: `S plan feature <id> "<text>"` or `S plan workback [<capability>]`; `S validate --planned`; `S plan status`; `S plan accept <id>` | scripts and subagents, the user accepts |
 | 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
 | 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
 | 7 | `S finish` (build, analyse, verdicts, fixes, reviews, snapshot, tasks, render) | script |
@@ -74,6 +80,8 @@ Read `references/model-routing.md` before dispatching. In short:
 - **`deepest`** for the security pass on components with critical files, and as the
   independent second verifier on critical findings and high security findings.
 - **`deepest`** also for the opportunities pass (5d), where taste and breadth matter most.
+- **`strong`** for the feature and work-back planners (5e); the anchors, milestones,
+  checks and confidence are scripts.
 - **Fix:** `mid`, or `strong` for critical, security and paradox findings.
 - Tiers map to models in `config.json` → `models`; the reference says which model each
   tier means today.
@@ -237,6 +245,43 @@ one, say so to the user and suggest adding it.
 Visual polish (layout, colour, spacing, type) is out of scope: it needs a separate skill
 working from the running app.
 
+### 5e. Plan features (optional; before the code exists)
+
+Use it when the user wants to design a feature before building it ("plan X", "what would
+it take to add Y"), or asks how to get from the code to a mission capability that is
+missing or partial. Needs an accepted mission for a work-back plan; a feature plan adds its
+own capability.
+
+1. **A new feature:** `S plan feature <id> "<text>"` adds a `must` capability marked
+   `planned: true` to `mission.proposed.json` and writes the brief
+   `references/prompts/plan-feature.md`. Show the user the capability; on their yes,
+   `S mission accept`.
+2. **An unmet capability:** `S plan workback` (or `S plan workback <capability>`). A script
+   searches the model backwards from each missing or partial capability's `reach` goal and
+   lists the nearest real states the code reaches (the anchors), with the existing hops
+   from where it would land; then it writes the brief `references/prompts/plan-workback.md`.
+3. Run each brief on a `strong` subagent. It drafts only the missing hops, from the goal
+   back to the anchor, as `<OUT>/planned/<id>.json` (schema `statemap.planned/1`): draft
+   machines, states and transitions marked `planned: true`, keeping the mission's
+   invariants and every experience item with bound states. `S validate --planned` checks it.
+4. `S plan status` (and every `S build`) merges each plan over a copy of the model, tagged
+   with the plan id, and orders it into **milestones** by distance from real code: a
+   planned state one step further than the state the plan reaches it from, a transition
+   with its further end. Each milestone is checked with the earlier ones applied: **ready**
+   when it passes, **blocked** by design findings, **waiting** behind a blocked one. It
+   shows what each moves to met, the findings it resolves, and confidence, which falls
+   with distance (high one step from real code, medium two, low beyond). A plan the
+   checks block goes back to its planner with the design findings.
+5. **Show the user the plan and its milestones, and get their yes**, then
+   `S plan accept <id>`; that also freezes the milestone numbers. Plans are proposals until
+   then. `S build --with-planned` writes `<name>.planned.statemap.json`, the model with
+   every usable plan applied, for inspection.
+6. As the code is built, every build marks each planned element **landed** (the code has
+   it as planned) or **drift** (differently), and snapshots carry plan progress into
+   `S diff`. The report has a **Planned features** section; design findings never reach
+   tasks.md, the verifiers or a fixer. Once a plan has landed, bind the capability
+   (`S mission bind`) so the real model shows it met.
+
 ### 6. Analyse and verify
 
 1. `S analyse`.
@@ -348,8 +393,9 @@ their own small table next to it.
 - `references/document-guide.md`: how documents and process files become fragments.
 - `references/checks.md`: every check, how to verify it, its false positives.
 - `references/prompts/`: brief templates for extract, audit, lift, security, verify, fix,
-  review, simplify, opportunities, mission-derive and mission-bind.
-- `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission and
-  expectation schemas.
+  review, simplify, opportunities, mission-derive, mission-bind, plan-feature and
+  plan-workback.
+- `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission,
+  expectation and planned schemas.
 - `style/statemap.style.json`: the default report style, copied into each bundle.
 - `scripts/statemap.py` and `scripts/smlib/`: the pipeline.

@@ -444,6 +444,74 @@ def opportunities_section(ctx: Ctx) -> str:
             'small is a day or less, medium a week, large more.</p>' + "".join(items) + "</section>")
 
 
+def planned_section(ctx: Ctx) -> str:
+    """Planned features: designs checked as an overlay, apart from the findings about the code.
+    A card per plan at every altitude; milestones and design findings at Working; every element
+    with its landed or drift status and confidence at Full."""
+    plans = ctx.model.get("plans") or {}
+    rows = plans.get("plans", [])
+    st = ctx.style["planned"]
+    head = ('<section id="planned" class="plans"><h2>Planned features <span class="muted">· designs, not defects</span></h2>'
+            '<p class="muted">Draft states and transitions for capabilities the code does not meet yet, checked with the same '
+            'checks over a copy of the model. Design findings are about the plan, not the code: they are never verified, '
+            'listed in tasks.md or sent to a fixer. Confidence falls with distance from real code.</p>')
+    if not rows and not plans.get("unusable"):
+        return ""
+    cards = []
+    for r in rows:
+        ms = Counter(m["status"] for m in r["milestones"])
+        tag = "accepted" if r["status"] == "accepted" else "proposal"
+        cards.append(f'<a class="card plan-card" href="#plan-{esc(r["id"])}"><div class="big">{len(r["design_findings"])}</div>'
+                     f'<div>design finding(s) · <strong>{esc(r["id"])}</strong> ({tag})</div>'
+                     f'<div class="muted">{len(r["milestones"])} milestone(s): '
+                     + ", ".join(f"{n} {esc(k)}" for k, n in sorted(ms.items()))
+                     + f' · {r["counts"]["landed"]} of {len(r["elements"])} landed</div></a>')
+    legend = " ".join(f'<span class="pill" style="background:{v["colour"]}">{esc(v["label"])}</span>'
+                      for v in st["milestone"].values())
+    body = [head, f'<div class="cards">{"".join(cards)}</div><p class="legend">{legend}</p>']
+    for r in rows:
+        tag = ("accepted " + esc((r.get("accepted") or "")[:10])) if r["status"] == "accepted" else \
+            "proposal: needs a person&#39;s yes (<code>statemap plan accept</code>)"
+        body.append(f'<article class="plan lvl-w" id="plan-{esc(r["id"])}"><h3>{esc(r["id"])} <span class="muted">· '
+                    f'{esc(r["kind"])} for capability <code>{esc(r["capability"])}</code> · {tag}</span></h3>'
+                    f'<p>{md(r.get("summary") or "")}</p><p class="muted">Goal <code>{esc(r["goal"])}</code>'
+                    + (f' · anchor <code>{esc(r["anchor"])}</code>' if r.get("anchor") else "")
+                    + f' · confidence {esc(r["confidence"])}</p>')
+        els = {e["ref"]: e for e in r["elements"]}
+        found = {f["id"]: f for f in r["design_findings"]}
+        for m in r["milestones"]:
+            ms = st["milestone"].get(m["status"], {"colour": "#5F5E5A", "label": m["status"]})
+            met = ", ".join(f"<code>{esc(c)}</code>" for c in m["moves_to_met"]) or "none yet"
+            items = []
+            for ref in m["elements"]:
+                e = els[ref]
+                es = st["element"].get(e["status"], {"colour": "#5F5E5A", "label": e["status"]})
+                items.append(f'<li><span class="pill" style="background:{es["colour"]}">{esc(es["label"])}</span> '
+                             f'<code>{esc(ref)}</code> <span class="muted">confidence {esc(e["confidence"])}'
+                             + (f' · {esc(e["detail"])}' if e.get("detail") else "")
+                             + (" · not connected to real code" if e.get("orphan") else "") + "</span></li>")
+            design = "".join(
+                f'<p class="design sev-{esc(found[i]["severity"])}"><span class="pill" '
+                f'style="background:{ctx.sev_colour(found[i]["severity"])}">{esc(found[i]["severity"])}</span> '
+                f'<code>{esc(found[i]["check"])}</code> <span class="muted">{esc(i)}</span> {md(found[i]["message"])}</p>'
+                for i in m["design_findings"] if i in found)
+            body.append(f'<div class="milestone"><p><span class="pill" style="background:{ms["colour"]}">'
+                        f'{esc(ms["label"])}</span> <strong>Milestone {m["n"]}</strong> · confidence {esc(m["confidence"])}'
+                        f' · moves to met: {met}'
+                        + (f' · resolves {len(m["resolves"])} finding(s)' if m["resolves"] else "") + "</p>"
+                        f'<ul class="lvl-f">{"".join(items)}</ul>{design}</div>')
+        if r.get("questions"):
+            body.append("<ul>" + "".join(f"<li>Question: {md(q)}</li>" for q in r["questions"]) + "</ul>")
+        body.append("</article>")
+    comb = plans.get("combined") or {}
+    if comb.get("design_findings"):
+        body.append(f'<p class="lvl-w"><strong>Accepted plans together</strong> ({esc(", ".join(comb["plans"]))}): '
+                    + "; ".join(f'<code>{esc(f["check"])}</code> {md(f["message"])}' for f in comb["design_findings"]) + "</p>")
+    for u in plans.get("unusable", []):
+        body.append(f'<p class="warnline">Not used: <code>planned/{esc(u["file"])}</code>: {esc("; ".join(u["errors"][:3]))}</p>')
+    return "".join(body) + "</section>"
+
+
 def working(ctx: Ctx) -> str:
     findings = ctx.model.get("findings", [])
     out = ['<section id="working" class="lvl-w"><h2>Findings</h2>'
@@ -584,6 +652,10 @@ th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertic
 .opps{margin-top:34px;border:2px dashed OPPACCENT;border-radius:12px;padding:4px 18px 12px}
 .opps h2{border-bottom-color:OPPACCENT}.opp-card{border-top:4px solid OPPACCENT;border-radius:0 0 10px 10px}
 .opp{border:1px dashed OPPACCENT;border-radius:8px;padding:8px 12px;margin:8px 0}.opp p{margin:4px 0}.opp ul{margin:4px 0}
+.plans{margin-top:34px;border:2px dotted PLANACCENT;border-radius:12px;padding:4px 18px 12px}
+.plans h2{border-bottom-color:PLANACCENT}.plan-card{border-top:4px solid PLANACCENT;border-radius:0 0 10px 10px}
+.plan{border:1px dotted PLANACCENT;border-radius:8px;padding:8px 12px;margin:8px 0}.milestone{margin:6px 0 10px}
+.milestone p,.design{margin:4px 0}
 @media print{
  :root{LIGHTVARS}
  body{font-size:11pt;background:#fff;color:#000}.skip,nav.alts{display:none}.done{display:none}
@@ -616,8 +688,9 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     css = CSS.replace("FONT", style["font"]).replace("MONO", style["mono"]).replace("SEVBORDERS", sev_borders)
     css = css.replace("OPPACCENT", style["opportunity"]["accent"]).replace("LIGHTVARS", _vars("light")).replace("DARKVARS", _vars("dark"))
     css = css.replace("DIAGRAMBG", DIAGRAM_BG).replace("DIAGRAMTEXT", DIAGRAM_TEXT)
+    css = css.replace("PLANACCENT", style["planned"]["accent"])
     title = f"statemap · {model['bundle']}"
-    body = f"{delta_section(ctx, out)}{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{full(ctx, paths)}"
+    body = f"{delta_section(ctx, out)}{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{planned_section(ctx)}{full(ctx, paths)}"
     # Every section is a named region: its h2 names it.
     body = re.sub(r'<section id="([\w-]+)"((?: class="[^"]*")?)><h2>', r'<section id="\1"\2 aria-labelledby="h-\1"><h2 id="h-\1">', body)
     body = body.replace("<th>", '<th scope="col">')

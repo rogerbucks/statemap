@@ -70,6 +70,7 @@ def modelled_hashes(out: Path) -> dict[str, str]:
 
 
 def make_snapshot(model: dict[str, Any], out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
+    from .planning import snapshot_rows
     findings = {
         f["id"]: {k: f.get(k) for k in ("check", "severity", "status", "subject") if f.get(k) is not None}
         | {"title": f.get("message", "")[:140]}
@@ -102,6 +103,7 @@ def make_snapshot(model: dict[str, Any], out: Path, cfg: dict[str, Any]) -> dict
         "findings": findings,
         "gaps": gaps,
         "mission": mission,
+        "plans": snapshot_rows(model),
         "files": {},
     }
 
@@ -191,6 +193,7 @@ def diff_snapshots(cur: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]:
                     now=m.get("status")) for i, m in cm.items() if pm.get(i, {}).get("status") != m.get("status")]
     mission += [dict(id=i, kind=m.get("kind"), title=m.get("title", ""), was=m.get("status"), now="removed")
                 for i, m in pm.items() if i not in cm]
+    plans = plan_progress(cur.get("plans") or {}, prev.get("plans") or {})
     cfiles, pfiles = cur.get("files", {}), prev.get("files", {})
     extracted = sorted(p for p, h in cfiles.items() if pfiles.get(p) != h)
     reused = sorted(p for p, h in cfiles.items() if pfiles.get(p) == h)
@@ -205,8 +208,30 @@ def diff_snapshots(cur: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]:
                      "rechecked": _sorted(rechecked)},
         "gaps": {"opened": gaps_opened, "closed": gaps_closed},
         "mission": mission,
+        "plans": plans,
         "files": {"extracted": extracted, "reused": len(reused), "removed": removed},
     }
+
+
+def _plan_line(p: dict[str, Any] | None) -> str:
+    if not p:
+        return "not planned"
+    ms = ", ".join(f"m{n} {st}" for n, st in sorted(p.get("milestones", {}).items(), key=lambda kv: int(kv[0])))
+    total = sum(p.get(k, 0) for k in ("pending", "landed", "drift"))
+    return (f"{p.get('status', 'proposed')}; {ms or 'no milestones'}; {p.get('landed', 0)} of {total} landed"
+            + (f", {p['drift']} drift" if p.get("drift") else "") + f"; {p.get('design', 0)} design finding(s)")
+
+
+def plan_progress(cur: dict[str, Any], prev: dict[str, Any]) -> list[dict[str, Any]]:
+    """Plans whose milestones, landed elements or design findings changed between two scans."""
+    keys = ("status", "milestones", "pending", "landed", "drift", "design")
+    rows = []
+    for pid in sorted(set(cur) | set(prev)):
+        a, b = prev.get(pid), cur.get(pid)
+        if a and b and all(a.get(k) == b.get(k) for k in keys):
+            continue
+        rows.append({"id": pid, "was": _plan_line(a), "now": _plan_line(b) if b else "removed"})
+    return rows
 
 
 def current_diff(out: Path, against: str | None = None) -> dict[str, Any] | None:
@@ -264,6 +289,10 @@ def text_report(d: dict[str, Any] | None, limit: int = 12) -> list[str]:
     out.append(f"Mission capabilities changed: {len(d['mission'])}")
     for r in d["mission"][:limit]:
         out.append(f"  - {r['kind']} {r['id']}: {r['was']} -> {r['now']}")
+    if d.get("plans"):
+        out.append(f"Planned features changed: {len(d['plans'])}")
+        for r in d["plans"][:limit]:
+            out.append(f"  - {r['id']}: {r['was']} -> {r['now']}")
     return out
 
 

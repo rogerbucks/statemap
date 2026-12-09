@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__, delta, mission, opportunities, simplify
+from . import __version__, delta, mission, opportunities, planning, simplify
 from .checks import CHECKS, FIX_ROUND_CAP, analyse, check_gap_move, check_move, lifecycle_row, match_gaps, move, statuses
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
@@ -137,6 +137,8 @@ def cmd_brief(args, out: Path) -> int:
 
 
 def cmd_validate(args, out: Path) -> int:
+    if args.planned:
+        return _validate_planned(args, out)
     if args.simplify or args.opportunities:
         folder, checker = ("opportunities", check_opportunities) if args.opportunities else ("simplify", check_simplify)
         paths = [Path(p) for p in args.paths] or sorted((out / folder).glob("*.json"))
@@ -176,6 +178,26 @@ def cmd_validate(args, out: Path) -> int:
     return 1 if errors else 0
 
 
+def _validate_planned(args, out: Path) -> int:
+    """Planned fragments: the schema on their own, then against the model and mission when there is one."""
+    cfg = load_config(out)
+    paths = [Path(p) for p in args.paths] or planning.plan_paths(out)
+    src = bundle_paths(out, cfg["name"])["source"]
+    model = _load(out, cfg) if src.exists() else None
+    bad = 0
+    for path in paths:
+        doc, errors = planning.read_plan(path)
+        if doc is not None and model is not None:
+            errors = planning.model_errors(doc, model, model.get("mission"), planning.proposed_mission(out))
+        bad += len(errors)
+        print(("FAIL " if errors else "ok ") + str(path))
+        for e in errors:
+            print(f"  error: {e}")
+    if not paths:
+        print(f"no planned fragments in {planning.PLANNED_DIR}/")
+    return 1 if bad else 0
+
+
 def _save(out: Path, cfg: dict[str, Any], model: dict[str, Any]) -> Path:
     path = bundle_paths(out, cfg["name"])["source"]
     write_json(path, model)
@@ -199,10 +221,17 @@ def cmd_build(args, out: Path) -> int:
     mission.attach(model, out)
     simplify.attach(model, out)
     opportunities.attach(model, out)
+    plans = planning.refresh(model, out)  # planned fragments: checked as an overlay, never merged into the model
     path = _save(out, cfg, model)
     layers = Counter(m["layer"] for m in model["machines"])
     print(f"built {path.name}: {len(model['machines'])} machines (" + ", ".join(f"{k} {v}" for k, v in sorted(layers.items()))
           + f"), {len(model['events'])} events, {len(model['problems'])} problem(s)")
+    if plans:
+        n = sum(len(r["design_findings"]) for r in plans["plans"]) + len(plans["combined"].get("design_findings", []))
+        print(f"{len(plans['plans'])} plan(s) checked as an overlay: {n} design finding(s) (`statemap plan status`)")
+    if getattr(args, "with_planned", False):
+        over = planning.write_overlay(model, out, cfg["name"])
+        print(f"overlay with every usable plan applied: {over}" if over else f"no usable plans in {planning.PLANNED_DIR}/")
     return 0
 
 
@@ -569,6 +598,12 @@ def cmd_tasks(args, out: Path) -> int:
             e = g["evidence"][0]
             lines.append(f"- [ ] **{g.get('severity', '?')}{' · ' + g['check'] if g.get('check') else ''}** ({g['id']}): "
                          f"{g['summary']} ({e['file']}:{e['line']}; seen while verifying {g['while_verifying']})")
+    planned = model.get("plans") or {}
+    n_design = sum(len(r["design_findings"]) for r in planned.get("plans", []))
+    if planned.get("plans"):
+        lines += ["", f"_{len(planned['plans'])} planned feature(s) with {n_design} design finding(s) are designs, not "
+                  "defects in the code, so they are not listed here: see the report's Planned section and "
+                  "`statemap plan status`._"]
     ideas = [o for o in model.get("opportunities", [])
              if o["id"] not in {p["id"] for p in model.get("opportunities_promoted", [])}]
     if ideas:
@@ -583,9 +618,54 @@ def cmd_tasks(args, out: Path) -> int:
 
 def cmd_plan(args, out: Path) -> int:
     cfg = load_config(out)
+    if getattr(args, "action", None):
+        return _plan_action(args, out, cfg)
     lines = dispatch_plan(out, cfg)
+    src = bundle_paths(out, cfg["name"])["source"]
+    lines += planning.dispatch_lines(out, cfg, _load(out, cfg) if src.exists() else None)
     print("\n".join(lines) if lines else "nothing left to dispatch; run `statemap status`")
     print("model tiers: " + ", ".join(f"{k}={v}" for k, v in cfg["models"].items()), file=sys.stderr)
+    return 0
+
+
+def _plan_action(args, out: Path, cfg: dict[str, Any]) -> int:
+    """Feature planning: feature, workback, status, accept. Drafts are proposals until a person accepts them."""
+    tier = cfg["models"].get("plan", "strong")
+    act = args.action
+    if act == "feature":
+        if not args.id or not args.text:
+            raise StatemapError('plan feature needs an id and the capability in words: statemap plan feature <id> "<text>"')
+        path = planning.add_feature(out, args.id, args.text, args.priority or "must", args.actor)
+        print(f"proposed capability {args.id} in {path.name}: show it to the person, then `statemap mission accept`")
+        print(planning.brief_feature(out, cfg, args.id, args.text))
+        print(f"run the brief on the {tier} tier; then `statemap plan status`, and `statemap plan accept {args.id}` "
+              "after the person's yes", file=sys.stderr)
+        return 0
+    model = _load(out, cfg)
+    if act == "workback":
+        targets = planning.workback_targets(model)
+        if args.id:
+            targets = [t for t in targets if t["capability"] == args.id]
+            if not targets:
+                raise StatemapError(f"{args.id!r} is not a missing or partial capability (`statemap mission status`)")
+        if not targets:
+            print("no missing or partial capability with an accepted mission and bindings: nothing to work back from")
+            return 0
+        for t in targets:
+            print(f"{t['capability']} ({t['priority']}, {t['status']}):")
+            for line in planning._anchor_lines(t):
+                print(f"  {line}")
+            print(f"  brief: {planning.brief_workback(out, cfg, t)}")
+        print(f"run each brief on the {tier} tier; then `statemap plan status`", file=sys.stderr)
+        return 0
+    if act == "accept":
+        if not args.id:
+            raise StatemapError("plan accept needs the plan id (`statemap plan status` lists them)")
+        doc = planning.accept(out, model, args.id)
+        print(f"accepted plan {doc['id']}: {max(doc['milestones'].values(), default=1)} milestone(s), numbering frozen")
+    res = planning.refresh(model, out)
+    _save(out, cfg, model)
+    print(planning.status_json(res) if args.json else "\n".join(planning.status_lines(res)))
     return 0
 
 
@@ -859,11 +939,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--simplify", action="store_true", help="check simplify records (default: all in simplify/)")
     s.add_argument("--opportunities", action="store_true",
                    help="check opportunities records (default: all in opportunities/)")
+    s.add_argument("--planned", action="store_true", help="check planned fragments (default: all in planned/)")
     sub.add_parser("snapshot", help="save this scan's snapshot to history/ (finish does it)")
     s = sub.add_parser("diff", help="what changed since the last scan")
     s.add_argument("--against", default="previous", metavar="SNAPSHOT",
                    help='a snapshot id from history/, or "previous" (default)')
-    sub.add_parser("build", help="stages 3-4: stitch fragments and lift the architecture layer")
+    s = sub.add_parser("build", help="stages 3-4: stitch fragments and lift the architecture layer")
+    s.add_argument("--with-planned", action="store_true",
+                   help="also write <name>.planned.statemap.json: the model with every usable plan applied")
     s = sub.add_parser("analyse", help="stage 6: run the checks")
     s.add_argument("--only", help="comma-separated check ids")
     sub.add_parser("verdicts", help="stage 6: apply verifier verdicts to findings")
@@ -873,7 +956,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--only", help="comma-separated check ids")
     s.add_argument("--link-template")
     sub.add_parser("status", help="where the review stands and what to run next")
-    sub.add_parser("plan", help="every subagent job still to run, with its model tier")
+    s = sub.add_parser("plan", help="every subagent job still to run, with its model tier; or plan features")
+    s.add_argument("action", nargs="?", choices=["feature", "workback", "status", "accept"],
+                   help="feature: propose a capability and brief its planned fragment; workback: briefs for the "
+                        "missing hops to unmet capabilities; status: milestones, design findings, landed and drift; "
+                        "accept: a person's yes to a plan")
+    s.add_argument("id", nargs="?", help="feature id, capability (workback) or plan id (accept)")
+    s.add_argument("text", nargs="?", help="feature: the capability in words")
+    s.add_argument("--priority", choices=["must", "should", "could"], help="feature: default must")
+    s.add_argument("--actor", help="feature: the mission actor who uses it")
+    s.add_argument("--json", action="store_true", help="status: print the evaluation as JSON")
     sub.add_parser("fixes", help="stage 8: apply fix records to findings")
     s = sub.add_parser("retry", help="allow one more fix round for a finding that hit the cap and needs a decision")
     s.add_argument("id", help="finding id, F-...")
@@ -899,7 +991,8 @@ def main(argv: list[str] | None = None) -> int:
         args.only = None
     if not hasattr(args, "link_template"):
         args.link_template = None
-    for flag in ("verdicts", "fixes", "reviews", "simplify", "opportunities", "second", "run_tests"):
+    for flag in ("verdicts", "fixes", "reviews", "simplify", "opportunities", "planned", "second", "run_tests",
+                 "with_planned"):
         if not hasattr(args, flag):
             setattr(args, flag, False)
     if not hasattr(args, "since"):

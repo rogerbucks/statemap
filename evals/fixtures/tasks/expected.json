@@ -1,0 +1,17 @@
+{
+  "about": "What the planning stage must find on the tasks fixture. score_plans.py checks it.",
+  "plans": {
+    "archive-task": {
+      "milestones": 2,
+      "statuses": ["ready", "ready"],
+      "moves_to_met": {"2": ["archive-task"]},
+      "confidence": ["high", "medium"],
+      "design_checks": []
+    },
+    "archive-task-flawed": {
+      "blocked_at": 1,
+      "design_checks": ["dead-end-state", "mission-invariant", "plan-drops-experience", "plan-goal-unreached"]
+    }
+  },
+  "real_findings": ["mission-capability", "unreachable-state"]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "statemap.planned/1",
+  "id": "archive-task-flawed",
+  "kind": "workback",
+  "capability": "archive-task",
+  "goal": "tasks.board:Task@archived",
+  "anchor": "tasks.board:Task@done",
+  "summary": "A deliberately flawed plan: a nightly job archives open tasks with no person asking, an export with no way back, and reopen dropped.",
+  "status": "proposed",
+  "drafted_by": "gold (hand-written, flawed on purpose)",
+  "machines": [
+    {
+      "id": "tasks.board:Task",
+      "extends": true,
+      "states": [
+        {"id": "exporting", "kind": "normal", "planned": true, "label": "Being exported"}
+      ],
+      "transitions": [
+        {"id": "archive", "from": "done", "to": "archived", "event": "POST /tasks/<tid>/archive", "channel": "http",
+         "entry": true, "auth": ["user"], "planned": true},
+        {"id": "auto_archive", "from": "open", "to": "archived", "event": "nightly tidy", "channel": "cron",
+         "entry": true, "planned": true},
+        {"id": "export", "from": "archived", "to": "exporting", "event": "POST /tasks/<tid>/export", "channel": "http",
+         "entry": true, "auth": ["user"], "planned": true}
+      ]
+    }
+  ],
+  "removes": ["tasks.board:Task#reopen"]
+}
