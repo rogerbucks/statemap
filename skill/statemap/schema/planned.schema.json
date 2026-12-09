@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "statemap.planned/1",
+  "title": "statemap planned fragment: draft states and transitions for a feature before its code exists",
+  "description": "Kept in <OUT>/planned/<id>.json. Merged over the real model as an overlay so the checks run on the design; never written into the real model. A plan is a proposal until a person accepts it (`statemap plan accept <id>`).",
+  "type": "object",
+  "required": ["schema", "id", "kind", "capability", "goal", "machines"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"type": "string", "enum": ["statemap.planned/1"]},
+    "id": {"$ref": "#/$defs/id", "description": "The plan id; the file is named <id>.json"},
+    "kind": {"type": "string", "enum": ["feature", "workback"],
+             "description": "feature: drafted from `statemap plan feature`; workback: the missing hops from a real anchor to an unmet capability's goal"},
+    "capability": {"$ref": "#/$defs/id", "description": "The mission capability this plan meets"},
+    "goal": {"$ref": "#/$defs/ref", "description": "Where the capability is done: machine@state or machine#transition, in the model or in this plan"},
+    "anchor": {"$ref": "#/$defs/ref", "description": "The real state the plan builds from (machine@state). Work-back plans need one."},
+    "summary": {"type": "string"},
+    "status": {"type": "string", "enum": ["proposed", "accepted"], "description": "Set to accepted only by `statemap plan accept`"},
+    "accepted": {"type": "string", "description": "When a person accepted it (set by `statemap plan accept`)"},
+    "drafted_by": {"type": "string"},
+    "milestones": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1},
+                   "description": "Set by `statemap plan accept`: each element's milestone (m@s, m#t, -ref for a removal), frozen so the numbering does not shift as code lands"},
+    "constraints": {
+      "type": "array",
+      "description": "Mission invariants this plan keeps, and how",
+      "items": {
+        "type": "object", "required": ["invariant", "how"], "additionalProperties": false,
+        "properties": {"invariant": {"$ref": "#/$defs/id"}, "how": {"type": "string"}}
+      }
+    },
+    "keeps_experience": {"type": "array", "items": {"$ref": "#/$defs/id"},
+                         "description": "Experience items with bound states that this plan touches and keeps"},
+    "machines": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/machine"}},
+    "removes": {"type": "array", "items": {"$ref": "#/$defs/ref"},
+                "description": "Real states or transitions the design drops. A bound experience item may not be dropped."},
+    "questions": {"type": "array", "items": {"type": "string"}},
+    "notes": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"},
+    "ref": {"type": "string", "pattern": "^[A-Za-z0-9_.:/-]+[#@][A-Za-z0-9_.:>*-]+$"},
+    "machine": {
+      "type": "object",
+      "required": ["id", "states", "transitions"],
+      "additionalProperties": false,
+      "description": "planned: true for a new machine; extends: true to add to a machine already in the model",
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9_.:/-]+$"},
+        "planned": {"type": "boolean"},
+        "extends": {"type": "boolean"},
+        "layer": {"type": "string", "enum": ["architecture", "workflow", "code", "security"]},
+        "kind": {"type": "string"},
+        "name": {"type": "string"},
+        "component": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+$"},
+        "initial": {"type": "array", "items": {"type": "string"}},
+        "states": {"type": "array", "items": {"$ref": "#/$defs/state"}},
+        "transitions": {"type": "array", "items": {"$ref": "#/$defs/transition"}}
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["id", "kind", "planned"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]+$"},
+        "kind": {"type": "string", "enum": ["initial", "normal", "wait", "terminal", "error"]},
+        "planned": {"type": "boolean", "enum": [true]},
+        "label": {"type": "string"},
+        "trust": {"type": "string"},
+        "privilege": {"type": "string"},
+        "requires": {"type": "string"},
+        "has_timeout": {"type": "boolean"}
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": ["id", "from", "to", "event", "planned"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9_.:>*-]+$"},
+        "from": {"type": "string"},
+        "to": {"type": "string"},
+        "event": {"type": "string"},
+        "planned": {"type": "boolean", "enum": [true]},
+        "change": {"type": "boolean", "description": "true: this changes the real transition with the same id rather than adding one"},
+        "channel": {"type": "string", "enum": ["internal", "call", "http", "queue", "signal", "db", "cli", "cron", "ui", "external", "handoff"]},
+        "guard": {"type": "string"},
+        "auth": {"type": "array", "items": {"type": "string"}},
+        "action": {"type": "string"},
+        "emits": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["event"], "additionalProperties": false,
+            "properties": {"event": {"type": "string"}, "channel": {"type": "string"}}
+          }
+        },
+        "entry": {"type": "boolean"},
+        "can_fail": {"type": "boolean"},
+        "failure_to": {"type": "string"},
+        "retries": {"type": "boolean"},
+        "idempotent": {"type": "boolean"},
+        "writes": {"type": "array", "items": {"type": "string"}},
+        "locked": {"type": "boolean"},
+        "untrusted_input": {"type": "boolean"},
+        "sanitises": {"type": "boolean"},
+        "sink": {"type": "string"},
+        "crosses_boundary": {"type": "boolean"},
+        "why": {"type": "string", "description": "One line: what this hop is for"}
+      }
+    }
+  }
+}

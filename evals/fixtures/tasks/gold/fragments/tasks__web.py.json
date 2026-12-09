@@ -1,0 +1,10 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "tasks/web.py",
+  "sha256": "13c2ace3de208db0dd1544109be519cbdc5a59bab0a327208a1de6a5c7476852",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "tasks",
+  "machines": [],
+  "skipped": "framework stand-ins: a decorator and a user check"
+}

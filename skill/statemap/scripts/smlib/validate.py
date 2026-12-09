@@ -371,3 +371,50 @@ def validate_paths(out: Path, paths: list[Path]) -> tuple[int, list[str]]:
         report.extend(f"  error: {e}" for e in errors)
         report.extend(f"  warning: {w}" for w in warnings)
     return total, report
+
+
+def check_planned(doc: Any) -> list[str]:
+    """A planned fragment on its own: schema, a machine marked new or extending, references
+    inside new machines, unique ids, and no secret values. `planning.model_errors` checks it
+    against the model and the mission."""
+    errors = schema_validate(doc, _schema("planned"))
+    if errors:
+        return errors
+    seen_m: set[str] = set()
+    for m in doc["machines"]:
+        where = f"machine {m['id']}"
+        if m["id"] in seen_m:
+            errors.append(f"{where}: listed twice (put all its planned states and transitions under one entry)")
+        seen_m.add(m["id"])
+        if bool(m.get("planned")) == bool(m.get("extends")):
+            errors.append(f"{where}: mark it planned (a new machine) or extends (adds to a machine in the model), not both "
+                          "or neither")
+        if m.get("planned") and (not m.get("layer") or not m.get("kind")):
+            errors.append(f"{where}: a new machine needs layer and kind")
+        states = [s["id"] for s in m["states"]]
+        dupes = sorted({s for s in states if states.count(s) > 1})
+        if dupes:
+            errors.append(f"{where}: duplicate state ids {dupes}")
+        tids = [t["id"] for t in m["transitions"]]
+        tdupes = sorted({t for t in tids if tids.count(t) > 1})
+        if tdupes:
+            errors.append(f"{where}: duplicate transition ids {tdupes}")
+        if m.get("planned"):
+            known = set(states)
+            for init in m.get("initial", []):
+                if init not in known:
+                    errors.append(f"{where}: initial state {init!r} is not in its states")
+            if not m.get("initial") and not any(s["kind"] == "initial" for s in m["states"]):
+                errors.append(f"{where}: a new machine needs an initial state")
+            for t in m["transitions"]:
+                for key in ("from", "to", "failure_to"):
+                    v = t.get(key)
+                    if v and v != "*" and v not in known:
+                        errors.append(f"{where} transition {t['id']}: {key} {v!r} is not in its states")
+                if t.get("change"):
+                    errors.append(f"{where} transition {t['id']}: change needs a machine in the model (extends)")
+    if doc.get("status") == "accepted" and not doc.get("accepted"):
+        errors.append("status accepted is set only by `statemap plan accept`")
+    if secret_hits(doc):
+        errors.append("planned fragment contains what looks like a secret value")
+    return errors

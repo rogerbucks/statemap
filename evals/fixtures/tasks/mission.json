@@ -1,0 +1,26 @@
+{
+  "schema": "statemap.mission/1",
+  "source": "stated",
+  "outcome": {"text": "People keep track of what they have to do and what they have done."},
+  "intent": {"text": "Finishing work should feel quick and final, with a second chance."},
+  "actors": [{"id": "person", "text": "A signed-in person with tasks", "privilege": "user"}],
+  "capabilities": [
+    {"id": "add-task", "text": "A person adds a task", "priority": "must", "actor": "person"},
+    {"id": "finish-task", "text": "A person finishes a task", "priority": "must", "actor": "person"},
+    {"id": "archive-task", "text": "A person archives a finished task out of the way, and can restore it",
+     "priority": "must", "actor": "person"}
+  ],
+  "invariants": [
+    {"id": "never-archive-unseen", "text": "A task is never archived without a signed-in person asking for it",
+     "severity": "high"}
+  ],
+  "experience": {
+    "qualities": [
+      {"id": "quick-final", "text": "Quick and final", "evidence": [{"file": "README.md", "line": 5}]}
+    ],
+    "signature_moments": [
+      {"id": "second-chance", "text": "Reopening a task finished too soon",
+       "evidence": [{"file": "README.md", "line": 5}], "binds": ["tasks.board:Task#reopen"]}
+    ]
+  }
+}

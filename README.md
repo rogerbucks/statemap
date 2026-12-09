@@ -30,12 +30,14 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
 - `skill/statemap/`: the skill itself (what gets installed)
   - `SKILL.md`: the workflow Claude follows
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
-  - `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission and expectation schemas
+  - `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission, expectation and planned schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
 - `evals/fixtures/shop/`: a small app with 23 planted defects and 16 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
 - `evals/fixtures/notes/`: a small UI with five planted UX gaps and controls, scored by
   `evals/run_ui_gold.sh`
+- `evals/fixtures/tasks/`: a task board with one unmet capability, a gold plan and a
+  flawed one, scored by `evals/run_plan_gold.sh`
 - `tests/`: unit and end-to-end tests
 
 ## Use
@@ -109,6 +111,35 @@ lane pulls the other way, and keeps its output apart from the defects:
 
 Visual polish (layout, colour, spacing, type) is out of scope: it needs a separate skill
 working from the running app.
+
+### Feature planning: design before the code
+
+A feature, or the way from the code to a capability the mission says is missing, can be
+drafted as **planned** states and transitions before anything is built, and checked like
+the real model:
+
+```
+$S plan workback                   # unmet capabilities: anchors from a backward search, a brief per capability
+$S plan feature share "A person shares a task"   # a proposed must capability, and a brief for its plan
+$S validate --planned              # the subagent's planned/<id>.json
+$S plan status                     # milestones, what each moves to met, design findings, landed and drift
+$S plan accept <id>                # a person's yes; freezes the milestone numbers
+$S build --with-planned            # also writes <name>.planned.statemap.json, the model with the plans applied
+```
+
+- **An overlay, not an edit.** Plans live in `planned/` and are merged over a copy of the
+  model, every element tagged with its plan id. Findings the plan adds are **design
+  findings**, shown in their own report section and never verified, listed or fixed.
+- **Milestones that each pass the checks.** Planned elements are ordered by distance from
+  real code; each milestone is checked with the earlier ones applied and must pass before
+  the next counts. Confidence falls with distance from real code, and is shown.
+- **Kept to the mission.** The mission's invariants run over the design, and a plan may not
+  drop an experience item that has states bound to it.
+- **Tracked as it lands.** Each build marks planned elements landed or drifted, and
+  snapshots show plan progress in `$S diff`.
+
+`evals/fixtures/tasks/` is a small task board with one unmet capability, a gold plan that
+meets it in two milestones and a flawed plan the checks catch.
 
 ### Documents and process flows
 

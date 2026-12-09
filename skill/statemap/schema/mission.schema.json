@@ -261,6 +261,10 @@
               "type": "string"
             },
             "description": "How you would know it works: a test, a log line, an observable result"
+          },
+          "planned": {
+            "type": "boolean",
+            "description": "Set by `statemap plan feature`: a feature planned before its code exists. Its planned fragment is in planned/<id>.json"
           }
         }
       },

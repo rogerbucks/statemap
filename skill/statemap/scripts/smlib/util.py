@@ -53,6 +53,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "simplify": "strong",
         "review_critical": "deepest",
         "opportunities": "deepest",
+        "plan": "strong",
     },
     # The experience checks: past this many user steps to a must-have capability is friction.
     "experience": {"max_user_steps": 6},

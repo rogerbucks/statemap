@@ -298,6 +298,52 @@ lane that a person promoted (`statemap opportunity promote <id>`). It carries
   to send it to the fixers; reject (with a reason) to drop it. Taking the promotion back
   removes the finding rather than counting it as fixed.
 
+## Design (planned features)
+
+Planned fragments (`planned/<id>.json`, schema `statemap.planned/1`) are checked as an
+**overlay**: a copy of the model with the plan applied up to each milestone in turn. Every
+check above runs on that copy. A finding the plan adds, one that is not there with no
+milestone applied, becomes a **design finding**: category `design`, `source: design`, an id
+starting `D-`, its original category in `check_category`, and the plan and milestones it
+appears in. Design findings live in `model["plans"]`, never in `findings`: they are not
+verified, not in tasks.md and never in a fix brief. They are about the plan, so the fix is
+to the plan (or the mission), not the code. The real model is never changed.
+
+- Left out on purpose: the `mission-capability` finding for the capability the plan
+  serves (it is expected to be unmet until the last milestone; `plan-goal-unreached` covers
+  it there).
+- A milestone with any design finding is **blocked**, and every later one **waiting**: each
+  milestone must pass the checks before the next counts as planned.
+- Verify: there is no code to read. A person reads the design finding against the plan:
+  if the check's reading is right, change the plan; if the plan is right and the check is
+  not, say so in the plan's `questions`.
+
+Three checks exist only for plans:
+
+**`plan-drops-experience`** (high): an experience item in the accepted mission that binds
+states or transitions loses them under the plan: the plan removes one (`removes`), changes a
+bound transition (`change: true`) without listing the item in `keeps_experience`, or leaves
+it with no path from an entry point.
+- False positives: an item whose binding was wrong in the first place; fix the binding in
+  the mission rather than keep a state nobody needs.
+
+**`plan-goal-unreached`** (high): with every milestone applied, the capability the plan
+serves is still not met: its goal is unreachable through the plan, or reachable only
+proving a lower privilege than its `reach` binding needs.
+- False positives: a goal bound to the wrong state; rebind it.
+
+**`plan-orphan`** (medium): a planned element that no state the code reaches leads to
+through the plan, so no milestone can build it.
+- False positives: a machine started by an event the plan does not show; add the emit.
+
+**Landed and drift.** Each planned element is compared with the real model on every build:
+`pending` (not in the code), `landed` (the code has it as planned; a transition matches by
+id or by the same from and to states, with at least the planned auth) or `drift` (the code
+has it, differently: other states, a different kind, weaker auth). Landed and drifted
+elements are left as the code has them in the overlay: the code wins. A milestone whose
+elements have all landed is `landed`. Snapshots keep each plan's milestone statuses and
+counts, so `statemap diff` shows plan progress from one scan to the next.
+
 ## Adding a check
 
 1. Write a function in `scripts/smlib/checks.py` decorated with `@check("id", "category")`

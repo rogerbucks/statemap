@@ -1,0 +1,35 @@
+{
+  "schema": "statemap.planned/1",
+  "id": "archive-task",
+  "kind": "workback",
+  "capability": "archive-task",
+  "goal": "tasks.board:Task@archived",
+  "anchor": "tasks.board:Task@done",
+  "summary": "Archive a finished task after a short undo window. Restore already exists, so only the way in is missing.",
+  "status": "proposed",
+  "drafted_by": "gold (hand-written)",
+  "constraints": [
+    {"invariant": "never-archive-unseen",
+     "how": "archiving starts only from the signed-in archive route; the timer that settles it follows that route"}
+  ],
+  "machines": [
+    {
+      "id": "tasks.board:Task",
+      "extends": true,
+      "states": [
+        {"id": "archiving", "kind": "wait", "planned": true, "has_timeout": true,
+         "label": "Archived in a moment, with undo"}
+      ],
+      "transitions": [
+        {"id": "archive", "from": "done", "to": "archiving", "event": "POST /tasks/<tid>/archive", "channel": "http",
+         "entry": true, "auth": ["user"], "planned": true, "why": "the person asks to archive a finished task"},
+        {"id": "cancel_archive", "from": "archiving", "to": "done", "event": "POST /tasks/<tid>/archive/cancel",
+         "channel": "http", "entry": true, "auth": ["user"], "planned": true,
+         "why": "undo while the archive is still settling"},
+        {"id": "archive_settled", "from": "archiving", "to": "archived", "event": "archive window ends",
+         "channel": "internal", "planned": true, "why": "the undo window closes and the task is archived"}
+      ]
+    }
+  ],
+  "questions": ["How long should the undo window be?"]
+}

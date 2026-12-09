@@ -1,0 +1,11 @@
+{
+  "schema": "statemap.expectation/1",
+  "expectations": [
+    {"id": "add-reach", "for": "add-task", "kind": "reach", "to": "tasks.board:Task@open"},
+    {"id": "finish-reach", "for": "finish-task", "kind": "reach", "to": "tasks.board:Task@done"},
+    {"id": "archive-reach", "for": "archive-task", "kind": "reach", "to": "tasks.board:Task@archived",
+     "require_privilege": "user"},
+    {"id": "archive-never", "for": "never-archive-unseen", "kind": "never", "to": "tasks.board:Task@archived",
+     "unless_privilege": "user"}
+  ]
+}

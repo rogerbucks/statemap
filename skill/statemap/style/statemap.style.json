@@ -204,5 +204,47 @@
       "colour": "#888780",
       "label": "Still open"
     }
+  },
+  "planned": {
+    "about": "Planned features: designs before the code exists. Their own accent and a dotted outline, so design findings never read as defects in the code.",
+    "accent": "#534AB7",
+    "label": "Planned",
+    "milestone": {
+      "ready": {
+        "colour": "#0F6E56",
+        "label": "Ready: passes the checks"
+      },
+      "blocked": {
+        "colour": "#A32D2D",
+        "label": "Blocked: design findings"
+      },
+      "waiting": {
+        "colour": "#5F5E5A",
+        "label": "Waiting for an earlier milestone"
+      },
+      "landed": {
+        "colour": "#185FA5",
+        "label": "Landed in the code"
+      }
+    },
+    "element": {
+      "pending": {
+        "colour": "#5F5E5A",
+        "label": "Not in the code yet"
+      },
+      "landed": {
+        "colour": "#0F6E56",
+        "label": "Landed as planned"
+      },
+      "drift": {
+        "colour": "#854F0B",
+        "label": "In the code, but not as planned"
+      }
+    },
+    "confidence": {
+      "high": "One step from real code",
+      "medium": "Two steps from real code",
+      "low": "Three or more steps, or not connected"
+    }
   }
 }

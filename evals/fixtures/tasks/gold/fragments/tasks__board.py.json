@@ -1,0 +1,144 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "tasks/board.py",
+  "sha256": "17c87984e2ffe582c536b835d431d040c80f2e98fac8e07668225b1724acef3f",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "tasks",
+  "machines": [
+    {
+      "id": "tasks.board:Task",
+      "layer": "workflow",
+      "kind": "entity",
+      "name": "Task",
+      "long_lived": true,
+      "initial": [
+        "new"
+      ],
+      "states": [
+        {
+          "id": "new",
+          "kind": "initial",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "id": "open",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 10
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 11
+            }
+          ]
+        },
+        {
+          "id": "archived",
+          "kind": "normal",
+          "declared": true,
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 12
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "create",
+          "from": "new",
+          "to": "open",
+          "event": "POST /tasks",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "entry": true,
+          "auth": [
+            "user"
+          ],
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 25
+            }
+          ]
+        },
+        {
+          "id": "complete",
+          "from": "open",
+          "to": "done",
+          "event": "POST /tasks/<tid>/done",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "entry": true,
+          "auth": [
+            "user"
+          ],
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 34
+            }
+          ]
+        },
+        {
+          "id": "reopen",
+          "from": "done",
+          "to": "open",
+          "event": "POST /tasks/<tid>/reopen",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "entry": true,
+          "auth": [
+            "user"
+          ],
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 43
+            }
+          ]
+        },
+        {
+          "id": "restore",
+          "from": "archived",
+          "to": "done",
+          "event": "POST /tasks/<tid>/restore",
+          "channel": "http",
+          "source": "observed",
+          "confidence": "high",
+          "entry": true,
+          "auth": [
+            "user"
+          ],
+          "evidence": [
+            {
+              "file": "tasks/board.py",
+              "line": 52
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
