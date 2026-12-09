@@ -68,6 +68,9 @@ def tree_errors(expr: Any, where: str = "guard_expr", depth: int = 0) -> list[st
             out.append(f"{where}: op {expr['op']!r} is not one of {list(OPS)}")
         elif expr["op"] in ("in", "not in") and not isinstance(expr["value"], list):
             out.append(f"{where}: {expr['op']!r} needs a list value")
+        vals = expr["value"] if isinstance(expr["value"], list) else [expr["value"]]
+        if any(isinstance(v, float) and not math.isfinite(v) for v in vals):
+            out.append(f"{where}: value must be a finite number, not NaN or infinity")
         return out
     if keys == {"call"}:
         return [] if isinstance(expr["call"], str) and expr["call"].strip() else [f"{where}: call must be the call as written in the code"]
@@ -137,7 +140,7 @@ def dnf(expr: Any, neg: bool = False, depth: int = 0) -> list[Branch]:
 def _num(v: Any) -> float | None:
     if isinstance(v, bool):
         return None
-    return float(v) if isinstance(v, (int, float)) else None
+    return float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None  # NaN and infinity are not numbers to reason about
 
 
 def _pick_number(lo: float | None, lo_s: bool, hi: float | None, hi_s: bool, neq: list[Any]) -> float | None:
@@ -194,6 +197,11 @@ def solve_branch(terms: list[dict[str, Any]], calls: dict[str, bool]) -> tuple[s
                     hi, hi_s = n, op == "<"
             else:
                 unsure = True  # an order test on text, or a list test against a non-list
+        flat = [t["value"] for t in ts] + [x for t in ts if isinstance(t["value"], list) for x in t["value"]]
+        if any(isinstance(x, bool) for x in flat) and any(_num(x) is not None for x in flat):
+            unsure = True  # true/false mixed with numbers: Python reads True as 1, other languages do not
+        if any(isinstance(x, float) and not math.isfinite(x) for x in flat):
+            unsure = True
         if any(e != eq[0] for e in eq[1:]):
             return UNSAT, {}
         if lo is not None and hi is not None and (lo > hi or (lo == hi and (lo_s or hi_s))):
@@ -294,7 +302,9 @@ def example_text(wit: dict[str, Any]) -> str:
         if name.startswith("\1"):
             parts.append(f"{name[1:]} is {'true' if val else 'false'}")
         elif isinstance(val, dict) and "except" in val:
-            parts.append(f"{name} is anything but " + ", ".join(map(str, val["except"])))
+            parts.append(f"{name} is anything but " + ", ".join(
+                {True: "true", False: "false", None: "null"}.get(x, str(x)) if isinstance(x, (bool, type(None))) else str(x) for x in val["except"]))
         else:
-            parts.append(f"{name} = {val}")
+            shown = {True: "true", False: "false", None: "null"}.get(val, val) if isinstance(val, (bool, type(None))) else val
+            parts.append(f"{name} = {shown}")
     return " and ".join(parts)

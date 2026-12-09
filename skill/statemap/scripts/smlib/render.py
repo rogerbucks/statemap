@@ -350,7 +350,7 @@ def paths_list(m: dict[str, Any], ctx: Ctx) -> str:
         if sev:
             tags.append(f"▲ open {sev} problem")
         auto = plain.move_auto(t) or plain.state_auto(sts.get(t["from"], t["from"])) or plain.state_auto(sts.get(t["to"], t["to"]))
-        if auto:
+        if auto and not m.get("generated"):
             tags.append("auto-worded from the code names")
         note = f' <span class="muted">({esc("; ".join(tags))})</span>' if tags else ""
         cond_html = cond_block(t, n)
@@ -381,7 +381,7 @@ def wording_note(m: dict[str, Any], ctx: Ctx) -> str:
     parts = []
     n_auto = sum(1 for s in m["states"] if plain.state_auto(s)) + sum(1 for t in m["transitions"] if plain.move_auto(t))
     total = len(m["states"]) + len(m["transitions"])
-    if n_auto:
+    if n_auto and not m.get("generated"):  # the system view is drawn by the tool: nobody could label it
         parts.append(f'<p class="muted wnote">{n_auto} of {total} names here are auto-worded from the code names, '
                      'not written by a reader, so they may read stiffly.</p>')
     notes = label_notes_for(m, ctx)
@@ -1004,7 +1004,7 @@ ul.toc a{display:inline-block;padding:4px 8px;min-height:28px;border-radius:6px}
 .tools input[type=checkbox]{width:18px;height:18px;vertical-align:-3px;margin-right:4px}
 .tools button{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 .tools .live{flex-basis:100%;margin:0;font-size:13px}
-details.chk{margin:4px 0 2px;font-size:14px}details.chk summary{cursor:pointer;min-height:24px;color:var(--link,#0B57D0)}
+details.chk{margin:4px 0 2px;font-size:14px}details.chk summary{cursor:pointer;min-height:24px;color:var(--focus)}
 .tick{border:0;margin:6px 0;padding:0}.tick label{display:inline-block;margin-right:10px;padding:2px 0}.tick input{width:18px;height:18px;vertical-align:-3px;margin-right:4px}
 .cnd[role=button]{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}.cgrp>summary{cursor:pointer;font-weight:600;min-height:24px}.grp{font-weight:600}.codeline{font-family:ui-monospace,Menlo,monospace;font-size:13px;overflow-wrap:anywhere}
 .conds{margin:4px 0 2px;font-size:14px}.conds ul{margin:2px 0 2px 20px;padding:0}.code-names{font-size:12px}.wnote{font-size:13px}
@@ -1379,10 +1379,11 @@ function recount(){
 chks.forEach(function(det){
   var key=det.getAttribute('data-key'),sum=det.querySelector('summary'),id='ck'+(ckc++);
   var fs=d.createElement('fieldset');fs.className='tick';
-  fs.innerHTML='<legend>Does this look right to you?</legend>'+
+  var pn=(det.closest('li')||{getAttribute:function(){return '';}}).getAttribute('data-n'),pl=pn?' path '+pn:' this path';
+  fs.innerHTML='<legend>Does'+pl+' look right to you?</legend>'+
    '<label><input type="radio" name="'+id+'" value="right"> Looks right</label> '+
    '<label><input type="radio" name="'+id+'" value="wrong"> Looks wrong</label> '+
-   '<button type="button" class="clr">Clear</button>';
+   '<button type="button" class="clr" aria-label="Clear my tick for'+pl+'">Clear</button>';
   det.appendChild(fs);
   function show(){
     var v=marks[key];all('input',fs).forEach(function(i){i.checked=(i.value===v);});

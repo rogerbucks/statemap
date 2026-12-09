@@ -17,8 +17,9 @@ page says what each word means. Back to the [README](../../../README.md), [SKILL
   screen. A report section is one machine.
 - **Layer** (code word: `layer`): how far you are zoomed in. There are four: the whole system
   (`architecture`), the business things (`workflow`), the functions (`code`) and who may do what (`security`).
-- **Guard** (code word: `guard`): the condition that must be true for a move to happen. A move can list
-  several; the report shows them as "all of these must be true".
+- **Guard** (code word: `guard`): the condition that must be true for a move to happen, copied as the code
+  writes it. Its tree form is a *condition* (below), which the report shows as "all of these", "any one of
+  these" and "not".
 - **Condition** (code word: `guard_expr`): a guard written as a small tree, so a computer can reason about
   it. Its leaves are comparisons ("total is more than 100") or a call the review cannot look inside
   ("is_admin(user)"); the branches are *all*, *any* and *not*, nested as deep as the code is.
@@ -50,7 +51,7 @@ page says what each word means. Back to the [README](../../../README.md), [SKILL
 
 ## Checking
 
-- **Check** (code word: `CHECKS`): a rule the scripts run over the picture to spot something that looks
+- **Check** (code word: `analyse`, the command that runs them): a rule the scripts run over the picture to spot something that looks
   wrong, such as a stage nothing leads to. Checks are deterministic: the same picture gives the same result.
 - **Finding** (code word: `finding`): one possible problem a check spotted. It starts as a guess.
 - **Verifier** (code word: `verifier`): a reader that opens the code and judges one finding.

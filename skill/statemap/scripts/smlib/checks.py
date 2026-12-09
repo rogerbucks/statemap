@@ -215,6 +215,10 @@ def guard_overlap_detail(a: dict[str, Any], b: dict[str, Any]) -> tuple[str | No
     if ga is not None and gb is not None:
         verdict, wit = logic.solve(logic.both(ga, gb))
         return {logic.SAT: "definite", logic.UNKNOWN: "undecided"}.get(verdict), wit
+    if (ga is not None) != (gb is not None):
+        other = b if ga is not None else a
+        if (other.get("guard") or "").strip():
+            return "undecided", {}  # one condition is a tree, the other only text: cannot be compared, so a verifier reads them
     return guards_overlap(a, b), {}
 
 
@@ -423,7 +427,7 @@ def _nondeterministic(model):
                     level, example = guard_overlap_detail(a, b)
                     if not level:
                         continue
-                    if a.get("sources") == b.get("sources") == ["inferred"] and level != "definite":
+                    if a.get("sources") == b.get("sources") == ["inferred"] and level == "likely":  # undecided is never dropped
                         continue
                     reported.add(pair)
                     # Two moves with no guard recorded on either usually means the extractor
@@ -453,6 +457,8 @@ def _uncovered_case(model):
             verdict, wit = logic.solve(logic.none_of([t["guard_expr"] for t in ts]))
             if verdict != logic.SAT or not wit or logic.open_ended([t["guard_expr"] for t in ts], wit):
                 continue  # covered, not decidable, or only open at the far end of a number line: no note
+            if any(isinstance(v, dict) and all(isinstance(x, (bool, type(None))) for x in v["except"]) for v in wit.values()):
+                continue  # a yes/no switch with both answers handled: nothing to say
             eg = logic.example_text(wit)
             yield finding("uncovered-case", "paradox", "info",
                           f"In `{m['id']}`, state `{frm}` on `{evk}` has {len(ts)} guarded moves, but none applies when {eg}.",

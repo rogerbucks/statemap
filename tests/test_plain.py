@@ -544,7 +544,8 @@ class Labels(Drawings):
         html_ = self.paths(m)
         self.assertIn("All of these must be true:", html_)
         self.assertEqual(plain.condition_list({"guard": "a == b", "event": "e"}), ["a is b"])
-        self.assertEqual(plain.condition_list({"guard": "a == b", "label": "if a matches b", "event": "e"}), ["a matches b"])
+        # the label says what makes the move happen; it is never shown as the condition
+        self.assertEqual(plain.condition_list({"guard": "a == b", "label": "after it is rebuilt", "event": "e"}), ["a is b"])
         self.assertEqual(plain.condition_list({"event": "e"}), [])
         single = dict(m["transitions"][0], guard_expr=[{"var": "kind", "op": "in", "value": ["x", "y"]}])
         self.assertEqual(plain.condition_list(single), ["kind is one of x, y"])
@@ -576,6 +577,25 @@ class Labels(Drawings):
         self.assertIn("Drawn means saved", note)
         self.assertIn("may not match the code", note)
 
+    def test_wildcards_and_the_generated_system_view_are_not_called_auto_worded(self):
+        self.assertFalse(plain.state_auto("*"))
+        m = self.labelled()
+        m["states"][1]["label"] = "all drawn"
+        m["transitions"][1].update(label="if asked again", **{"from": "*"})
+        self.assertNotIn("auto-worded", self.paths(m))
+        g = self.labelled()
+        g["generated"] = True
+        self.assertNotIn("auto-worded", self.paths(g))
+        self.assertNotIn("auto-worded", render.wording_note(g, self.ctx(g)))
+        html_ = render.paths_list(self.labelled(), self.ctx(self.labelled()))
+        self.assertEqual(html_.count("Does path"), 0)  # the tick's legend names its path in the script, not the markup
+        self.assertIn("' path '+pn", render.JS)
+        self.assertIn("aria-label=\"Clear my tick for", render.JS)
+
+    def test_the_check_this_link_colour_is_a_defined_theme_colour(self):
+        self.assertIn("details.chk summary{cursor:pointer;min-height:24px;color:var(--focus)}", render.CSS)
+        self.assertNotIn("var(--link", render.CSS)
+
     def test_an_old_fragment_without_labels_still_reads_as_words(self):
         m = machine("x:go", ["need_lift", "done"], [{"from": "need_lift", "to": "done", "event": "go"}], initial=["need_lift"])
         sts = {s["id"]: s for s in m["states"]}
@@ -605,6 +625,10 @@ class Labels(Drawings):
         guide = (refs / "extraction-guide.md").read_text()
         self.assertIn("## Plain labels", guide)
         self.assertNotIn("Split an OR", guide)  # an OR stays inside one condition tree
+        self.assertNotIn("Leave `guard_expr`", guide)  # the old rule: no tree for anything with OR or a call
+        self.assertNotIn("AND of simple", guide)
+        self.assertIn("another variable or a named constant", guide)  # compared with a name: write it as a call
+        self.assertIn("a condition tree", (ROOT / "skill/statemap/references/document-guide.md").read_text())
         for word in ('{"any"', '{"all"', '{"not"', '{"call"'):
             self.assertIn(word, guide)
         for name in ("extract.md", "extract-doc.md", "lift.md", "security.md", "audit.md"):

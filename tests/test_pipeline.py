@@ -305,12 +305,23 @@ class ValidateTests(unittest.TestCase):
             f["machines"][0]["transitions"][0]["label"] = label
             errors, _ = check_fragment(f, self.files)
             self.assertTrue(any("only repeats the code name" in e for e in errors), label)
+        # a natural label that mentions the stage it leads to is fine
         f = self.frag()
-        f["machines"][0]["states"][1]["label"] = "terminal_state"
-        f["machines"][0]["states"][1]["id"] = "terminal_state"
-        f["machines"][0]["transitions"][0]["to"] = "terminal_state"
-        errors, _ = check_fragment(f, self.files)
-        self.assertTrue(any("only repeats the code name" in e for e in errors))
+        f["machines"][0]["transitions"][0]["label"] = "when it is told to go to terminal"
+        self.assertEqual(check_fragment(f, self.files)[0], [])
+        # a stage label existed before plain labels: restating the id only warns, so build never drops the fragment
+        f = self.frag()
+        f["machines"][0]["states"][1]["label"] = "t"
+        errors, warnings = check_fragment(f, self.files)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("only repeats the code name" in w for w in warnings))
+
+    def test_a_label_note_naming_an_unknown_machine_warns(self):
+        f = self.frag()
+        f["label_notes"] = [{"target": "other:m#t", "note": "n"}]
+        errors, warnings = check_fragment(f, self.files)
+        self.assertEqual(errors, [])
+        self.assertTrue(any("not in this fragment" in w for w in warnings))
 
     def test_undeclared_state_and_bad_evidence(self):
         f = self.frag()

@@ -184,7 +184,7 @@ OPS_PLAIN = {"==": "is", "!=": "is not", "<": "is less than", "<=": "is at most"
 
 def state_auto(s: dict[str, Any] | str) -> bool:
     """True when a stage's words were made from its code name, because nobody wrote a plain label."""
-    return isinstance(s, str) or not s.get("label")
+    return isinstance(s, dict) and not s.get("label")  # "any stage" and undeclared ids are not stages anyone could label
 
 
 def move_auto(t: dict[str, Any]) -> bool:
@@ -239,7 +239,7 @@ def condition_list(t: dict[str, Any]) -> list[str]:
             return [k["text"] if k["k"] == "term" else k["code"] + " is true" for k in node["kids"]]
         return [cond_text(node)]
     if t.get("guard"):
-        return [re.sub(r"^(if|when)\s+", "", t["label"]).strip(" .") if t.get("label") else guard_plain(t["guard"])]
+        return [guard_plain(t["guard"])]  # the label says what makes the move happen; the guard's own words are the condition
     return []
 
 

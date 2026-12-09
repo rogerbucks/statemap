@@ -171,11 +171,13 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
                 errors.extend(_evidence_errors(t["evidence"], files, tw))
             if t.get("guard_expr") is not None:
                 errors.extend(f"{tw}: {e}" for e in logic.tree_errors(t["guard_expr"]))
-            if t.get("label") and _restates(t["label"], t["event"], t.get("guard"), t["from"], t["to"]):
+            if t.get("label") and _restates(t["label"], t["event"], t.get("guard")):  # a new field: refused
                 errors.append(f"{tw}: label {t['label']!r} only repeats the code name; say what it means in plain words")
         for s in m["states"]:
+            # A stage's `label` existed before plain labels, so a restating one only warns: an error here would make `build`
+            # skip the whole fragment and silently drop its machines.
             if s.get("label") and _restates(s["label"], s["id"]):
-                errors.append(f"{where} state {s['id']}: label {s['label']!r} only repeats the code name; say what it means in plain words")
+                warnings.append(f"{where} state {s['id']}: label {s['label']!r} only repeats the code name; say what it means in plain words")
         unlabelled_s = sum(1 for s in m["states"] if not s.get("label"))
         unlabelled_t = sum(1 for t in m["transitions"] if not t.get("label"))
         if unlabelled_s or unlabelled_t:
@@ -184,6 +186,10 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
         if files is not None:
             for s in m["states"]:
                 errors.extend(_evidence_errors(s.get("evidence", []), files, f"{where} state {s['id']}"))
+    mids = {m["id"] for m in frag["machines"]}
+    for ln in frag.get("label_notes", []):
+        if re.split(r"[#@]", ln["target"], maxsplit=1)[0] not in mids:
+            warnings.append(f"label_notes target {ln['target']!r} names a machine that is not in this fragment, so the note may never show")
     for a in frag.get("annotations", []):
         if not re.match(r"^[A-Za-z0-9_.:/-]+[#@][A-Za-z0-9_.:>*-]+$", a["target"]):
             errors.append(f"annotation target {a['target']!r} must be machine#transition or machine@state")

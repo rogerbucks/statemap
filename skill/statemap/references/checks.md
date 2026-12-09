@@ -23,6 +23,7 @@ flowchart LR
   N -->|problem gone| S["Solved (resolved)"]:::good
   N -->|still there| B["Back again (reopened)"]:::bad
   B --> F
+  F -->|"review turns the fix down"| C
   F -->|"turned down 3 times"| D["A person decides<br/>(needs_decision)"]:::wait
   subgraph Key["Key: colour"]
     g["Good: no problem left"]:::good

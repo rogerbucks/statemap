@@ -156,6 +156,89 @@ class Overlap(unittest.TestCase):
         self.assertIsNone(guards_overlap(*m["transitions"]))
 
 
+class NeverASilentNo(Overlap):
+    def test_a_tree_against_guard_text_only_is_undecided_not_no_overlap(self):
+        m = self.moves([t("x", ">", 1)], None)
+        del m["transitions"][1]["guard_expr"]
+        m["transitions"][1]["guard"] = "is_ok(x)"
+        self.assertEqual(guard_overlap_detail(*m["transitions"])[0], "undecided")
+        self.assertEqual(len(self.found(m)), 1)
+
+    def test_two_inferred_moves_with_an_undecidable_tree_are_still_reported(self):
+        m = self.moves(t("when", "<", "noon"), t("when", ">=", "noon"))
+        for tr in m["transitions"]:
+            tr["sources"] = ["inferred"]
+        self.assertEqual(len(self.found(m)), 1)
+
+    def test_not_a_number_or_infinity_is_refused_and_never_crashes_the_solver(self):
+        for bad in (float("nan"), float("inf")):
+            self.assertTrue(logic.tree_errors(t("x", ">", bad)))
+            self.assertEqual(logic.solve({"all": [t("x", "<", bad), t("x", ">", 0)]})[0], logic.UNKNOWN)
+
+    def test_true_false_mixed_with_numbers_is_undecided_not_a_wrong_overlap(self):
+        self.assertEqual(logic.solve({"all": [t("x", "!=", True), t("x", ">=", 1), t("x", "<=", 1)]})[0], logic.UNKNOWN)
+
+    def test_a_yes_no_switch_with_both_answers_is_not_noted_and_true_is_written_as_true(self):
+        m = DeadAndUncovered().pair(t("held", "==", True), t("held", "==", False))
+        self.assertEqual([f for f in run_checks(model(m)) if f["check"] == "uncovered-case"], [])
+        self.assertEqual(logic.example_text({"flag": True}), "flag = true")
+
+    def test_every_sat_example_satisfies_the_condition(self):
+        import itertools
+        import random
+        rng = random.Random(7)
+
+        def rand(depth=0):
+            r = rng.random()
+            if depth > 2 or r < 0.45:
+                return t(rng.choice("xy"), rng.choice(logic.OPS), rng.choice([1, 2, 3])) if rng.random() < 0.8 else call(rng.choice(["f()", "g()"]))
+            kind = rng.choice(["all", "any", "not"])
+            return {"not": rand(depth + 1)} if kind == "not" else {kind: [rand(depth + 1) for _ in range(rng.randint(1, 3))]}
+
+        def fix(n):  # in / not in need lists
+            if isinstance(n, dict) and "op" in n and n["op"] in ("in", "not in"):
+                n["value"] = [n["value"], n["value"] + 1]
+            elif isinstance(n, dict):
+                for k in ("all", "any"):
+                    for c in n.get(k, []):
+                        fix(c)
+                if "not" in n:
+                    fix(n["not"])
+            return n
+
+        def holds(n, env):
+            if isinstance(n, list):
+                n = {"all": n}
+            if "op" in n:
+                a, b = env[n["var"]], n["value"]
+                op = n["op"]
+                return (a == b if op == "==" else a != b if op == "!=" else a < b if op == "<" else a <= b if op == "<=" else
+                        a > b if op == ">" else a >= b if op == ">=" else a in b if op == "in" else a not in b)
+            if "call" in n:
+                return env["\1" + n["call"]]
+            if "not" in n:
+                return not holds(n["not"], env)
+            return all(holds(c, env) for c in n["all"]) if "all" in n else any(holds(c, env) for c in n["any"])
+
+        checked = 0
+        for _ in range(400):
+            expr = fix(rand())
+            verdict, wit = logic.solve(expr)
+            if verdict == logic.SAT:
+                env = {"x": 0, "y": 0, "\1f()": False, "\1g()": False}
+                for k, v in wit.items():
+                    if isinstance(v, dict):
+                        v = "other"
+                    env[k] = v
+                if all(isinstance(v, (int, float, bool)) for v in env.values()):
+                    self.assertTrue(holds(expr, env), (expr, wit))
+                    checked += 1
+            elif verdict == logic.UNSAT:
+                for x, y, f, g in itertools.product(range(-1, 6), range(-1, 6), (False, True), (False, True)):
+                    self.assertFalse(holds(expr, {"x": x, "y": y, "\1f()": f, "\1g()": g}), expr)
+        self.assertGreater(checked, 40)
+
+
 class DeadAndUncovered(unittest.TestCase):
     def one(self, expr):
         return machine("m", [{"id": "a", "kind": "initial"}, "b"],
