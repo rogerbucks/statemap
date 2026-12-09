@@ -14,17 +14,17 @@ flowchart LR
   classDef bad fill:#F8D7D7,stroke:#A32D2D,color:#000
   classDef wait fill:#FFF0C2,stroke:#8A5A00,color:#000
   classDef work fill:#DCE8FA,stroke:#0B57D0,color:#000
-  P["A check spots<br/>a possible<br/>problem<br/>(candidate)"]:::work --> R{"Reviewers<br/>look at<br/>the code"}
+  P["A check<br/>spots a<br/>possible<br/>problem<br/>(candidate)"]:::work --> R{"Reviewers<br/>look at<br/>the code"}
   R -->|"agree it<br/>is real"| C["Confirmed"]:::bad
   R -->|"say it is<br/>not real"| X["Ruled out<br/>(rejected)"]:::good
   R -->|"cannot<br/>agree"| U["Unsure<br/>(uncertain)"]:::wait
-  C --> F["Fix made<br/>and reviewed<br/>(fixed)"]:::work
+  C --> F["Fix made<br/>and<br/>reviewed<br/>(fixed)"]:::work
   F --> N{"The next run"}
   N -->|"problem<br/>gone"| S["Solved<br/>(resolved)"]:::good
   N -->|"still<br/>there"| B["Back again<br/>(reopened)"]:::bad
   B --> F
   F -->|"review turns<br/>the fix down"| C
-  F -->|"turned down<br/>3 times"| D["A person<br/>decides<br/>(needs_decision)"]:::wait
+  F -->|"turned down<br/>3 times"| D["A person<br/>decides<br/>needs_decision"]:::wait
   subgraph Key["Key:<br/>colour"]
     g["Good:<br/>no problem<br/>left"]:::good
     b["A real<br/>problem"]:::bad

@@ -61,7 +61,7 @@ class Diagrams(unittest.TestCase):
 
     def test_no_label_line_is_wider_than_the_boxes_draw_it(self):
         """GitHub's diagram font is wider than the layout measures, so a long line is clipped inside its box."""
-        limit = 18
+        limit = 14  # GitHub clips a 16-character title in a bold box, so the limit is tighter than the text width suggests
         for name, path in DOCS.items():
             for b in self.blocks(path.read_text()):
                 labels = re.findall(r'"([^"]*)"', b) + re.findall(r"\|([^|\"]+)\|", b)

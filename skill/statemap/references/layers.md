@@ -16,16 +16,16 @@ flowchart TB
   classDef flow fill:#D6F0DC,stroke:#1E6B34,color:#000
   classDef code fill:#E9DDF7,stroke:#6B3FA0,color:#000
   classDef sec fill:#F8D7D7,stroke:#A32D2D,color:#000
-  A["The whole system<br/>what talks<br/>to what<br/>(architecture)"]:::arch -->|"is made of"| W["Business things<br/>an order,<br/>a sign-up<br/>(workflow)"]:::flow
+  A["The whole<br/>system<br/>what talks<br/>to what<br/>(architecture)"]:::arch -->|"is made of"| W["Business<br/>things<br/>an order,<br/>a sign-up<br/>(workflow)"]:::flow
   W -->|"is carried<br/>out by"| C["Functions<br/>and jobs<br/>what the code<br/>really does<br/>(code)"]:::code
-  S["Who may do what<br/>logins, trust,<br/>risky input<br/>(security)"]:::sec -.->|"protects"| C
+  S["Who may<br/>do what<br/>logins,<br/>trust, risky<br/>input<br/>(security)"]:::sec -.->|"protects"| C
   S -.->|"protects"| W
   subgraph Key["Key"]
     ka["Blue:<br/>the whole<br/>system"]:::arch
     kw["Green:<br/>business<br/>things"]:::flow
     kc["Purple:<br/>functions"]:::code
-    ks["Red: security,<br/>drawn over<br/>the others"]:::sec
-    kl["Solid arrow:<br/>is made of or<br/>carried out by.<br/>Dotted arrow:<br/>protects"]
+    ks["Red:<br/>security,<br/>drawn over<br/>the others"]:::sec
+    kl["Solid arrow:<br/>is made of<br/>or carried<br/>out by.<br/>Dotted arrow:<br/>protects"]
   end
 ```
 
