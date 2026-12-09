@@ -406,8 +406,10 @@ def cmd_fixes(args, out: Path) -> int:
     index = {f["id"]: f for f in model.get("findings", [])}
     done: list[Path] = []
     applied = refused = 0
-    applied_records = set(model.get("applied_fix_records", []))
     fdir = out / "fixes"
+    here = {p.name for p in fdir.glob("*.json")} if fdir.exists() else set()
+    # Only records still waiting in fixes/ matter: one that was archived cannot be applied again.
+    applied_records = {k for k in model.get("applied_fix_records", []) if k.rsplit(":", 1)[0] in here}
     for path in sorted(fdir.glob("*.json")) if fdir.exists() else []:
         rec, err = _read_record(path)
         if err:

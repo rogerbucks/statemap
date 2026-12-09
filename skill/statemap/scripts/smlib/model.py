@@ -392,4 +392,6 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             old = {}
         model["findings"] = old.get("findings", [])
         model["gaps"] = old.get("gaps", [])
+        if old.get("applied_fix_records"):
+            model["applied_fix_records"] = old["applied_fix_records"]
     return model

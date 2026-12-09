@@ -1171,7 +1171,14 @@ def run_checks(model: dict[str, Any], only: set[str] | None = None) -> list[Find
 VERIFIED = ("confirmed", "rejected", "uncertain", "reopened", "needs_decision")  # statuses that hold a verdict code changes can stale
 
 VERDICT_KEYS = ("status", "verdict_reason", "verifier", "verdict_evidence", "verdict_records", "verdict_hashes", "verdict_severity", "fix",
-                "fix_rejections", "fix_rounds_extra", "found_severity")
+                "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity")
+
+
+def _keep_fix_count(f: dict[str, Any], old: dict[str, Any]) -> None:
+    """A finding sent back to candidate keeps how many fixes were rejected, so only a person (`retry`) lifts the cap."""
+    for k in ("fix_rejections", "fix_rounds_extra", "fix_rounds"):
+        if k in old:
+            f[k] = old[k]
 
 
 def _code_changed(model: dict[str, Any], old: dict[str, Any]) -> bool:
@@ -1261,6 +1268,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
         if f["id"] in reasons:
             f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
                                      "note": "a machine this finding depends on changed; verify again"}
+            _keep_fix_count(f, old)
             f["recheck"] = {"reason": reasons[f["id"]]}
             continue
         if old.get("status") in ("fixed", "resolved") and f.get("stale"):
@@ -1270,14 +1278,18 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             continue
         if old.get("status") in ("fixed", "resolved"):
             # The finding is still there after a fix: reopen it.
-            f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "fix", "fix_rejections", "fix_rounds_extra")
-                      if k in old})
+            f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "verdict_records", "fix",
+                                          "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity") if k in old})
+            # The fix itself changed the code: judge later changes against the code as it is now.
+            now = model.get("file_hashes") or {}
+            f["verdict_hashes"] = {p: now[p] for p in (old.get("verdict_hashes") or {}) if p in now}
             f["status"] = old["status"]
             move(f, "reopened")
         elif old.get("status", "candidate") != "candidate":
             if old.get("status") in VERIFIED and _code_changed(model, old):
                 f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
                                          "note": "the code changed since this verdict; verify again"}
+                _keep_fix_count(f, old)
                 continue
             for k in VERDICT_KEYS:
                 if k in old:

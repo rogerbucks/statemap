@@ -70,6 +70,25 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(f["status"], "candidate", status)
             self.assertEqual(f["previous_verdict"]["status"], status)
 
+    def test_a_finding_reopened_by_a_rerun_re_verifies_when_its_code_changes_and_keeps_its_fix_count(self):
+        mdl = dead_end_model()
+        mdl["file_hashes"] = {"a.py": "v1"}
+        analyse(mdl)
+        f = ids(mdl["findings"], "dead-end-state")[0]
+        f.update(status="fixed", verdict_hashes={"a.py": "v1"}, fix_rejections=2, fix_rounds=3)
+        mdl["file_hashes"] = {"a.py": "v2"}  # the fix edited the file, the defect is still there
+        analyse(mdl)
+        f = ids(mdl["findings"], "dead-end-state")[0]
+        self.assertEqual((f["status"], f["verdict_hashes"]), ("reopened", {"a.py": "v2"}))
+        mdl["file_hashes"] = {"a.py": "v3"}
+        analyse(mdl)
+        f = ids(mdl["findings"], "dead-end-state")[0]
+        self.assertEqual((f["status"], f["fix_rejections"], f["fix_rounds"]), ("candidate", 2, 3))  # the cap is not wiped
+
+    def test_a_raised_severity_still_gets_the_second_opinion(self):
+        f = {"severity": "critical", "found_severity": "medium", "category": "security"}
+        self.assertTrue(shard.needs_second_opinion(f))
+
     def test_a_never_confirmed_finding_is_never_handed_to_a_fixer(self):
         mdl = dead_end_model()
         analyse(mdl)
@@ -120,6 +139,16 @@ class FixAndVerdictRecords(unittest.TestCase):
         self.assertEqual(run(self.out, "fixes"), 0)
         self.assertEqual(self.get()["fix_rounds"], 1)  # skipped, and archived again
         self.assertFalse((self.out / "fixes" / f"{self.fid}.json").exists())
+
+    def test_a_build_between_runs_keeps_the_applied_record_list(self):
+        self.fix()
+        self.assertEqual(run(self.out, "fixes"), 0)
+        applied = next((self.out / "fixes" / "applied").glob("*.json"))
+        os.replace(applied, self.out / "fixes" / applied.name)
+        self.assertEqual(run(self.out, "build"), 0)
+        self.assertEqual(run(self.out, "analyse"), 0)
+        self.assertEqual(run(self.out, "fixes"), 0)
+        self.assertEqual(self.get()["fix_rounds"], 1)
 
     def test_a_new_identical_record_is_a_new_fix(self):
         self.fix()
@@ -172,6 +201,17 @@ class LockAndSnapshots(unittest.TestCase):
             (out / util.LOCK_NAME).write_text("99999999")  # no such process
             with util.out_lock(out, wait=0.3):
                 pass
+            (out / util.LOCK_NAME).write_text(str(os.getpid()))  # a live holder is never taken from, however old
+            os.utime(out / util.LOCK_NAME, (1, 1))
+            with self.assertRaises(StatemapError):
+                with util.out_lock(out, wait=0.3):
+                    pass
+            (out / util.LOCK_NAME).unlink()
+            (out / util.LOCK_NAME).write_text("")  # a writer that died before filling it in
+            os.utime(out / util.LOCK_NAME, (1, 1))
+            with util.out_lock(out, wait=0.3):
+                pass
+            self.assertFalse((out / util.LOCK_NAME).exists())
         finally:
             shutil.rmtree(out, ignore_errors=True)
 

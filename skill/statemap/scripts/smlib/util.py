@@ -120,7 +120,7 @@ def write_json(path: Path, data: Any) -> None:
 
 LOCK_NAME = ".statemap.lock"
 LOCK_WAIT = 30.0  # seconds to wait for another statemap run in the same OUT folder
-LOCK_STALE = 900.0  # a lock this old, or one whose process is gone, is taken over
+LOCK_EMPTY_GRACE = 5.0  # seconds before a lock file with no process id in it counts as abandoned
 
 
 def _pid_alive(pid: int) -> bool:
@@ -144,19 +144,21 @@ def out_lock(out: Path, wait: float = LOCK_WAIT):
         yield
         return
     path = out / LOCK_NAME
+    if not os.access(out, os.W_OK):
+        yield  # a read-only folder: nothing here can be written, so there is nothing to lock against
+        return
+    mine = str(os.getpid())
     deadline = time.monotonic() + wait
     while True:
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         except FileExistsError:
-            try:
-                pid = int(path.read_text().strip() or 0)
-                stale = (pid and not _pid_alive(pid)) or time.time() - path.stat().st_mtime > LOCK_STALE
-            except (OSError, ValueError):
-                stale = False
-            if stale:
+            if _lock_is_stale(path):
+                # Take it over atomically: only the run whose rename succeeds goes on to remove it.
+                grave = path.with_name(f"{LOCK_NAME}.{mine}.stale")
                 try:
-                    path.unlink()
+                    os.rename(path, grave)
+                    grave.unlink()
                 except OSError:
                     pass
                 continue
@@ -167,15 +169,32 @@ def out_lock(out: Path, wait: float = LOCK_WAIT):
         except OSError as exc:
             raise StatemapError(f"cannot take the lock {path}: {exc}") from exc
         with os.fdopen(fd, "w") as fh:
-            fh.write(str(os.getpid()))
+            fh.write(mine)
         break
     try:
         yield
     finally:
         try:
-            path.unlink()
+            if path.read_text().strip() == mine:  # never remove a lock another run now holds
+                path.unlink()
         except OSError:
             pass
+
+
+def _lock_is_stale(path: Path) -> bool:
+    """Held by a process that is gone; or a file never filled in (its writer died first) that is a few seconds old.
+
+    A live holder keeps the lock however long it runs.
+    """
+    import time
+    try:
+        text = path.read_text().strip()
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return False
+    if text.isdigit() and int(text) > 0:
+        return not _pid_alive(int(text))
+    return age > LOCK_EMPTY_GRACE
 
 
 def sha256_file(path: Path) -> str:

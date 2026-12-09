@@ -420,7 +420,8 @@ def pass_state(out: Path, model: dict[str, Any], kind: str, component: str) -> s
 
 
 def needs_second_opinion(f: dict[str, Any]) -> bool:
-    sev = f.get("found_severity") or f["severity"]  # as the check reported it: a first verifier lowering it must not skip this
+    # The more severe of what the check said and what a verifier ruled: lowering must not skip it, raising must not either.
+    sev = min(f.get("found_severity") or f["severity"], f["severity"], key=sev_rank)
     return sev == "critical" or (f["category"] == "security" and sev == "high")
 
 
