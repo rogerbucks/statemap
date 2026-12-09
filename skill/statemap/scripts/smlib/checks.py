@@ -1121,19 +1121,41 @@ def _source_withdrawn(model: dict[str, Any], f: Finding) -> bool:
     return False
 
 
-def analyse(model: dict[str, Any], only: set[str] | None = None) -> dict[str, int]:
+def analyse(model: dict[str, Any], only: set[str] | None = None,
+            baseline: dict[str, str] | None = None) -> dict[str, int]:
     """Re-derive findings, carrying verdicts over by finding id. Returns counts.
 
     With `only`, findings from checks that did not run are kept exactly as they were. A
     verdict on code that has changed since is dropped and the finding goes back to
     candidate, so it is verified again.
+
+    With `baseline` (short file hashes from the last snapshot), a finding in an unchanged file
+    that depends on a machine in a changed file goes back to candidate too, with `recheck`
+    saying why (see delta.neighbour_reasons).
     """
-    from . import mission, opportunities, simplify  # noqa: F401  (they register their checks; they import this module)
+    from . import delta, mission, opportunities, simplify  # noqa: F401  (they register their checks; they import this module)
     previous = {f["id"]: f for f in model.get("findings", [])}
     fresh = run_checks(model, only)
+    changed = delta.changed_files(model, baseline)
+    carried = {f["id"]: f for f in fresh if previous.get(f["id"], {}).get("status", "candidate") in ("confirmed", "rejected", "uncertain")}
+    reasons = delta.neighbour_reasons(model, list(carried.values()), changed)
+    if len(reasons) > delta.MAX_NEIGHBOURS:
+        keep = sorted(reasons, key=lambda i: (["critical", "high", "medium", "low", "info"].index(carried[i]["severity"]), i))
+        reasons = {i: reasons[i] for i in keep[:delta.MAX_NEIGHBOURS]}
     for f in fresh:
         old = previous.get(f["id"])
         if not old:
+            continue
+        if old.get("status", "candidate") == "candidate":
+            # Still waiting for its verdict: keep why it is waiting.
+            for k in ("recheck", "previous_verdict"):
+                if k in old:
+                    f[k] = old[k]
+            continue
+        if f["id"] in reasons:
+            f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
+                                     "note": "a machine this finding depends on changed; verify again"}
+            f["recheck"] = {"reason": reasons[f["id"]]}
             continue
         if old.get("status") in ("fixed", "resolved") and f.get("stale"):
             # A simplification carried out changes the files its proposal read; until the pass

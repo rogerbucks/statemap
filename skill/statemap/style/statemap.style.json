@@ -177,5 +177,32 @@
       "medium": "Medium effort",
       "large": "Large effort"
     }
+  },
+  "delta": {
+    "about": "Colours for the since-last-scan section; each has a legend entry in the report.",
+    "new": {
+      "colour": "#A32D2D",
+      "label": "New"
+    },
+    "reopened": {
+      "colour": "#D85A30",
+      "label": "Reopened"
+    },
+    "severity_changed": {
+      "colour": "#BA7517",
+      "label": "Severity changed"
+    },
+    "resolved": {
+      "colour": "#0F6E56",
+      "label": "Resolved"
+    },
+    "rechecked": {
+      "colour": "#534AB7",
+      "label": "Sent back to verification"
+    },
+    "still_open": {
+      "colour": "#888780",
+      "label": "Still open"
+    }
   }
 }
