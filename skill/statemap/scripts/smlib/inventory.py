@@ -187,32 +187,84 @@ _PY_ENUM_BASES = re.compile(r"\b(?:Enum|IntEnum|StrEnum|Flag|IntFlag|TextChoices
 
 
 # Settings that make git run a program, switched off on every call. The repo under review is
-# untrusted, and its .git/config is part of it.
+# untrusted, and its .git/config is part of it. `-c` outranks every config file, so these win
+# over the repo's own .git/config; GIT_CONFIG_NOSYSTEM and GIT_CONFIG_GLOBAL drop the rest.
 _GIT_SAFE_CONFIG = (
     "core.fsmonitor=false", "core.hooksPath=" + os.devnull, "core.untrackedCache=false",
-    "core.pager=cat", "core.sshCommand=false", "protocol.allow=never", "diff.external=",
-    "credential.helper=", "core.askPass=", "core.editor=false",
+    "core.pager=cat", "core.sshCommand=false", "core.gitProxy=", "protocol.allow=never",
+    "diff.external=", "credential.helper=", "core.askPass=", "core.editor=false",
+    "core.attributesFile=" + os.devnull, "submodule.recurse=false", "diff.ignoreSubmodules=all",
+    "status.submoduleSummary=false",
 )
+
+# Named programs the repo's config can define. A .gitattributes file switches on filter, diff
+# and merge drivers; git runs a filter's clean or process command when it hashes a working-tree
+# file (status, diff). Config-based hooks (`hook.<name>.command`, git 2.36+) fire on events
+# core.hooksPath does not cover, such as post-index-change when `diff` rewrites the index.
+# Every name the repo's config defines is blanked on every call; older git ignores the keys.
+_DRIVER_KEYS = {
+    "filter": ("clean=", "smudge=", "process=", "required=false"),
+    "diff": ("textconv=", "command=", "cachetextconv=false"),
+    "merge": ("driver=",),
+    "hook": ("enabled=false",),
+}
+_DRIVER_KEY = re.compile(r"(filter|diff|merge|hook)\.(.*)\.[^.]+", re.S)
 
 
 def git_env() -> dict[str, str]:
     """The environment for git: no system or global config, no inherited GIT_* overrides, no pager or prompt."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
-               GIT_PAGER="cat", PAGER="cat", GIT_OPTIONAL_LOCKS="0", GIT_ASKPASS="", SSH_ASKPASS="")
+               GIT_PAGER="cat", PAGER="cat", GIT_OPTIONAL_LOCKS="0", GIT_ASKPASS="", SSH_ASKPASS="",
+               GIT_ATTR_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1")
     return env
 
 
-def git_command(repo: Path, *args: str) -> list[str]:
+def git_command(repo: Path, *args: str, overrides: tuple[str, ...] | list[str] = ()) -> list[str]:
     """A git command line that reads the repo's files but runs nothing the repo names.
 
+    OVERRIDES are extra `key=value` settings, the blanked drivers from `_driver_overrides`.
     safe.directory is left alone on purpose: when git refuses a repo owned by someone else,
     the caller walks the folder instead of overriding that check.
     """
     cmd = ["git", "--no-pager"]
-    for item in _GIT_SAFE_CONFIG:
+    for item in (*_GIT_SAFE_CONFIG, *overrides):
         cmd += ["-c", item]
     return cmd + ["-C", str(repo), *args]
+
+
+def _driver_overrides(repo: Path, timeout: int = 120) -> list[str]:
+    """`-c` settings that blank every filter, diff and merge driver and every hook the repo's config defines.
+
+    Reads the config with git itself (`config --list` runs nothing), so includes count exactly
+    as git will count them. A driver name that `-c` cannot spell safely (empty, or with `=` or
+    a control character) is refused rather than left live.
+    """
+    res = subprocess.run(git_command(repo, "config", "--list", "-z", "--includes"), capture_output=True,
+                         env=git_env(), timeout=timeout, stdin=subprocess.DEVNULL)
+    if res.returncode != 0:
+        raise StatemapError(f"git could not read the config of {repo} (exit {res.returncode}: "
+                            + res.stderr.decode("utf-8", "replace").strip()[:200]
+                            + "); its drivers cannot be switched off, so git is not used")
+    names: set[tuple[str, str]] = set()
+    for entry in res.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        key = entry.split("\n", 1)[0]
+        m = _DRIVER_KEY.fullmatch(key)
+        if not m:
+            continue
+        section, name = m.group(1), m.group(2)
+        if not name or "=" in name or any(ord(c) < 32 or ord(c) == 127 for c in name):
+            raise StatemapError(f"the git config of {repo} names a {section} driver {name[:40]!r} that cannot "
+                                "be switched off safely, so git is not used")
+        names.add((section, name))
+    return [f"{section}.{name}.{setting}" for section, name in sorted(names) for setting in _DRIVER_KEYS[section]]
+
+
+def _git(repo: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess[bytes]:
+    """Run one hardened git command in REPO, its drivers blanked. Raises StatemapError when the
+    config cannot be made safe, and lets OSError and TimeoutExpired through."""
+    cmd = git_command(repo, *args, overrides=_driver_overrides(repo, timeout))
+    return subprocess.run(cmd, capture_output=True, env=git_env(), timeout=timeout, stdin=subprocess.DEVNULL)
 
 
 def git_text(repo: Path, *args: str, timeout: int = 120) -> str | None:
@@ -224,9 +276,10 @@ def git_text(repo: Path, *args: str, timeout: int = 120) -> str | None:
     if not (repo / ".git").exists():
         return None
     try:
-        res = subprocess.run(git_command(repo, *args), check=True, capture_output=True, env=git_env(),
-                             timeout=timeout, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        res = _git(repo, *args, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired, StatemapError):
+        return None
+    if res.returncode != 0:
         return None
     return res.stdout.decode("utf-8", "replace")
 
@@ -236,7 +289,7 @@ def repo_commit(repo: Path) -> dict[str, Any] | None:
     head = git_text(repo, "rev-parse", "HEAD")
     if not head or not re.fullmatch(r"[0-9a-f]{40,64}", head.strip()):
         return None
-    status = git_text(repo, "status", "--porcelain", "-z", "--untracked-files=no")
+    status = git_text(repo, "status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=all")
     return {"head": head.strip(), "dirty": bool(status)}
 
 
@@ -251,8 +304,7 @@ def changed_since(repo: Path, ref: str) -> tuple[str, list[str]]:
     if not (repo / ".git").exists():
         raise StatemapError("--since needs a git repo; this folder has no .git")
     try:
-        res = subprocess.run(git_command(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"),
-                             capture_output=True, env=git_env(), timeout=120, stdin=subprocess.DEVNULL)
+        res = _git(repo, "rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}")
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise StatemapError(f"git could not be run in {repo} ({exc}); that is not a bad ref") from exc
     sha = res.stdout.decode("utf-8", "replace").strip()
@@ -261,7 +313,8 @@ def changed_since(repo: Path, ref: str) -> tuple[str, list[str]]:
             raise StatemapError(f"git failed in {repo} (exit {res.returncode}): "
                                 + res.stderr.decode("utf-8", "replace").strip()[:200])
         raise StatemapError(f"git does not know the ref {ref!r} in {repo}")
-    diff = git_text(repo, "diff", "--name-only", "--no-renames", "-z", sha, "--")
+    diff = git_text(repo, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv",
+                    "--ignore-submodules=all", "-z", sha, "--")
     new = git_text(repo, "ls-files", "-o", "--exclude-standard", "-z")
     if diff is None or new is None:
         raise StatemapError("git could not list the changes since " + ref)
@@ -274,11 +327,11 @@ def _list_files(repo: Path) -> list[str]:
     """Repo-relative paths; uses git when present so .gitignore is honoured."""
     if (repo / ".git").exists():
         try:
-            res = subprocess.run(git_command(repo, "ls-files", "-co", "--exclude-standard", "-z"),
-                                 check=True, capture_output=True, env=git_env(), timeout=120,
-                                 stdin=subprocess.DEVNULL)
+            res = _git(repo, "ls-files", "-co", "--exclude-standard", "-z")
+            if res.returncode != 0:
+                raise StatemapError(f"exit {res.returncode}: " + res.stderr.decode("utf-8", "replace").strip()[:200])
             return sorted(p for p in res.stdout.decode("utf-8", "replace").split("\0") if p)
-        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, StatemapError) as exc:
             warn(f"git ls-files failed ({exc}); walking the folder instead")
     found = []
     for path in repo.rglob("*"):

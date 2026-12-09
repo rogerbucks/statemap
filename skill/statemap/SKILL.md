@@ -40,6 +40,21 @@ scripts do the merging, checking and rendering.
   says so; for someone else's repo, never without their explicit go-ahead.
 - **Secrets are recorded by location only.** `validate` refuses any fragment, verdict or
   fix record that contains something secret-shaped.
+- **Git reads the repo but runs nothing it names.** The scripts call git only to list files,
+  stamp the commit and find changes (`--since`). Every call drops the system and global
+  config and blanks, from the command line, the settings known to name a program: the
+  fsmonitor, hooks folder, pager, external diff, and each `filter`, `diff` and `merge` driver
+  and `hook.<name>` the repo's own config defines (read first with `git config --list`). A
+  name that cannot be blanked safely stops git: the inventory walks the folder instead,
+  `--since` refuses and the commit stamp is left out. Because filters are off, a file under a
+  real filter (git-lfs, git-crypt) can read as changed, so the stamp may say dirty and
+  `--since` may take in more files than changed; submodule changes are not counted.
+  `git diff` may still rewrite the repo's `.git/index` (a cache, not code).
+  **Residual risk:** the repo's own `.git/config` cannot be switched off, only outranked, so a
+  program-running key this list does not know (one git adds in a later version, say), or a
+  bug in git's own parsing of a hostile `.git` folder, is not covered. Keep git up to date; for a repo you have real reason
+  to distrust, copy the files out (`git archive` from a clean clone, or a plain copy without
+  `.git`) and review the copy.
 - **Output lives outside the repo by default** (`--out`). If it must be inside, add it to
   the repo's `.gitignore`.
 
@@ -350,8 +365,11 @@ and becomes `reopened` if it comes back. A fixed or resolved finding still prese
    fixers write the tests and record them `not_run`. Pass `--run-tests` only on the user's
    yes, or when the worktree runs in a sandbox.
 2. Make a branch or worktree for the fixes (in a git repo: a new worktree on a new branch).
-   **Never the reviewed repo itself:** `brief fix` and `brief review` refuse a `--workdir`
-   that resolves (symlinks followed) to the repo `S init` was given.
+   **Never the reviewed repo itself, nor anywhere inside it:** `brief fix` and `brief review`
+   refuse a `--workdir` that resolves (symlinks followed) to the repo `S init` was given, to a
+   folder inside it, or to a folder that contains it. That includes the usual worktree spot
+   `<repo>/.claude/worktrees/`, which is refused. Make the worktree beside the repo instead:
+   `git -C <repo> worktree add ../<repo-name>-fixes -b statemap-fixes`, and pass that path.
 3. `S plan` lists fix batches; each batch owns the files its findings start in. Run
    batches **one after another** unless their files are disjoint. For each:
    `S brief fix <n> --workdir <worktree> [--run-tests]` and a subagent on the tier `S plan` gives.
