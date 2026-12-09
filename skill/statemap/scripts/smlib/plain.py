@@ -72,22 +72,22 @@ def machine_title(m: dict[str, Any]) -> str:
 
 
 def machine_ref(m: dict[str, Any] | None) -> str:
-    """How a sentence names a machine."""
+    """How a sentence names a machine: in words. The code name lives in the technical line under the card."""
     if not m:
         return "the code"
+    name = f"“{humanise(short_name(m['id']))}”"
     kind = m.get("kind")
-    ident = f"`{m['id']}`"
     if kind == "function":
-        return f"the {'internal helper ' if is_internal(m['id']) else ''}function {ident}"
+        return f"the {'internal helper ' if is_internal(m['id']) else ''}function {name}"
     if kind == "workflow":
-        return f"the {ident} workflow"
+        return f"the {name} workflow"
     if kind == "ui":
-        return f"the {ident} screen"
+        return f"the {name} screen"
     if kind == "job":
-        return f"the {ident} job"
+        return f"the {name} job"
     if kind == "entity":
-        return f"the “{humanise(short_name(m['id']))}” record ({ident})"
-    return f"the “{humanise(short_name(m['id']))}” part ({ident})"
+        return f"the {name} record"
+    return f"the {name} part"
 
 
 def summary_of(m: dict[str, Any], model: dict[str, Any] | None = None) -> str:
@@ -170,7 +170,7 @@ def guard_plain(guard: str) -> str:
     g = " ".join(guard.split())
     g = re.sub(r"\s*==\s*", " is ", g)
     g = re.sub(r"\s*!=\s*", " is not ", g)
-    g = re.sub(r"\bnot\s+(?=[\w.])", "no ", g)
+    g = re.sub(r"(^|\band\s+|\bor\s+|\()not\s+(?=[\w.])", r"\1no ", g)
     g = g.replace("&&", " and ").replace("||", " or ")
     return g
 
@@ -259,7 +259,7 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         impact="The code that uses it may crash, or quietly skip its job.",
         todo="Fix the name, or add the missing piece."),
     "broken-link": T(
-        what="{message}",
+        what="The file `{file}` points at `{symbol}`, which does not exist in the review's picture of the project.",
         why="A link that leads nowhere means the pieces of the picture do not join up.",
         impact="The review cannot follow the path, so problems along it can be missed.",
         todo="Fix the target name, or add what it points to."),
@@ -268,6 +268,12 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         why="The plan says it can happen. The code does not do it, or the review missed where.",
         impact="A promised behaviour may not exist, so people rely on something that is not there.",
         todo="Write the missing code, or take the move out of the plan."),
+    "orphan-consume-call": T(
+        what="Nothing in the program was seen calling `{event}`, in {who}.",
+        why="A piece of code nobody calls does nothing. Either the caller is missing, "
+            "or it is called some way the review could not see (for example, through a list of functions).",
+        impact="Something that should happen never happens, or the code is left over and confuses the next reader.",
+        todo="Find what should call it, or remove it if it is not needed."),
     "orphan-component": T(
         what="The building block “{state}” is never used: nothing starts it and nothing calls it.",
         why="Either it is left-over code, or the thing that should start it is missing.",
@@ -324,7 +330,7 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         impact="Duplicate records, double charges or repeated messages.",
         todo="Make the step safe to repeat (for example, with a unique key), or do not retry it."),
     "unguarded-shared-write": T(
-        what="Several parts of the program save to {res} at the same time, with nothing to stop them overwriting each other.",
+        what="Parts of the program save to {res} with no lock, so two runs at the same time could overwrite each other.",
         why="If two runs save together, the last one wins and the other one's work is lost, or the file ends up half one and half the other.",
         impact="Lost or garbled data that is hard to trace, but only when two runs overlap, so it shows up rarely and is hard to repeat.",
         todo="Add a lock, a version check, or make one part the only one that writes."),
@@ -374,22 +380,22 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         impact="People lose their work or data by accident.",
         todo="Ask first and say what will be lost, or let the person undo it."),
     "ui-friction": T(
-        what="{message}",
+        what="Reaching “{cap_text}” takes more steps than it should.",
         why="Every extra step is a place where people give up.",
         impact="A key feature is harder to reach than it should be, so fewer people use it.",
         todo="Cut steps, or put the feature closer to the start."),
     "mission-capability": T(
-        what="{message}",
+        what="The project promised “{cap_text}”, but the review could not find it working in full.",
         why="This is something the project said it must do.",
         impact="The project does not yet do something it promised, or does it only on a path that has other problems.",
         todo="Build the missing piece, or fix the problems on its path."),
     "mission-invariant": T(
-        what="{message}",
+        what="A rule the project set is broken: “{cap_text}”.",
         why="This is a rule the project said must always hold.",
         impact="The rule can be broken, so what the project promised may not be true.",
         todo="Remove or block the move that breaks the rule, or record why it is allowed."),
     "promoted-opportunity": T(
-        what="{message}",
+        what="Idea to follow up: {cap_text}.",
         why="A person chose to follow up this idea.",
         impact="Nothing breaks if it is left, but the improvement does not happen.",
         todo="Decide whether to do it, and how much it is worth."),
@@ -481,8 +487,17 @@ def _values(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
     elif f["check"] in ("unreachable-state", "dead-end-state", "wait-without-timeout", "state-kind-conflict",
                         "ui-no-empty-state", "ui-dead-end-screen", "orphan-component"):
         v["state"] = humanise(subj)
+    if f["check"] in ("mission-capability", "mission-invariant", "ui-friction") and ":" in subj:
+        cid = subj.split(":", 1)[1]
+        row = next((r for r in model.get("mission_status", []) if r["id"] == cid), None)
+        v["cap_text"] = (row or {}).get("text", cid).rstrip(".")
+    if f["check"] == "promoted-opportunity":
+        o = next((o for o in model.get("opportunities", []) if o["id"] == subj), None)
+        v["cap_text"] = (o or {}).get("title", subj).rstrip(".")
+    if f["check"] == "broken-link":
+        v["file"], _, v["symbol"] = subj.partition(":")
     if f["check"] == "unresolved-ref":
-        parts = subj.rsplit(":", 2)
+        parts = subj.split(":", 2)
         if len(parts) == 3:
             v["file"], v["kind"], v["symbol"] = parts
     if f["check"] == "cannot-finish":
@@ -519,16 +534,20 @@ def _values(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
 def plain_finding(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
     """what / why / impact / todo / sure for one finding, in plain words.
     A verifier's own one-line `verdict_plain` and `verdict_impact` replace the template's text when present."""
-    tpl = FINDING_TEXT.get(f["check"])
+    key = f["check"]
+    if key == "orphan-consume" and f.get("subject", "").startswith("call:"):
+        key = "orphan-consume-call"
+    tpl = FINDING_TEXT.get(key)
     base = dict(tpl or GENERIC)
     if tpl is None:
         base["why"] = (GENERIC["why"] + " " + CATEGORY_WHY.get(f.get("category", ""), "")).strip()
     vals = _Safe(_values(f, model))
     out = {k: s.format_map(vals) for k, s in base.items()}
+    out = {k: (v[:1].upper() + v[1:] if v else v) for k, v in out.items()}
     if f.get("suggestion") and tpl is None:
         out["todo"] = f["suggestion"]
     status = f.get("status", "candidate")
-    if status == "confirmed" and f.get("verdict_plain"):
+    if status in ("confirmed", "reopened", "needs_decision", "fixed") and f.get("verdict_plain"):
         out["what"] = f["verdict_plain"]
     if f.get("verdict_impact") and status != "rejected":
         out["impact"] = f["verdict_impact"]
@@ -544,7 +563,7 @@ def sure_text(f: dict[str, Any]) -> str:
     by = f.get("verifier")
     who = f"({by})" if by else "(a second reader)"
     status = f.get("status", "candidate")
-    note = f.get("verdict_plain") if status != "confirmed" else ""
+    note = f.get("verdict_plain") if status in ("uncertain", "rejected", "candidate") else ""
     table = {
         "candidate": "Not checked yet. The tool found this by pattern, and no one has read the code to see if it is true.",
         "confirmed": f"Fairly sure. Someone checked the code {who} and found the problem is real.",
@@ -561,3 +580,142 @@ def sure_text(f: dict[str, Any]) -> str:
 def ruled_out_reason(f: dict[str, Any]) -> str:
     """The plain reason a rejected finding was a false alarm: the verifier's one-liner, else their ruling, else a note that none was given."""
     return f.get("verdict_plain") or f.get("verdict_reason") or "The checker did not give a reason."
+
+
+# ---------- walks: how you get to a problem, step by step ----------
+#
+# A walk is the ordered list of moves from where a machine starts to the place a finding is about, each with a plain
+# caption. The report prints it as a numbered list (so it works with no script and in print) and the page script
+# animates it on request. Normal flow is the same thing for the shortest way from the start to a finish.
+
+def _plain_text(s: str) -> str:
+    return re.sub(r"[`*]", "", s)
+
+
+def _num(m: dict[str, Any], tid: str) -> int | None:
+    for n, t in enumerate(m["transitions"], 1):
+        if t["id"] == tid:
+            return n
+    return None
+
+
+def shortest_path(m: dict[str, Any], goal: set[str]) -> list[dict[str, Any]] | None:
+    """Fewest moves from a starting stage to any stage in `goal`; [] if already there; None if unreachable."""
+    from collections import deque
+    start = [s for s in m.get("initial", []) if s in {x["id"] for x in m["states"]}] or [s["id"] for s in m["states"] if s["kind"] == "initial"]
+    out: dict[str, list[dict[str, Any]]] = {}
+    for t in m["transitions"]:
+        if t["from"] != "*":
+            out.setdefault(t["from"], []).append(t)
+    seen = {s: [] for s in start}
+    queue = deque(start)
+    while queue:
+        cur = queue.popleft()
+        if cur in goal:
+            return seen[cur]
+        for t in out.get(cur, []):
+            if t["to"] not in seen:
+                seen[t["to"]] = seen[cur] + [t]
+                queue.append(t["to"])
+    return None
+
+
+def _step(m: dict[str, Any], t: dict[str, Any], i: int, lead: str = "") -> dict[str, Any]:
+    sts = {s["id"]: s for s in m["states"]}
+    return {"m": m["id"], "n": _num(m, t["id"]), "state": t["to"], "problem": False,
+            "caption": _plain_text(f"{lead}{edge_sentence(t, m, sts)}") if lead else _plain_text(f"Step {i}. {edge_sentence(t, m, sts)}")}
+
+
+def walk_for_finding(f: dict[str, Any], model: dict[str, Any], what: str) -> list[dict[str, Any]]:
+    """Steps that lead to the finding, ending with the problem itself. No steps lead nowhere: then one caption says why."""
+    mid, subj = f.get("machine"), f.get("subject", "")
+    m = _machine(model, mid)
+    problem = _plain_text(what)
+    if f.get("path") and all("#" in p for p in f["path"]):  # a path across machines (auth bypass, taint)
+        steps = []
+        for i, p in enumerate(f["path"], 1):
+            pm, _, tid = p.partition("#")
+            mm = _machine(model, pm)
+            t = _transition(model, pm, tid)
+            if mm and t:
+                st = _step(mm, t, i)
+                st["caption"] = _plain_text(f"Step {i}. In {machine_ref(mm)}: {edge_sentence(t, mm, {s['id']: s for s in mm['states']})}")
+                steps.append(st)
+        steps.append({"m": steps[-1]["m"] if steps else mid, "n": steps[-1]["n"] if steps else None, "state": steps[-1]["state"] if steps else None,
+                      "problem": True, "caption": f"The problem: {problem}"})
+        return steps
+    if not m:
+        return [{"m": None, "n": None, "state": None, "problem": True,
+                 "caption": f"This is about the project's files, not one machine, so there is no path to follow. The problem: {problem}"}]
+    tid = subj.split(":")[-1] if ":" in subj else subj
+    parts = [x for x in re.split(r"[|,]", tid) if x]
+    ids_t = {t["id"] for t in m["transitions"]}
+    ids_s = {s["id"] for s in m["states"]}
+    target_t = next((x for x in parts if x in ids_t), None)
+    target_s = next((x for x in parts if x in ids_s), None)
+    if target_t is None and f["check"] == "unguarded-shared-write":
+        target_t = next((t["id"] for t in m["transitions"] if subj in t.get("writes", []) and not t.get("locked")), None)
+    steps: list[dict[str, Any]] = []
+    if target_t:
+        t = next(x for x in m["transitions"] if x["id"] == target_t)
+        goal = None if t["from"] == "*" else {t["from"]}
+        path = shortest_path(m, goal) if goal else []
+        if path is None:
+            return [{"m": m["id"], "n": _num(m, t["id"]), "state": t["from"], "problem": True,
+                     "caption": _plain_text(f"No way in from the start leads to “{state_name(t['from'])}”, "
+                                        f"so this move can never be reached from where it begins. {problem}")}]
+        steps = [_step(m, x, i) for i, x in enumerate(path, 1)]
+        last = _step(m, t, len(steps) + 1)
+        last["caption"] = _plain_text(f"Then: {edge_sentence(t, m, {s['id']: s for s in m['states']})} The problem: {problem}")
+        last["problem"] = True
+        return steps + [last]
+    if target_s:
+        path = shortest_path(m, {target_s})
+        if path is None:
+            return [{"m": m["id"], "n": None, "state": target_s, "problem": True,
+                     "caption": _plain_text(f"Nothing leads to “{state_name(target_s)}” from where the machine starts. The problem: {problem}")}]
+        steps = [_step(m, x, i) for i, x in enumerate(path, 1)]
+        steps.append({"m": m["id"], "n": steps[-1]["n"] if steps else None, "state": target_s, "problem": True,
+                      "caption": _plain_text(f"It ends up in “{state_name(target_s)}”. The problem: {problem}")})
+        return steps
+    return [{"m": m["id"], "n": None, "state": None, "problem": True, "caption": f"The problem: {problem} This is about the whole machine, "
+                                              "so no single path is highlighted."}]
+
+
+def normal_flow(m: dict[str, Any]) -> list[dict[str, Any]]:
+    """The shortest way from the start to a finish that is not an error: what 'working properly' looks like."""
+    ends = {s["id"] for s in m["states"] if s["kind"] == "terminal"}
+    path = shortest_path(m, ends) if ends else None
+    if not path:
+        return []
+    steps = [_step(m, t, i) for i, t in enumerate(path, 1)]
+    steps.append({"m": m["id"], "n": steps[-1]["n"], "state": steps[-1]["state"], "problem": False,
+                  "caption": f"It finishes in “{state_name(steps[-1]['state'])}”."})
+    return steps
+
+
+def state_explain(m: dict[str, Any], sid: str) -> dict[str, Any]:
+    """Context for one stage: what it is, how you get here, what happens next. Plain text lines, no markup."""
+    sts = {s["id"]: s for s in m["states"]}
+    s = sts.get(sid, {"id": sid, "kind": "normal"})
+    ins = [(n, t) for n, t in enumerate(m["transitions"], 1) if t["to"] == sid]
+    outs = [(n, t) for n, t in enumerate(m["transitions"], 1) if t["from"] in (sid, "*")]
+    what = f"“{state_name(s)}” is {STATE_KIND_PLAIN.get(s['kind'], 'a step along the way')}."
+    if sid in m.get("initial", []):
+        what += " It is where this machine starts."
+    none_in = "It is the starting point." if sid in m.get("initial", []) else "Nothing leads here."
+    none_out = "Nothing: this is an ending." if s["kind"] == "terminal" else "Nothing: nothing leaves this stage."
+    return {"title": state_name(s), "what": what,
+            "before": [f"Path {n}: " + _plain_text(edge_sentence(t, m, sts)) for n, t in ins] or [none_in],
+            "next": [f"Path {n}: " + _plain_text(edge_sentence(t, m, sts)) for n, t in outs] or [none_out]}
+
+
+GLOSSARY = {
+    "machine": "a small picture of one part of the program: the stages it can be in and what moves it from one to the next.",
+    "stage": "one situation a machine can be in (for example, “waiting for payment”). Drawn as a box.",
+    "path": "a move from one stage to another, drawn as an arrow with a number. The list under each picture says in words when it happens.",
+    "finding": "something the checks think may be wrong. A second reader checks it against the code before we call it real.",
+    "false alarm": "a finding the second reader checked and found not to be true. They are kept, collapsed, so you can see what was ruled out and why.",
+    "internal helper": "a function meant to be used only inside its own file (its name starts with an underscore).",
+    "entry point": "a place where something from outside the code (a person, a timer, another system) starts it.",
+}

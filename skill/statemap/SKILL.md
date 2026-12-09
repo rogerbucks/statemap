@@ -344,9 +344,20 @@ own capability.
 - `<name>.report.html`: the report. Offline, three altitudes: Overview (a plain paragraph,
   then the visual summary and the most important problems), Working (open findings) and Full
   (every machine drawn, every path in words, ruled-out findings in a collapsed group, evidence
-  links). No CDN. The page is complete with scripting off; the one inline script only adds a
-  filter bar (search, severity, status), expand/collapse all and jumps to a part hidden at the
-  current altitude. A sticky contents list works without it.
+  links). No CDN. The page is complete with scripting off (every finding, machine, path list
+  and step-by-step walk is plain HTML and `<details>`); its one inline script only adds a filter
+  bar (search, severity, status), expand/collapse all, jumps to a part hidden at the current
+  altitude, and click-for-context: clicking a stage, an arrow, a finding or an underlined term
+  opens a keyboard-reachable side panel saying what it is, how you get there and what happens
+  next. "Show how this happens" walks a finding's path through its machine, one captioned
+  step at a time, with play, pause and step controls; it moves only when asked, and with
+  `prefers-reduced-motion` it shows the same path as a static highlight with numbered steps.
+  A sticky contents list works without the script.
+- **Show the report; do not just name a file.** After `S finish`, open the report with whatever
+  viewer the host has (a browser pane, a render panel, an artifact viewer), and give a short
+  inline summary if the host can render one: the counts, the top problems in plain words, and a
+  link or button to the full report. If the host has neither, give the report's path and the
+  command that opens it. Name no particular app. The report stays one self-contained HTML file.
 - **Plain language is a key output requirement.** Someone with no context, reading at about a
   12-year-old's level, must understand every finding and machine where it sits, without
   opening anything else. So: each finding card answers, in this order, what is wrong, why it
@@ -444,7 +455,8 @@ their own small table next to it.
   show how far to trust the model.
 - With a mission: each capability and invariant with its status, most important first;
   what is missing, and what is met only on paths with open findings.
-- Where the bundle is, and that a re-run only re-reads changed files.
+- Where the bundle is, and that a re-run only re-reads changed files. Show the report as in
+  stage 7: the host's own viewer plus a short inline summary, or the path and the open command.
 - On a re-run, lead with `S diff`: what is new, resolved or reopened, what changed in the
   mission, and the cost (files re-extracted against reused). Say so if the review was scoped.
 

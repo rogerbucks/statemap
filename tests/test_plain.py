@@ -5,6 +5,7 @@ every finding card answers the five questions in order, every machine explains i
 is a numbered path with a condition, and no line is left unexplained.
 """
 
+import html
 import json
 import re
 import shutil
@@ -296,6 +297,171 @@ class Report(unittest.TestCase):
             self.assertNotRegex(label, r"^_|\._")
 
 
+class Conditions(unittest.TestCase):
+    def test_a_condition_keeps_its_meaning(self):
+        g = plain.guard_plain
+        self.assertEqual(g("x is not None"), "x is not None")
+        self.assertEqual(g("'a' not in statuses"), "'a' not in statuses")
+        self.assertEqual(g("a != b"), "a is not b")
+        self.assertEqual(g("act == 'x' and not args.id"), "act is 'x' and no args.id")
+        self.assertEqual(g("not ready or n == 0"), "no ready or n is 0")
+        self.assertEqual(g("fix != 'critical' and not security"), "fix is not 'critical' and no security")
+        for out in (g("x != y"), g("v is not None"), g("k not in d")):
+            self.assertNotIn("is no ", out)
+            self.assertNotRegex(out, r"\bno in\b")
+
+
+class Walks(unittest.TestCase):
+    def build(self):
+        return machine("x:go", ["start", "mid", "stuck", "done", "island"],
+                       [{"from": "start", "to": "mid", "event": "a"}, {"from": "mid", "to": "stuck", "event": "b", "guard": "n > 1"},
+                        {"from": "mid", "to": "done", "event": "c"}],
+                       initial=["start"], states_kinds=None) if False else machine(
+            "x:go", [{"id": "start", "kind": "initial"}, "mid", "stuck", {"id": "done", "kind": "terminal"}, "island"],
+            [{"from": "start", "to": "mid", "event": "a", "id": "t1"}, {"from": "mid", "to": "stuck", "event": "b", "guard": "n > 1", "id": "t2"},
+             {"from": "mid", "to": "done", "event": "c", "id": "t3"}], initial=["start"])
+
+    def finding(self, check, subject, m):
+        return {"id": "F-4444444444", "check": check, "subject": subject, "machine": m["id"], "message": "m", "severity": "low",
+                "status": "confirmed", "category": "missing-state"}
+
+    def test_a_walk_goes_from_the_start_step_by_step_to_the_problem(self):
+        m = self.build()
+        mod = model(m)
+        steps = plain.walk_for_finding(self.finding("dead-end-state", "stuck", m), mod, "It is stuck.")
+        self.assertEqual([s["n"] for s in steps], [1, 2, 2])
+        self.assertEqual([s["problem"] for s in steps], [False, False, True])
+        self.assertTrue(steps[0]["caption"].startswith("Step 1. From start"))
+        self.assertIn("The problem: It is stuck.", steps[-1]["caption"])
+
+    def test_a_walk_to_a_move_ends_on_that_move(self):
+        m = self.build()
+        steps = plain.walk_for_finding(self.finding("unhandled-failure", "t2", m), model(m), "Nothing handles it.")
+        self.assertEqual([s["n"] for s in steps], [1, 2])
+        self.assertTrue(steps[-1]["problem"])
+
+    def test_an_unreachable_stage_says_so_instead_of_inventing_a_path(self):
+        m = self.build()
+        steps = plain.walk_for_finding(self.finding("unreachable-state", "island", m), model(m), "Nothing leads here.")
+        self.assertEqual(len(steps), 1)
+        self.assertIn("Nothing leads to", steps[0]["caption"])
+
+    def test_a_machine_level_finding_and_a_finding_with_no_machine_each_get_one_honest_line(self):
+        m = self.build()
+        whole = plain.walk_for_finding(self.finding("no-failure-state", "", m), model(m), "No error stage.")
+        self.assertIn("whole machine", whole[0]["caption"])
+        none = plain.walk_for_finding({"id": "F-5", "check": "unresolved-ref", "subject": "a:b:c", "machine": None, "message": "m"}, model(), "Missing.")
+        self.assertIn("not one machine", none[0]["caption"])
+
+    def test_normal_flow_is_the_shortest_way_to_a_proper_finish(self):
+        steps = plain.normal_flow(self.build())
+        self.assertEqual([s["n"] for s in steps[:-1]], [1, 3])
+        self.assertIn("finishes in “done”", steps[-1]["caption"])
+        self.assertEqual(plain.normal_flow(machine("x:y", ["a"], [], initial=["a"])), [])
+
+    def test_a_stage_explains_how_you_get_there_and_what_happens_next(self):
+        m = self.build()
+        ex = plain.state_explain(m, "mid")
+        self.assertIn("a step along the way", ex["what"])
+        self.assertEqual(len(ex["before"]), 1)
+        self.assertEqual(len(ex["next"]), 2)
+        self.assertTrue(ex["before"][0].startswith("Path 1: From start"))
+        self.assertIn("starts", plain.state_explain(m, "start")["what"])
+
+
+class Geometry(unittest.TestCase):
+    """The drawing itself: nothing off the canvas, no number hidden under another, no label under a box."""
+
+    def svgs(self):
+        out = gold_out()
+        try:
+            self.assertEqual(run(out, "render"), 0)
+            raw = next(out.glob("*.report.html")).read_text()
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+        return re.findall(r"<svg class=\"sm\".*?</svg>", raw, re.S)
+
+    @staticmethod
+    def parts(svg):
+        w, h = map(float, re.search(r'viewBox="0 0 (\d+) (\d+)"', svg).groups())
+        circles = [(float(x), float(y)) for x, y in re.findall(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="9"', svg)]
+        rects = [tuple(map(float, r)) for r in re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"', svg)]
+        labels = [(float(x), float(y), t) for x, y, t in re.findall(r'<text x="(-?[\d.]+)" y="([\d.]+)" class="el" text-anchor="middle">([^<]*)</text>', svg)]
+        nums = [float(n) for p in re.findall(r'<path d="(M[^"]*)"', svg.split("</defs>")[1]) for n in re.findall(r"-?\d+\.?\d*", p)]
+        return w, h, circles, rects, labels, nums
+
+    def test_the_fixture_drawings_stay_on_the_canvas_with_clear_numbers_and_labels(self):
+        svgs = self.svgs()
+        self.assertTrue(svgs)
+        for svg in svgs:
+            w, h, circles, rects, labels, nums = self.parts(svg)
+            self.assertTrue(all(-1 <= n <= max(w, h) + 1 for n in nums), "a path runs off the canvas")
+            for i, a in enumerate(circles):
+                for b in circles[i + 1:]:
+                    self.assertGreaterEqual(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5, 17, "two path numbers overlap")
+            for x, y, text in labels:
+                half = len(html.unescape(text)) * 5.6 / 2
+                self.assertGreaterEqual(x - half, 0)
+                self.assertLessEqual(x + half, w)
+                for rx, ry, rw, rh in rects:
+                    self.assertFalse(rx < x + half and rx + rw > x - half and ry < y and ry + rh > y - 11, f"label {text!r} sits on a box")
+            if labels:
+                self.assertGreater(svg.index('class="el"'), svg.rindex("<rect"), "labels are drawn after the boxes")
+
+    def test_a_busy_synthetic_machine_keeps_numbers_apart_and_lanes_on_the_canvas(self):
+        m = Drawings().plan_like()
+        m["transitions"] += [{"id": f"s{i}", "from": "a", "to": "a", "event": f"s{i}"} for i in range(2)]
+        m["transitions"] += [{"id": f"b{i}", "from": "shown", "to": "start", "event": f"b{i}"} for i in range(3)]
+        d = Drawings()
+        svg = render.layout_svg(m, d.ctx(m))
+        w, h, circles, rects, labels, nums = self.parts(svg)
+        self.assertTrue(all(-1 <= n <= max(w, h) + 1 for n in nums))
+        for i, a in enumerate(circles):
+            for b in circles[i + 1:]:
+                self.assertGreaterEqual(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5, 17)
+
+
+class Wording(unittest.TestCase):
+    def test_headlines_are_plain_sentences_with_no_ids_and_no_unfilled_blanks(self):
+        out = gold_out()
+        try:
+            data = json.loads(next(out.glob("*.statemap.json")).read_text())
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+        self.assertTrue(data["findings"])
+        for f in data["findings"]:
+            p = plain.plain_finding(f, data)
+            for key in ("what", "why", "impact", "todo"):
+                self.assertNotIn("…", p[key], f"{f['check']}.{key} has an unfilled blank")
+            self.assertNotRegex(p["what"], r"F-[0-9a-f]{10}")
+            self.assertNotIn("`" + (f.get("machine") or "\0") + "`", p["what"], "the code name belongs in the technical line")
+            self.assertTrue(p["what"][0].isupper() or p["what"][0] in "“\"`", p["what"])
+
+    def test_every_template_fills_for_a_finding_with_the_documented_subject(self):
+        samples = {"unresolved-ref": "a.py:call:b.c", "broken-link": "a.md:target", "undeclared-state-ref": "t1:ghost",
+                   "privilege-escalation": "s:t1", "unguarded-boundary": "s:t1", "mission-capability": "capability:c1",
+                   "mission-invariant": "invariant:i1", "ui-friction": "capability:c1", "promoted-opportunity": "O-1",
+                   "cannot-finish": "a,b", "equivalent-states": "a,b", "duplicate-transition": "t1|t2",
+                   "nondeterministic-transition": "t1|t2", "duplicate-machine": "m1|m2", "unguarded-shared-write": "file:x.json"}
+        m = machine("x:go", ["a", "b"], [{"from": "a", "to": "b", "event": "e", "id": "t1"}, {"from": "a", "to": "a", "event": "e2", "id": "t2"}])
+        mod = model(m, mission_status=[{"id": "c1", "text": "Pay for an order."}, {"id": "i1", "text": "No double charge."}],
+                    opportunities=[{"id": "O-1", "title": "Faster start"}])
+        for check, tpl in plain.FINDING_TEXT.items():
+            f = {"id": "F-6666666666", "check": check, "subject": samples.get(check, "a"), "machine": "x:go",
+                 "message": "Msg [x] thing", "severity": "low", "status": "confirmed", "category": "error"}
+            p = plain.plain_finding(f, mod)
+            for key in ("what", "why", "impact", "todo"):
+                if "{res}" in tpl[key] or "{cap_text}" in tpl[key]:
+                    pass
+                self.assertNotIn("{", p[key], f"{check}.{key}")
+        f = {"id": "F-7", "check": "mission-capability", "subject": "capability:c1", "machine": None, "message": "long message", "severity": "low",
+             "status": "confirmed", "category": "mission"}
+        self.assertIn("Pay for an order", plain.plain_finding(f, mod)["what"])
+        f = {"id": "F-8", "check": "orphan-consume", "subject": "call:mission._x", "machine": "x:go", "message": "m", "severity": "low",
+             "status": "candidate", "category": "missing-link"}
+        self.assertIn("calling", plain.plain_finding(f, mod)["what"])
+
+
 class VerdictFields(unittest.TestCase):
     def test_the_verdict_schema_and_brief_ask_for_plain_words(self):
         schema = json.loads((ROOT / "skill/statemap/schema/verdict.schema.json").read_text())
@@ -339,6 +505,14 @@ class Docs(unittest.TestCase):
         self.assertIn("Plain language is a key output requirement", skill)
         guide = (ROOT / "skill/statemap/references/extraction-guide.md").read_text()
         self.assertIn("summary", guide)
+
+    def test_the_skill_says_how_to_show_the_report_without_naming_an_app(self):
+        skill = (ROOT / "skill/statemap/SKILL.md").read_text()
+        self.assertIn("Show the report; do not just name a file", skill)
+        self.assertIn("inline summary", skill)
+        self.assertIn("prefers-reduced-motion", skill)
+        for app in ("Claude", "Chrome", "Safari", "VS Code"):
+            self.assertNotIn(app, skill.split("Show the report;")[1].split("- `<name>.tasks.md`")[0])
 
 
 if __name__ == "__main__":

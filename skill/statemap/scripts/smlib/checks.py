@@ -1281,7 +1281,8 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
         if old.get("status") in ("fixed", "resolved"):
             # The finding is still there after a fix: reopen it.
             f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "verdict_records", "fix",
-                                          "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity") if k in old})
+                                          "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity",
+                                          "verdict_plain", "verdict_impact") if k in old})
             # The fix itself changed the code: judge later changes against the code as it is now.
             now = model.get("file_hashes") or {}
             f["verdict_hashes"] = {p: now[p] for p in (old.get("verdict_hashes") or {}) if p in now}

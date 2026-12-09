@@ -8,6 +8,7 @@ labelled transition list with a warning on stderr, never silently dropped.
 from __future__ import annotations
 
 import html
+import json
 import re
 import shutil
 from collections import Counter, defaultdict, deque
@@ -39,7 +40,12 @@ def esc(text: Any) -> str:
 
 def md(text: str) -> str:
     """Escape, then turn `code` spans into <code>."""
-    return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", re.sub(r"`([^`]+)`", r"<code>\1</code>", esc(text)))
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", esc(text))
+
+
+def mdb(text: str) -> str:
+    """Our own plain wording: `code` spans and **bold**. Verifier text goes through md() only, so a `**kwargs` stays as typed."""
+    return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", md(text))
 
 
 def slug(text: str) -> str:
@@ -52,6 +58,7 @@ class Ctx:
         self.style = style
         self.repo = Path(model["repo"])
         self.link_template = link_template
+        self.walks: dict[str, list[dict[str, Any]]] = {}
         self.by_machine: dict[str, list[dict]] = defaultdict(list)
         self.state_flags: dict[tuple[str, str], str] = {}
         self.edge_flags: dict[tuple[str, str], str] = {}
@@ -71,9 +78,12 @@ class Ctx:
                 if key not in self.edge_flags or sev_rank(f["severity"]) < sev_rank(self.edge_flags[key]):
                     self.edge_flags[key] = f["severity"]
 
-    def link(self, ev: dict[str, Any]) -> str:
+    def url(self, ev: dict[str, Any]) -> str:
         abs_path = (self.repo / ev["file"]).as_posix()
-        url = self.link_template.replace("{abs}", abs_path).replace("{path}", ev["file"]).replace("{line}", str(ev["line"]))
+        return self.link_template.replace("{abs}", abs_path).replace("{path}", ev["file"]).replace("{line}", str(ev["line"]))
+
+    def link(self, ev: dict[str, Any]) -> str:
+        url = self.url(ev)
         return f'<a class="ev" href="{esc(url)}">{esc(ev["file"])}:{ev["line"]}</a>'
 
     def links(self, evs: list[dict[str, Any]], limit: int = 4) -> str:
@@ -138,11 +148,13 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
     for s in ids:
         columns[rank[s]].append(s)
     h, cw = d["node_height"], d["char_width"]
+    label_edges = len(m["transitions"]) <= d["label_edges_up_to"]
+    gap = d["rank_gap"] + (80 if label_edges else 0)  # room between columns for a label to sit on the arrow, clear of the boxes
     labels = {s["id"]: plain.state_name(s) for s in states}
     width_of = {s: max(70, int(len(labels[s]) * cw) + 24) for s in ids}
     pos: dict[str, tuple[float, float, float]] = {}
     col_x: dict[int, tuple[float, float]] = {}
-    x = 40.0
+    x = 44.0
     max_rows = 0
     for r in sorted(columns):
         col = columns[r]
@@ -151,7 +163,7 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
             pos[s] = (x + (colw - width_of[s]) / 2, 30 + i * (h + d["row_gap"]), width_of[s])
         col_x[r] = (x, x + colw)
         max_rows = max(max_rows, len(col))
-        x += colw + d["rank_gap"]
+        x += colw + gap
     nodes_bottom = 30 + max_rows * (h + d["row_gap"]) - d["row_gap"]
     numbered = list(enumerate(m["transitions"], 1))
     drawn = [(n, t) for n, t in numbered if t["from"] != "*" and t["from"] in pos and t["to"] in pos]
@@ -165,7 +177,7 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
     lanes = sum(1 for _, t in drawn if kind_of(t) == "lane")
     side_loops = sum(1 for _, t in drawn if kind_of(t) == "lane" and rank[t["from"]] == rank[t["to"]])
     lane_base = nodes_bottom + 22
-    total_w = int(x - d["rank_gap"] + 60 + 8 * side_loops)
+    total_w = int(x - gap + 60 + 8 * side_loops + ((gap / 2 + 20) if lanes - side_loops else 0))  # room for a way-back line leaving the last column
     total_h = int(lane_base + 10 * lanes + 24)
     out_n, in_n = defaultdict(int), defaultdict(int)  # ports along a node's edge, so arrows leave and arrive apart
     out_i, in_i = defaultdict(int), defaultdict(int)
@@ -185,9 +197,20 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
              f'<desc id="{sid}-d">{esc(desc)}</desc>'
              f'<defs><marker id="ah-{sid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
              '<path d="M1 1L9 5L1 9" fill="none" stroke="context-stroke" stroke-width="1.5"/></marker></defs>']
-    label_edges = len(m["transitions"]) <= d["label_edges_up_to"]
     edges = ctx.style["edges"]
     lane_i = loop_i = 0
+    late: list[str] = []  # labels are drawn after the boxes so no box can cover one
+    placed: list[tuple[float, float]] = []
+
+    def place(cands: list[tuple[float, float]]) -> tuple[float, float]:
+        """The first spot on the path that is clear of every number already placed."""
+        x0, y0 = cands[0]
+        for c in cands + [(x0 + dx, y0 + dy) for dx in (20, -20, 40, -40) for dy in (0, 20, -20)]:
+            if all((c[0] - q[0]) ** 2 + (c[1] - q[1]) ** 2 >= 19 ** 2 for q in placed):
+                placed.append(c)
+                return c
+        placed.append(cands[0])
+        return cands[0]
     for n, t in drawn:
         ax, ay, aw = pos[t["from"]]
         bx, by, bw = pos[t["to"]]
@@ -198,7 +221,7 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
         kind = kind_of(t)
         if kind == "self":
             path = f"M{ax + aw - 14:.0f} {ay:.0f} C{ax + aw + 10:.0f} {ay - 26:.0f} {ax + aw + 26:.0f} {ay + 6:.0f} {ax + aw:.0f} {ay + h / 2:.0f}"
-            bxy = (ax + aw + 16, ay - 12)
+            bxy = place([(ax + aw + 16, ay - 12 - 20 * k) for k in range(8)])
         elif kind == "forward":
             k, kn = out_i[t["from"]], out_n[t["from"]]
             out_i[t["from"]] += 1
@@ -209,31 +232,33 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
             x1, x2 = ax + aw, bx - 2
             mx = (x1 + x2) / 2
             path = f"M{x1:.0f} {y1:.0f} C{mx:.0f} {y1:.0f} {mx:.0f} {y2:.0f} {x2:.0f} {y2:.0f}"
-            bxy = _bez((x1, y1), (mx, y1), (mx, y2), (x2, y2), 0.82 - 0.17 * (j % 4))
+            bxy = place([_bez((x1, y1), (mx, y1), (mx, y2), (x2, y2), 0.84 - 0.06 * k) for k in range(12)])
+            room = int((x2 - x1 - 8) / 5.6)  # a label must fit in the gap between the two columns
+            if label_edges and room >= 8:
+                lx, ly = _bez((x1, y1), (mx, y1), (mx, y2), (x2, y2), 0.5)
+                late.append(f'<text x="{lx:.0f}" y="{ly - 7:.0f}" class="el" text-anchor="middle">{esc(plain.edge_short(t, m, min(24, room)))}</text>')
         elif rank[t["from"]] == rank[t["to"]]:  # a move inside one column: out of the right side, round the gutter, back in
             gx = col_x[rank[t["from"]]][1] + 18 + 8 * loop_i
             loop_i += 1
             y1, y2 = ay + h / 2, by + h / 2
             x1, x2 = ax + aw, bx + bw
             path = f"M{x1:.0f} {y1:.0f} H{gx:.0f} V{y2:.0f} H{x2 + 2:.0f}"
-            bxy = (gx, (y1 + y2) / 2)
+            bxy = place([(gx, y1 + (y2 - y1) * f) for f in (0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6)])
         else:  # a way back, or a jump over a column: down to a lane under everything, along, and up
             lane_y = lane_base + 10 * lane_i
             lane_i += 1
             y1, y2 = ay + h / 2, by + h / 2
             x1, x2 = ax + aw, bx - 2
-            g1 = col_x[rank[t["from"]]][1] + d["rank_gap"] / 2 - 12 + 6 * (lane_i % 4)
-            g2 = col_x[rank[t["to"]]][0] - d["rank_gap"] / 2 + 12 - 6 * (lane_i % 4)
+            g1 = col_x[rank[t["from"]]][1] + gap / 2 - 14 + 10 * (lane_i % 4)
+            g2 = max(8 + 6 * (lane_i % 4), col_x[rank[t["to"]]][0] - gap / 2 + 14 - 10 * (lane_i % 4))
             path = f"M{x1:.0f} {y1:.0f} H{g1:.0f} V{lane_y:.0f} H{g2:.0f} V{y2:.0f} H{x2:.0f}"
-            bxy = (g1, (y1 + lane_y) / 2)
+            bxy = place([(g1, y) for y in [min(lane_y - 12, y1 + 16 + 20 * k) for k in range(12)]])
         tip = f"{n}. {plain.edge_sentence(t, m, states_of(m)).replace('**', '')}" + (f" ({t['guard']})" if t.get("guard") else "")
-        parts.append(f'<g class="edge"><title>{esc(tip)}</title><path d="{path}" fill="none" stroke="{colour}" stroke-linejoin="round" '
+        parts.append(f'<g class="edge" data-n="{n}"><title>{esc(tip)}</title><path d="{path}" fill="none" stroke="{colour}" stroke-linejoin="round" '
                      f'stroke-width="{width}"{dash} marker-end="url(#ah-{sid})"/>')
         bx0, by0 = bxy
         parts.append(f'<circle cx="{bx0:.0f}" cy="{by0:.0f}" r="9" fill="{DIAGRAM_BG}" stroke="{colour}" stroke-width="{2 if sev else 1.2}"/>'
                      f'<text x="{bx0:.0f}" y="{by0 + 3.5:.0f}" class="en" text-anchor="middle">{n}</text>')
-        if label_edges and kind in ("forward", "self"):
-            parts.append(f'<text x="{bx0 + 13:.0f}" y="{by0 + 4:.0f}" class="el">{esc(plain.edge_short(t, m))}</text>')
         if sev:  # a shape and a word as well as the colour
             parts.append(f'<text x="{bx0:.0f}" y="{by0 - 13:.0f}" class="fl" text-anchor="middle" fill="{colour}">▲ {esc(sev)}</text>')
         parts.append("</g>")
@@ -247,7 +272,7 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
         sw = 2.5 if sev else 1
         tip = f"{plain.state_name(s)}: {plain.STATE_KIND_PLAIN.get(s['kind'], s['kind'])}" + (f" · name in the code: {s['id']}" if s["id"] != plain.state_name(s) else "") \
             + (f" · trust {s['trust']}" if s.get("trust") else "") + (f" · requires {s['requires']}" if s.get("requires") else "") + (f" · open problem: {sev}" if sev else "")
-        parts.append(f'<g class="node"><title>{esc(tip)}</title>'
+        parts.append(f'<g class="node" data-state="{esc(s["id"])}"><title>{esc(tip)}</title>'
                      f'<rect x="{x0:.0f}" y="{y0:.0f}" width="{w}" height="{h}" rx="6" fill="{k["fill"]}" stroke="{stroke}" stroke-width="{sw}"/>'
                      f'<text x="{x0 + w / 2:.0f}" y="{y0 + h / 2 + 4:.0f}" text-anchor="middle" fill="{k["text"]}" class="nl">{esc(labels[s["id"]])}</text>')
         if sev:
@@ -255,8 +280,30 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
         if s["id"] in initial:
             parts.append(f'<circle cx="{x0 - 10:.0f}" cy="{y0 + h / 2:.0f}" r="4.5" fill="{kinds["initial"]["stroke"]}"/>')
         parts.append("</g>")
+    parts.extend(late)
     parts.append("</svg>")
     return "".join(parts)
+
+
+def term(key: str, text: str | None = None) -> str:
+    """A word the page explains on click (with the script) and in the glossary (always)."""
+    return f'<dfn class="term" data-term="{esc(key)}">{esc(text or key)}</dfn>'
+
+
+def steps_ol(steps: list[dict[str, Any]], cls: str = "wsteps") -> str:
+    items = []
+    for st in steps:
+        mark = ' class="problem"' if st.get("problem") else ""
+        items.append(f"<li{mark}>{esc(st['caption'])}</li>")
+    return f'<ol class="{cls}">' + "".join(items) + "</ol>"
+
+
+def normal_list(m: dict[str, Any]) -> str:
+    steps = plain.normal_flow(m)
+    if not steps:
+        return ""
+    return (f'<details class="walk normal"><summary>The normal flow, step by step</summary>'
+            f'<p class="muted">The shortest way from the start to a proper finish: what it looks like when all goes well.</p>{steps_ol(steps)}</details>')
 
 
 def paths_list(m: dict[str, Any], ctx: Ctx) -> str:
@@ -276,7 +323,7 @@ def paths_list(m: dict[str, Any], ctx: Ctx) -> str:
             tags.append(f"▲ open {sev} problem")
         note = f' <span class="muted">({esc("; ".join(tags))})</span>' if tags else ""
         guard = f'<br><span class="muted">Written in the code as <code>{esc(t["guard"])}</code></span>' if t.get("guard") else ""
-        items.append(f'<li value="{n}">{md(plain.edge_sentence(t, m, sts))}{note}{guard}</li>')
+        items.append(f'<li value="{n}" data-n="{n}">{mdb(plain.edge_sentence(t, m, sts))}{note}{guard}</li>')
     if not items:
         return ""
     return ('<h5 class="pl">Every path, in words</h5><p class="muted keyline">The numbers match the circles in the picture. '
@@ -289,6 +336,35 @@ def states_of(m: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 # ---------- sections ----------
+
+def interaction_data(ctx: Ctx) -> str:
+    """What the page script needs to explain things on click and to walk a path: all computed here, in plain words,
+    so the wording is tested and the script only displays it. JSON inside a script tag the browser never runs."""
+    machines: dict[str, Any] = {}
+    slug_of = {m["id"]: slug(m["id"]) for m in ctx.model["machines"]}
+    for m in ctx.model["machines"]:
+        if not m["states"]:
+            continue
+        sts = {s["id"]: s for s in m["states"]}
+        machines[slug_of[m["id"]]] = {
+            "id": m["id"], "title": plain.machine_title(m),
+            "ex": {sid: plain.state_explain(m, sid) for sid in sts},
+            "tr": [{"n": n, "f": t["from"], "t": t["to"], "s": re.sub(r"[`*]", "", plain.edge_sentence(t, m, sts))}
+                   for n, t in enumerate(m["transitions"], 1)],
+            "normal": plain.normal_flow(m),
+        }
+    findings: dict[str, Any] = {}
+    for f in ctx.model.get("findings", []):
+        p = plain.plain_finding(f, ctx.model)
+        steps = [] if f.get("status") == "rejected" else walk_of(f, ctx)
+        findings[f["id"]] = {"h": re.sub(r"[`*]", "", p["what"]), "why": re.sub(r"[`*]", "", p["why"]), "impact": re.sub(r"[`*]", "", p["impact"]),
+                             "todo": re.sub(r"[`*]", "", p["todo"]), "sure": p["sure"], "ruled": f.get("status") == "rejected",
+                             "reason": re.sub(r"[`*]", "", p["ruled_out"]), "steps": steps,
+                             "ev": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in f.get("evidence", [])[:6]]}
+    blob = json.dumps({"machines": machines, "findings": findings, "terms": plain.GLOSSARY}, ensure_ascii=False, separators=(",", ":"))
+    return blob.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
 
 def finding_text(f: dict[str, Any], ctx: Ctx) -> str:
     """A finding's one-line plain headline, as plain text (for lists, search and the filter)."""
@@ -304,6 +380,12 @@ def status_group(status: str) -> str:
     if status in ("candidate", "uncertain"):
         return "pending"
     return "real"
+
+
+def walk_of(f: dict[str, Any], ctx: Ctx) -> list[dict[str, Any]]:
+    if f["id"] not in ctx.walks:
+        ctx.walks[f["id"]] = plain.walk_for_finding(f, ctx.model, plain.plain_finding(f, ctx.model)["what"])
+    return ctx.walks[f["id"]]
 
 
 def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
@@ -331,6 +413,11 @@ def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
                 f'<dt>If it is not fixed</dt><dd>{md(p["impact"])}</dd>'
                 f'<dt>What to do</dt><dd>{md(p["todo"])}</dd>'
                 f'<dt>How sure we are</dt><dd>{md(p["sure"])}</dd></dl>')
+    walk = ""
+    if not ruled:
+        steps = walk_of(f, ctx)
+        walk = ('<details class="walk"><summary>How it happens, step by step</summary>'
+                f'<p class="muted">From where it starts to the problem.</p>{steps_ol(steps)}</details>')
     tech = ['<div class="tech"><span class="tl">Technical detail</span> ',
             f'check <code>{esc(f["check"])}</code> · {esc(f["id"])}{mlink}']
     tech.append(f'<p>The tool said: {md(f["message"])}</p>')
@@ -341,7 +428,7 @@ def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
     if f.get("verdict_reason"):
         tech.append(f"<p>Verifier&#39;s ruling: {md(f['verdict_reason'])}</p>")
     tech.append(f'<p class="evs">{ctx.links(f.get("evidence", []))}</p></div>')
-    return head + body + "".join(tech) + "</article>"
+    return head + body + walk + "".join(tech) + "</article>"
 
 
 def delta_section(ctx: Ctx, out: Path) -> str:
@@ -415,8 +502,8 @@ def lede(ctx: Ctx) -> str:
     gone = [f for f in findings if f.get("status") in ("fixed", "resolved")]
     name = Path(model["repo"]).name or model["bundle"]
     bits = [f"This report is about the <strong>{esc(name)}</strong> project. We read {plural(cov.get('files', 0), 'source file')} and drew "
-            f"{plural(len(model['machines']), 'small picture')} of how its parts behave. Each picture (we call it a <em>machine</em>) shows the "
-            "<em>stages</em> a part can be in, and what moves it from one stage to the next. "
+            f"{plural(len(model['machines']), 'small picture')} of how its parts behave. Each picture (we call it a {term('machine')}) shows the "
+            f"{term('stage', 'stages')} a part can be in, and what moves it from one stage to the next. "
             f"Then {len(CHECKS)} automatic checks hunted for gaps, clashes and risks, such as a stage you can get into but never leave."]
     if not findings:
         bits.append("They found nothing to report.")
@@ -460,15 +547,9 @@ def top_problems(ctx: Ctx, limit: int = 5) -> str:
 
 
 def glossary() -> str:
-    terms = [("Machine", "a small picture of one part of the program: the stages it can be in and what moves it from one to the next."),
-             ("Stage", "one situation a machine can be in (for example, “waiting for payment”). Drawn as a box."),
-             ("Path", "a move from one stage to another, drawn as an arrow with a number. The list under each picture says in words when it happens."),
-             ("Finding", "something the checks think may be wrong. A second reader checks it against the code before we call it real."),
-             ("False alarm", "a finding the second reader checked and found not to be true. They are kept, collapsed, so you can see what was ruled out and why."),
-             ("Internal helper", "a function meant to be used only inside its own file (its name starts with an underscore)."),
-             ("Entry point", "a place where something from outside the code (a person, a timer, another system) starts it.")]
     return ('<details class="gloss"><summary>Words used in this report</summary><dl class="plain">'
-            + "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in terms) + "</dl></details>")
+            + "".join(f'<dt id="term-{esc(k.replace(" ", "-"))}">{esc(k.capitalize())}</dt><dd>{esc(v)}</dd>' for k, v in plain.GLOSSARY.items())
+            + "</dl></details>")
 
 
 def overview(ctx: Ctx) -> str:
@@ -700,7 +781,7 @@ def working(ctx: Ctx) -> str:
     findings = ctx.model.get("findings", [])
     out = ['<section id="working"><h2>Findings</h2>'
            '<p class="muted lvl-w">Each card says what is wrong, why it matters, what happens if it is left, what to do and how sure we are; '
-           'the technical detail is under it. The Working view hides ruled-out and fixed ones; Full shows them in collapsed groups.</p>']
+           'the technical detail is under it. The Working view hides ruled-out findings and ones already fixed and gone; Full shows them in collapsed groups.</p>']
     for cat, label in ctx.style["categories"].items():
         mine = [f for f in findings if f["category"] == cat]
         open_n = sum(1 for f in mine if f.get("status", "candidate") in OPEN)
@@ -737,7 +818,7 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
         mark = f' style="box-shadow:inset 4px 0 0 {ctx.sev_colour(sev)}"' if sev else ""
         if sev:
             flags.append(f"finding:{sev}")
-        rows.append(f'<tr{mark}><td>{n}</td><td><code>{esc(t["from"])}</code></td><td><code>{esc(t.get("channel", "internal"))}:{esc(t["event"])}</code>'
+        rows.append(f'<tr{mark} data-n="{n}"><td>{n}</td><td><code>{esc(t["from"])}</code></td><td><code>{esc(t.get("channel", "internal"))}:{esc(t["event"])}</code>'
                     f'{"<br><span class=muted>" + esc(t["guard"]) + "</span>" if t.get("guard") else ""}</td>'
                     f'<td><code>{esc(t["to"])}</code></td><td>{esc(", ".join(t.get("sources", [])))}</td>'
                     f'<td>{esc(" ".join(flags))}</td><td>{ctx.links(t.get("evidence", []), 2)}</td></tr>')
@@ -749,22 +830,22 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
         f'<a href="#{esc(f["id"])}">{esc(finding_text(f, ctx))}</a> '
         f'<span class="muted">({esc(status_style(ctx.style, f.get("status", "candidate"))["label"].lower())})</span></li>' for f in fs) + "</ul>") if fs else ""
     if svg:
-        drawing = f'<div class="diagram" tabindex="0" aria-label="Picture of {esc(plain.machine_title(m))}, scrolls sideways">{svg}</div>'
+        drawing = f'<div class="diagram" role="group" tabindex="0" aria-label="Picture of {esc(plain.machine_title(m))}, scrolls sideways">{svg}</div>'
     elif m["states"]:
         why = (f'it has {len(m["transitions"])} paths, too many to draw so you can tell the arrows apart' if too_busy(m, ctx)
                else f'it has {len(m["states"])} stages, too many to draw')
         drawing = f'<p class="warnline">No picture: {why}. The list of paths below says the same in words.</p>'
     else:
         drawing = ""
-    internal = ' <span class="pill ghost">internal helper</span>' if m.get("kind") == "function" and plain.is_internal(m["id"]) else ""
+    internal = f' <span class="pill ghost">{term("internal helper")}</span>' if m.get("kind") == "function" and plain.is_internal(m["id"]) else ""
     text = " ".join([plain.machine_title(m), m["id"], plain.summary_of(m, ctx.model)]).lower()
-    return (f'<section class="machine lvl-f" id="{slug(m["id"])}" aria-labelledby="{slug(m["id"])}-h" data-text="{esc(text)}">'
+    return (f'<section class="machine lvl-f" id="{slug(m["id"])}" data-mid="{esc(m["id"])}" aria-labelledby="{slug(m["id"])}-h" data-text="{esc(text)}">'
             f'<h4 id="{slug(m["id"])}-h"><span class="pill" style="background:{layer["colour"]}">{esc(layer["label"])}</span> '
             f'{esc(plain.machine_title(m))}{internal}</h4>'
             f'<p class="msum">{md(plain.summary_of(m, ctx.model))}</p><p class="mstart"><strong>What starts it:</strong> {md(plain.starts_text(m, ctx.model))}</p>'
             f'<p class="muted tech">Name in the code <code>{esc(m["id"])}</code> · {esc(plain.KIND_PLAIN.get(m["kind"], m["kind"]))} · '
             f'part “{esc(m.get("component", ""))}”{" · meant to run for ever" if m.get("long_lived") else ""} · files: {files}</p>'
-            f'{drawing}{paths_list(m, ctx)}{flist}'
+            f'{drawing}{normal_list(m)}{paths_list(m, ctx)}{flist}'
             f'<details><summary>Technical table: {len(m["transitions"])} paths of {esc(plain.machine_title(m))}</summary>{table}</details></section>')
 
 
@@ -823,6 +904,8 @@ TOKENS = {
 }
 DIAGRAM_BG = "#faf9f5"  # the drawing keeps a light ground in both schemes, so its colours are checked against this
 DIAGRAM_TEXT = "#5F5E5A"  # edge labels
+HL = "#0B57D0"  # a path being walked or explained, on the drawing (3:1 against it)
+PROBLEM = "#A32D2D"  # the step where the problem is, on the drawing (4.5:1 against it)
 
 
 def _vars(scheme: str) -> str:
@@ -863,7 +946,7 @@ ul.toc a{display:inline-block;padding:4px 8px;min-height:28px;border-radius:6px}
 #alt-o:checked~nav label[for=alt-o],#alt-w:checked~nav label[for=alt-w],#alt-f:checked~nav label[for=alt-f]{background:var(--fg);color:var(--bg)}
 #alt-o:checked~main .lvl-w,#alt-o:checked~main .lvl-f,#alt-w:checked~main .lvl-f{display:none}
 #alt-o:checked~main .done,#alt-w:checked~main .done{display:none}
-main .lvl-w:target,main .lvl-f:target,main .cat:target .lvl-w:not(.done),main .ruled-out:has(:target){display:block!important}
+#full:target .lvl-f,#working:target .lvl-w:not(.done),main .lvl-w:target,main .lvl-f:target,main .cat:target .lvl-w:not(.done),main .ruled-out:has(:target){display:block!important}
 .cards{display:flex;flex-wrap:wrap;gap:10px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;min-width:150px;text-decoration:none}
 .big{font-size:26px;font-weight:600}.bar,.sevbar{height:6px;background:var(--rule);border-radius:3px;overflow:hidden;display:flex;margin-top:6px}
 .bar span{background:var(--ok)}.sevbar span{display:block;height:100%}
@@ -892,13 +975,33 @@ th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertic
 .plans h2{border-bottom-color:PLANACCENT}.plan-card{border-top:4px solid PLANACCENT;border-radius:0 0 10px 10px}
 .plan{border:1px dotted PLANACCENT;border-radius:8px;padding:8px 12px;margin:8px 0}.milestone{margin:6px 0 10px}
 .milestone p,.design{margin:4px 0}
+dfn.term{font-style:normal;border-bottom:1px dotted currentColor}
+.walk{margin:8px 0}.walk summary{cursor:pointer;font-weight:600}.walk .problem,.wsteps .problem{font-weight:600}
+.tools button,.ctx button,button.walk-btn,button.flow-btn,button.why-btn{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+button.walk-btn{margin-left:8px;font-size:13px}button.why-btn{min-height:28px;padding:0 8px;font-size:12px;margin-left:6px}button.flow-btn{font-size:13px;min-height:28px}
+.ctx{position:fixed;z-index:8;right:12px;bottom:12px;width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);color:var(--fg);border:2px solid var(--line);border-radius:12px;padding:8px 14px 10px;box-shadow:0 4px 18px rgba(0,0,0,.28)}
+.ctx[hidden]{display:none}.ctx h2{font-size:18px;margin:6px 0;border:0;padding:0}.ctx h3{font-size:15px;margin:10px 0 2px}.ctx-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.ctx ul,.ctx ol{margin:4px 0;padding-left:20px}.ctx-foot{font-size:12px;margin:8px 0 0}.wcap{font-size:16px;font-weight:600;margin:6px 0}.walkbar{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.wsteps li[aria-current=step]{background:var(--rule);border-radius:4px}
+@media (max-width:640px){nav.alts{position:static}html{scroll-padding-top:1rem}}
+@media (min-width:1100px){body.ctx-open{padding-right:430px}}
+@media (max-width:1099px){.ctx{left:12px;right:12px;width:auto;max-height:55vh}body.ctx-open{padding-bottom:58vh}}
+svg.js-i g.node,svg.js-i g.edge{cursor:pointer}g.node:focus-visible,g.edge:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+svg.sm .hl-done path{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .hl-now path{stroke:HLCOL!important;stroke-width:3.6!important}
+svg.sm .hl-problem path{stroke:PROBLEMCOL!important;stroke-width:3.8!important}
+svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
+svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
+.tok{fill:HLCOL;stroke:#fff;stroke-width:1.5}
+li.hl-done,li.hl-now,li.hl-problem,tr.hl-done,tr.hl-now,tr.hl-problem{border-left:4px solid var(--focus);background:var(--rule)}
+a.hl-ev{outline:3px solid var(--focus);outline-offset:2px;background:var(--rule)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media print{
  :root{LIGHTVARS}
- body{font-size:11pt;background:#fff;color:#000}.skip,nav.alts{display:none}.done,.tools{display:none}
+ body{font-size:11pt;background:#fff;color:#000}.skip,nav.alts{display:none}.done,.tools,.ctx,.walk-btn,.flow-btn,.why-btn{display:none}
  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
  .finding,.machine,.card,.opp,tr,svg{break-inside:avoid}.diagram{overflow:visible}
  a{text-decoration:underline}.ev:after{content:""}
- details>*{display:block}
+ details>*{display:block}.tok{display:none}
 }
 """
 
@@ -921,6 +1024,8 @@ function reveal(el){
 function go(id){
   var el=id&&d.getElementById(id);
   if(!el){return;}
+  if(id==='working'&&d.getElementById('alt-o').checked){altitude('alt-w');}
+  if(id==='full'&&!d.getElementById('alt-f').checked){altitude('alt-f');}
   reveal(el);
   if(!el.hasAttribute('tabindex')){el.setAttribute('tabindex','-1');}
   el.scrollIntoView();
@@ -976,6 +1081,207 @@ function setAll(open){
 }
 d.getElementById('expand').addEventListener('click',function(){setAll(true);});
 d.getElementById('collapse').addEventListener('click',function(){setAll(false);});
+/* ---- explanations on click, and the walk ---- */
+var DATA={machines:{},findings:{},terms:{}};
+try{DATA=JSON.parse(d.getElementById('sm-data').textContent);}catch(e){}
+var motion=window.matchMedia?window.matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
+function mk(tag,text,cls){var e=d.createElement(tag);if(text){e.textContent=text;}if(cls){e.className=cls;}return e;}
+function ul(items){var u=mk('ul');items.forEach(function(t){u.appendChild(mk('li',t));});return u;}
+function esc1(x){return String(x).split('"').join('');}
+function sec(mid){return d.querySelector('[data-mid="'+esc1(mid)+'"]');}
+var panel=mk('aside','','ctx');panel.id='ctx';panel.hidden=true;
+panel.setAttribute('role','complementary');panel.setAttribute('aria-labelledby','ctx-h');
+panel.innerHTML='<div class="ctx-head"><h2 id="ctx-h" tabindex="-1"></h2><button type="button" id="ctx-x">Close</button></div>'+
+ '<div id="ctx-body"></div>'+
+ '<div id="ctx-walk" hidden><div class="walkbar" role="group" aria-label="Walk-through controls">'+
+ '<button type="button" id="w-back">Back</button><button type="button" id="w-play">Play</button>'+
+ '<button type="button" id="w-next">Next</button><button type="button" id="w-restart">Restart</button></div>'+
+ '<p id="w-count" class="muted"></p><p id="w-cap" class="wcap" role="status" aria-live="polite"></p>'+
+ '<p class="muted" id="w-note"></p><ol id="w-steps" class="wsteps"></ol></div>'+
+ '<p class="muted ctx-foot">Press Escape to close this box.</p>';
+d.body.appendChild(panel);
+var pH=d.getElementById('ctx-h'),pB=d.getElementById('ctx-body'),pW=d.getElementById('ctx-walk'),
+    bPlay=d.getElementById('w-play'),wCap=d.getElementById('w-cap'),wCount=d.getElementById('w-count'),wSteps=d.getElementById('w-steps');
+var cur=null,timer=null,playing=false,lastTrigger=null,hlEv=[];
+function clearHL(){
+  all('.hl-done,.hl-now,.hl-problem').forEach(function(e){e.classList.remove('hl-done','hl-now','hl-problem');});
+  all('.tok').forEach(function(e){e.parentNode.removeChild(e);});
+  hlEv.forEach(function(e){e.classList.remove('hl-ev');});hlEv=[];
+}
+function stopTimer(){playing=false;if(timer){clearTimeout(timer);timer=null;}bPlay.textContent=motion.matches?'Show whole path':'Play';}
+function openPanel(title,trigger){
+  if(panel.hidden){lastTrigger=trigger||d.activeElement;}
+  stopTimer();clearHL();cur=null;
+  pH.textContent=title;pB.textContent='';pW.hidden=true;panel.hidden=false;d.body.classList.add('ctx-open');pH.focus();
+}
+function closePanel(){
+  if(panel.hidden){return;}
+  stopTimer();clearHL();cur=null;panel.hidden=true;d.body.classList.remove('ctx-open');
+  if(lastTrigger&&d.body.contains(lastTrigger)){try{lastTrigger.focus();}catch(e){}}
+}
+d.getElementById('ctx-x').addEventListener('click',closePanel);
+d.addEventListener('keydown',function(e){if(e.key==='Escape'&&!panel.hidden){closePanel();}});
+
+function explainState(mid,sid,trigger){
+  var s=sec(mid),m=s&&DATA.machines[s.id];if(!m||!m.ex[sid]){return;}
+  var x=m.ex[sid];openPanel('Stage: '+x.title,trigger);
+  pB.appendChild(mk('p',x.what));pB.appendChild(mk('h3','How it gets here'));pB.appendChild(ul(x.before));
+  pB.appendChild(mk('h3','What happens next'));pB.appendChild(ul(x.next));
+  pB.appendChild(mk('p','Part of: '+m.title,'muted'));
+}
+function explainEdge(mid,n,trigger){
+  var s=sec(mid),m=s&&DATA.machines[s.id];if(!m){return;}
+  var t=m.tr.filter(function(x){return x.n===+n;})[0];if(!t){return;}
+  openPanel('Path '+n,trigger);
+  pB.appendChild(mk('p',t.s));
+  pB.appendChild(mk('h3','How it gets to '+(t.f==='*'?'this point':'“'+m.ex[t.f].title+'”')));
+  pB.appendChild(ul(t.f==='*'?['This path can happen from any stage.']:m.ex[t.f].before));
+  pB.appendChild(mk('h3','What happens next, from “'+m.ex[t.t].title+'”'));pB.appendChild(ul(m.ex[t.t].next));
+  mark({m:mid,n:+n,state:t.t},'hl-now');
+}
+function explainTerm(key,trigger){
+  var def=DATA.terms[key];if(!def){return;}
+  openPanel(key.charAt(0).toUpperCase()+key.slice(1),trigger);pB.appendChild(mk('p',def));
+  var g=d.getElementById('term-'+key.split(' ').join('-'));
+  if(g){var a=mk('a','See all the words used in this report');a.href='#term-'+key.split(' ').join('-');
+    a.addEventListener('click',function(){var p=g.closest('details');if(p){p.open=true;}});pB.appendChild(a);}
+}
+function mark(step,cls){
+  var s=sec(step.m);if(!s){return;}
+  if(step.n){all('[data-n="'+step.n+'"]',s).forEach(function(e){e.classList.add(cls);});}
+  if(step.state){all('.node',s).forEach(function(g){if(g.getAttribute('data-state')===step.state){g.classList.add(cls);}});}
+}
+function animateEdge(step){
+  var s=sec(step.m);if(!s||!step.n||motion.matches){return;}
+  var g=s.querySelector('g.edge[data-n="'+step.n+'"]'),p=g&&g.querySelector('path');
+  if(!p||!p.getTotalLength||!p.animate){return;}
+  var len=p.getTotalLength(),svg=p.ownerSVGElement;
+  p.style.strokeDasharray=len;
+  var a=p.animate([{strokeDashoffset:len},{strokeDashoffset:0}],{duration:1100,easing:'linear'});
+  a.onfinish=function(){p.style.strokeDasharray='';};
+  var tok=d.createElementNS('http://www.w3.org/2000/svg','circle');tok.setAttribute('r','5');tok.setAttribute('class','tok');svg.appendChild(tok);
+  var t0=null;
+  function frame(ts){
+    if(!tok.parentNode){return;}
+    if(t0===null){t0=ts;}
+    var k=Math.min(1,(ts-t0)/1100),pt=p.getPointAtLength(len*k);
+    tok.setAttribute('cx',pt.x);tok.setAttribute('cy',pt.y);
+    if(k<1){requestAnimationFrame(frame);}else{setTimeout(function(){if(tok.parentNode){tok.parentNode.removeChild(tok);}},500);}
+  }
+  requestAnimationFrame(frame);
+}
+function draw(i,animate){
+  clearHL();cur.i=i;
+  for(var k=0;k<=i;k++){var st=cur.steps[k];mark(st,k===i?(st.problem?'hl-problem':'hl-now'):'hl-done');}
+  var step=cur.steps[i];
+  if(!step){wCap.textContent='';wCount.textContent='Press Play or Next to start.';}
+  else{
+    wCap.textContent=step.caption;wCount.textContent='Step '+(i+1)+' of '+cur.steps.length+(step.problem?' (the problem)':'');
+    var s=sec(step.m);
+    if(s){reveal(s);if(animate){s.scrollIntoView({behavior:motion.matches?'auto':'smooth',block:'center'});}animateEdge(step);}
+  }
+  all('li',wSteps).forEach(function(li,j){if(j===i){li.setAttribute('aria-current','step');}else{li.removeAttribute('aria-current');}});
+  hlEv.forEach(function(e){e.classList.add('hl-ev');});
+}
+function startWalk(title,steps,intro,trigger,evidenceEls){
+  openPanel(title,trigger);
+  if(intro){pB.appendChild(intro);}
+  cur={steps:steps,i:-1};pW.hidden=false;wSteps.textContent='';
+  steps.forEach(function(st){wSteps.appendChild(mk('li',st.caption,st.problem?'problem':''));});
+  d.getElementById('w-note').textContent=motion.matches?
+    'Your device asks for less motion, so nothing moves: Show whole path marks every step at once, and Next or Back go one step at a time.':
+    'Nothing moves until you press Play. You can pause at any time.';
+  hlEv=evidenceEls||[];
+  if(steps.length){draw(steps.length-1,true);}else{draw(-1,false);}
+}
+function next(){if(!cur){return;}if(cur.i<cur.steps.length-1){draw(cur.i+1,true);}}
+function tick(){
+  if(!playing){return;}
+  if(cur.i>=cur.steps.length-1){stopTimer();return;}
+  draw(cur.i+1,true);
+  if(cur.i>=cur.steps.length-1){stopTimer();return;}
+  timer=setTimeout(tick,2600);
+}
+d.getElementById('w-next').addEventListener('click',function(){stopTimer();next();});
+d.getElementById('w-back').addEventListener('click',function(){stopTimer();if(cur&&cur.i>0){draw(cur.i-1,true);}else if(cur){draw(-1,false);}});
+d.getElementById('w-restart').addEventListener('click',function(){stopTimer();if(cur){draw(-1,false);}});
+bPlay.addEventListener('click',function(){
+  if(!cur){return;}
+  if(motion.matches){stopTimer();draw(cur.steps.length-1,true);return;}
+  if(playing){stopTimer();return;}
+  playing=true;bPlay.textContent='Pause';
+  if(cur.i>=cur.steps.length-1){draw(-1,false);}
+  timer=setTimeout(tick,200);
+});
+stopTimer();
+
+function explainFinding(fid,trigger){
+  var f=DATA.findings[fid];if(!f){return;}
+  var card=d.getElementById(fid),intro=d.createElement('div');
+  intro.appendChild(mk('p',f.h,'fwhat'));
+  if(f.ruled){intro.appendChild(mk('p','Ruled out: '+f.reason));}
+  else{
+    [['Why it matters',f.why],['If it is not fixed',f.impact],['What to do',f.todo],['How sure we are',f.sure]].forEach(function(r){
+      intro.appendChild(mk('h3',r[0]));intro.appendChild(mk('p',r[1]));});
+  }
+  if(f.ev.length){
+    intro.appendChild(mk('h3','Where in the code'));var u=mk('ul');
+    f.ev.forEach(function(e){var li=mk('li'),a=mk('a',e.t);a.href=e.h;li.appendChild(a);u.appendChild(li);});intro.appendChild(u);
+  }
+  var evs=card?all('a.ev',card):[];
+  if(f.ruled||!f.steps.length){openPanel('Finding',trigger);pB.appendChild(intro);hlEv=evs;hlEv.forEach(function(e){e.classList.add('hl-ev');});return;}
+  startWalk('How this happens',f.steps,intro,trigger,evs);
+}
+function normalFlow(mid,trigger){
+  var s=sec(mid),m=s&&DATA.machines[s.id];if(!m||!m.normal.length){return;}
+  var p=mk('p','The shortest way from the start to a proper finish: what it looks like when all goes well. Compare it with a problem walk.');
+  startWalk('Normal flow: '+m.title,m.normal,p,trigger,[]);
+}
+
+/* ---- make the drawings, lists, cards and words clickable ---- */
+all('svg.sm').forEach(function(svg){
+  var m=svg.closest('.machine');if(!m){return;}
+  svg.setAttribute('role','group');svg.classList.add('js-i');
+  all('g.node,g.edge',svg).forEach(function(g){
+    var t=g.querySelector('title');
+    g.setAttribute('tabindex','0');g.setAttribute('role','button');
+    g.setAttribute('aria-label',(t?t.textContent:'')+'. Press Enter for an explanation.');
+  });
+});
+d.addEventListener('click',function(e){
+  var t=e.target;if(!t.closest){return;}
+  var g=t.closest('g.node,g.edge'),dfn=t.closest('dfn.term'),w=t.closest('button.walk-btn'),nf=t.closest('button.flow-btn'),ex=t.closest('button.why-btn');
+  if(g){var m=g.closest('.machine'),mid=m&&m.getAttribute('data-mid');
+    if(g.classList.contains('node')){explainState(mid,g.getAttribute('data-state'),g);}else{explainEdge(mid,g.getAttribute('data-n'),g);}return;}
+  if(dfn){explainTerm(dfn.getAttribute('data-term'),dfn);return;}
+  if(w){explainFinding(w.getAttribute('data-f'),w);return;}
+  if(nf){normalFlow(nf.getAttribute('data-m'),nf);return;}
+  if(ex){var mm=ex.closest('.machine');explainEdge(mm.getAttribute('data-mid'),ex.getAttribute('data-n'),ex);}
+});
+d.addEventListener('keydown',function(e){
+  if(e.key!=='Enter'&&e.key!==' '){return;}
+  var t=e.target;if(!t.closest){return;}
+  var g=t.closest('g.node,g.edge'),dfn=t.closest('dfn.term');
+  if(g||dfn){e.preventDefault();(g||dfn).dispatchEvent(new MouseEvent('click',{bubbles:true}));}
+});
+all('dfn.term').forEach(function(x){x.setAttribute('tabindex','0');x.setAttribute('role','button');
+  x.setAttribute('aria-label',x.textContent+': press Enter for the meaning');});
+all('article.finding').forEach(function(a){
+  var fh=a.querySelector('.fh');if(!fh||!DATA.findings[a.id]){return;}
+  var b=mk('button',DATA.findings[a.id].ruled?'Why it was ruled out':'Show how this happens','walk-btn');
+  b.type='button';b.setAttribute('data-f',a.id);fh.appendChild(b);
+});
+all('.machine').forEach(function(m){
+  var data=DATA.machines[m.id];
+  if(data&&data.normal.length){
+    var b=mk('button','Show the normal flow','flow-btn');b.type='button';b.setAttribute('data-m',m.getAttribute('data-mid'));
+    var after=m.querySelector('.mstart');if(after){after.appendChild(d.createTextNode(' '));after.appendChild(b);}
+  }
+  all('ol.paths li[data-n]',m).forEach(function(li){
+    var b=mk('button','Explain','why-btn');b.type='button';b.setAttribute('data-n',li.getAttribute('data-n'));
+    b.setAttribute('aria-label','Explain path '+li.getAttribute('data-n'));li.appendChild(d.createTextNode(' '));li.appendChild(b);
+  });
+});
 fromHash();
 })();"""
 
@@ -1000,7 +1306,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     sev_borders = "".join(f".sev-{k}{{border-left-color:{v['colour']}}}" for k, v in style["severity"].items())
     css = CSS.replace("FONT", style["font"]).replace("MONO", style["mono"]).replace("SEVBORDERS", sev_borders)
     css = css.replace("OPPACCENT", style["opportunity"]["accent"]).replace("LIGHTVARS", _vars("light")).replace("DARKVARS", _vars("dark"))
-    css = css.replace("DIAGRAMBG", DIAGRAM_BG).replace("DIAGRAMTEXT", DIAGRAM_TEXT)
+    css = css.replace("HLCOL", HL).replace("PROBLEMCOL", PROBLEM).replace("DIAGRAMBG", DIAGRAM_BG).replace("DIAGRAMTEXT", DIAGRAM_TEXT)
     css = css.replace("PLANACCENT", style["planned"]["accent"])
     title = f"statemap · {model['bundle']}"
     body = f"{delta_section(ctx, out)}{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{planned_section(ctx)}{full(ctx, paths)}"
@@ -1026,7 +1332,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         f'<nav class="alts" aria-label="Report view and contents"><div class="in"><div class="views" role="group" aria-label="Level of detail">'
         '<label for="alt-o">Overview</label><label for="alt-w">Working</label><label for="alt-f">Full</label></div>'
         f'<ul class="toc">{toc}</ul></div></nav>'
-        f'<main id="main" tabindex="-1">{body}</main><script>{JS}</script></body></html>\n'
+        f'<main id="main" tabindex="-1">{body}</main><script type="application/json" id="sm-data">{interaction_data(ctx)}</script><script>{JS}</script></body></html>\n'
     )
     paths["report"].write_text(page, encoding="utf-8")
     return paths["report"]
