@@ -160,6 +160,82 @@ class GitHardening(TempDirs):
         self.assertFalse(marker.exists(), "the repo's git config ran a program")
         self.assertIn("a.py", {f["path"] for f in read(self.out / "inventory.json")["files"]})
 
+    def _hostile_repo(self, driver="evil"):
+        """A committed repo whose .gitattributes and .git/config switch on every driver kind.
+
+        One driver is defined straight in .git/config, a second through include.path, so a
+        config the reviewer never sees directly is covered too. Returns the marker path.
+        """
+        marker = self.out / "pwned"
+        hook = self.out / "hook.sh"
+        hook.write_text(f'#!/bin/sh\necho "$@" >> \'{marker}\'\ncat\n')
+        hook.chmod(0o755)
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*args):
+            subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                           check=True, env=env, capture_output=True)
+
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True, env=env)
+        (self.repo / "a.py").write_text("x = 1\n")
+        (self.repo / "b.js").write_text("let y = 1\n")
+        (self.repo / ".gitattributes").write_text(f"*.py filter={driver} diff={driver} merge={driver}\n"
+                                                  "*.js filter=inc diff=inc\n")
+        git("add", "-A")
+        git("commit", "-qm", "one")
+        (self.out / "extra.cfg").write_text(f'[filter "inc"]\n\tclean = {hook} inc-clean\n\tprocess = {hook} inc-process\n'
+                                            f'[diff "inc"]\n\ttextconv = {hook} inc-textconv\n')
+        with open(self.repo / ".git" / "config", "a") as fh:
+            fh.write(f'[core]\n\tfsmonitor = {hook}\n\tpager = {hook}\n'
+                     f'[filter "{driver}"]\n\tclean = {hook} clean\n\tsmudge = {hook} smudge\n'
+                     f'\tprocess = {hook} process\n\trequired = true\n'
+                     f'[diff "{driver}"]\n\ttextconv = {hook} textconv\n\tcommand = {hook} command\n'
+                     f'[merge "{driver}"]\n\tdriver = {hook} merge\n'
+                     f'[hook "{driver}"]\n\tevent = post-index-change\n\tcommand = {hook} hook\n'
+                     f'[include]\n\tpath = {self.out / "extra.cfg"}\n')
+        return marker
+
+    def test_repo_filters_and_drivers_never_run(self):
+        from smlib.inventory import changed_since, repo_commit
+        marker = self._hostile_repo()
+        (self.repo / "a.py").write_text("x = 2\n")     # a real edit: git must hash the file
+        old = (self.repo / ".git" / "index").stat().st_mtime - 100
+        os.utime(self.repo / "b.js", (old, old))       # same bytes, other mtime: git refreshes the index
+        (self.repo / "c.py").write_text("z = 3\n")     # untracked
+        results = {}
+        for name, call in (("since", lambda: changed_since(self.repo, "HEAD")),
+                           ("commit", lambda: repo_commit(self.repo)),
+                           ("init", lambda: run(self.out, "init", str(self.repo))),
+                           ("inventory", lambda: run(self.out, "inventory")),
+                           ("scoped", lambda: run(self.out, "inventory", "--since", "HEAD"))):
+            try:
+                results[name] = call()
+            except StatemapError as exc:
+                results[name] = exc
+        # b.js is stat-dirty with the same bytes, so `diff` rewrites the index and fires
+        # post-index-change: the config hook above must stay off.
+        # The marker first: a live driver often breaks git too, and that error would hide the cause.
+        self.assertFalse(marker.exists(), "the repo's git config ran a program: "
+                         + (marker.read_text() if marker.exists() else ""))
+        sha, changed = results["since"]
+        self.assertRegex(sha, r"^[0-9a-f]{40,64}$")
+        self.assertEqual(changed, ["a.py", "c.py"])
+        self.assertTrue(results["commit"] and results["commit"]["dirty"])
+        self.assertEqual((results["inventory"], results["scoped"]), (0, 0))
+        self.assertTrue({"a.py", "b.js", "c.py"} <= {f["path"] for f in read(self.out / "inventory.json")["files"]})
+
+    def test_driver_name_that_cannot_be_blanked_stops_git(self):
+        from smlib.inventory import changed_since, repo_commit
+        marker = self._hostile_repo(driver="a=b")
+        (self.repo / "a.py").write_text("x = 2\n")
+        with self.assertRaisesRegex(StatemapError, "cannot be switched off"):
+            changed_since(self.repo, "HEAD")
+        self.assertIsNone(repo_commit(self.repo))
+        run(self.out, "init", str(self.repo))
+        self.assertEqual(run(self.out, "inventory"), 0)  # walks the folder instead
+        self.assertFalse(marker.exists(), "the repo's git config ran a program")
+        self.assertIn("a.py", {f["path"] for f in read(self.out / "inventory.json")["files"]})
+
 
 class RecordHandling(unittest.TestCase):
     def setUp(self):

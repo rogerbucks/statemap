@@ -158,7 +158,7 @@ def _workdir(workdir: str | None, cfg: dict[str, Any], kind: str) -> str:
     repo = Path(cfg["repo"]).expanduser().resolve()
     if wd == repo or repo in wd.parents or wd in repo.parents:
         raise StatemapError(f"brief {kind}: --workdir {wd} is the reviewed repo itself, or inside or around it. Fixes never run there: make a "
-                            f"git worktree on a new branch (`git -C {repo} worktree add <path> -b <branch>`) and pass its path")
+                            f"git worktree on a new branch outside the repo (`git -C {repo} worktree add ../<name> -b <branch>`) and pass its path")
     return str(wd)
 
 
