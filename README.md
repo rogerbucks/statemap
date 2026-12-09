@@ -22,19 +22,19 @@ flowchart LR
   classDef script fill:#DCE8FA,stroke:#0B57D0,color:#000
   classDef reader fill:#E9DDF7,stroke:#6B3FA0,color:#000
   classDef person fill:#FFF0C2,stroke:#8A5A00,color:#000
-  A["List and batch the files"]:::script --> B["Read each file, write a small picture"]:::reader
-  B --> C["A second reader re-reads a sample"]:::reader
-  C --> D["Stitch the pictures together"]:::script
-  D --> E["Zoom out to business things, add security"]:::reader
+  A["List and batch<br/>the files"]:::script --> B["Read each file,<br/>write a small<br/>picture"]:::reader
+  B --> C["A second reader<br/>re-reads a<br/>sample"]:::reader
+  C --> D["Stitch the<br/>pictures<br/>together"]:::script
+  D --> E["Zoom out to<br/>business things,<br/>add security"]:::reader
   E --> F["Run the checks"]:::script
-  F --> G["Readers confirm or rule out each finding"]:::reader
-  G --> H["Report and to-do list"]:::script
-  H --> I["Fixes, only if you ask"]:::person
-  I --> J["A reviewer checks each fix"]:::reader
-  subgraph Key["Key: who does the step"]
-    k1["A script (same answer every time)"]:::script
-    k2["A model reading the code"]:::reader
-    k3["Only when a person asks"]:::person
+  F --> G["Readers confirm<br/>or rule out<br/>each finding"]:::reader
+  G --> H["Report and<br/>to-do list"]:::script
+  H --> I["Fixes, only<br/>if you ask"]:::person
+  I --> J["A reviewer<br/>checks each fix"]:::reader
+  subgraph Key["Key:<br/>who does the step"]
+    k1["A script<br/>(same answer<br/>every time)"]:::script
+    k2["A model<br/>reading the code"]:::reader
+    k3["Only when<br/>a person asks"]:::person
   end
 ```
 
@@ -52,22 +52,22 @@ flowchart LR
   classDef bad fill:#F8D7D7,stroke:#A32D2D,color:#000
   classDef wait fill:#FFF0C2,stroke:#8A5A00,color:#000
   classDef work fill:#DCE8FA,stroke:#0B57D0,color:#000
-  P["A check spots a possible problem<br/>(candidate)"]:::work --> R{"Reviewers look at the code"}
-  R -->|agree it is real| C["Confirmed"]:::bad
-  R -->|say it is not real| X["Ruled out (rejected)"]:::good
-  R -->|cannot agree| U["Unsure (uncertain)"]:::wait
-  C --> F["Fix made and reviewed<br/>(fixed)"]:::work
+  P["A check spots<br/>a possible<br/>problem<br/>(candidate)"]:::work --> R{"Reviewers<br/>look at<br/>the code"}
+  R -->|"agree it<br/>is real"| C["Confirmed"]:::bad
+  R -->|"say it is<br/>not real"| X["Ruled out<br/>(rejected)"]:::good
+  R -->|"cannot<br/>agree"| U["Unsure<br/>(uncertain)"]:::wait
+  C --> F["Fix made<br/>and reviewed<br/>(fixed)"]:::work
   F --> N{"The next run"}
-  N -->|problem gone| S["Solved (resolved)"]:::good
-  N -->|still there| B["Back again (reopened)"]:::bad
+  N -->|"problem<br/>gone"| S["Solved<br/>(resolved)"]:::good
+  N -->|"still<br/>there"| B["Back again<br/>(reopened)"]:::bad
   B --> F
-  F -->|"review turns the fix down"| C
-  F -->|"turned down 3 times"| D["A person decides<br/>(needs_decision)"]:::wait
-  subgraph Key["Key: colour"]
-    g["Good: no problem left"]:::good
-    b["A real problem"]:::bad
-    w["Waiting for a person or unsure"]:::wait
-    k["Work in progress"]:::work
+  F -->|"review turns<br/>the fix down"| C
+  F -->|"turned down<br/>3 times"| D["A person<br/>decides<br/>(needs_decision)"]:::wait
+  subgraph Key["Key:<br/>colour"]
+    g["Good:<br/>no problem<br/>left"]:::good
+    b["A real<br/>problem"]:::bad
+    w["Waiting for<br/>a person<br/>or unsure"]:::wait
+    k["Work in<br/>progress"]:::work
   end
 ```
 

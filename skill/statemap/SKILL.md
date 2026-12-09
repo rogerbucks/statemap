@@ -80,18 +80,18 @@ flowchart LR
   classDef script fill:#DCE8FA,stroke:#0B57D0,color:#000
   classDef reader fill:#E9DDF7,stroke:#6B3FA0,color:#000
   classDef person fill:#FFF0C2,stroke:#8A5A00,color:#000
-  A["0-1 List and batch the files"]:::script --> B["2 Read each file"]:::reader
-  B --> C["2b Re-read a sample"]:::reader
+  A["0-1 List and<br/>batch the files"]:::script --> B["2 Read<br/>each file"]:::reader
+  B --> C["2b Re-read<br/>a sample"]:::reader
   C --> D["3 Stitch"]:::script
-  D --> E["4-5 Business and security views"]:::reader
-  E --> F["6 Run the checks"]:::script
-  F --> G["6 Confirm or rule out"]:::reader
-  G --> H["7 Report and to-do list"]:::script
-  H --> I["8 Fixes, only on request"]:::person
-  subgraph Key["Key: who does the step"]
+  D --> E["4-5 Business<br/>and security<br/>views"]:::reader
+  E --> F["6 Run the<br/>checks"]:::script
+  F --> G["6 Confirm or<br/>rule out"]:::reader
+  G --> H["7 Report and<br/>to-do list"]:::script
+  H --> I["8 Fixes, only<br/>on request"]:::person
+  subgraph Key["Key:<br/>who does the step"]
     k1["A script"]:::script
-    k2["A model reading the code"]:::reader
-    k3["Only when a person asks"]:::person
+    k2["A model<br/>reading the code"]:::reader
+    k3["Only when<br/>a person asks"]:::person
   end
 ```
 

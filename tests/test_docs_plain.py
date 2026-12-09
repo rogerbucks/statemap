@@ -59,6 +59,16 @@ class Diagrams(unittest.TestCase):
                 self.assertIn("classDef", b, name)
             self.assertIn("In words:", text, f"{name}: every diagram has its plain-words twin")
 
+    def test_no_label_line_is_wider_than_the_boxes_draw_it(self):
+        """GitHub's diagram font is wider than the layout measures, so a long line is clipped inside its box."""
+        limit = 18
+        for name, path in DOCS.items():
+            for b in self.blocks(path.read_text()):
+                labels = re.findall(r'"([^"]*)"', b) + re.findall(r"\|([^|\"]+)\|", b)
+                for label in labels:
+                    for line in label.split("<br/>"):
+                        self.assertLessEqual(len(line), limit, f"{name}: {line!r} is over {limit} characters; break it with <br/>")
+
     def test_the_finding_diagram_matches_the_lifecycle_in_the_code(self):
         text = DOCS["checks.md"].read_text()
         diagram = self.blocks(text)[0]
