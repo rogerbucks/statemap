@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "statemap.fragment/1",
   "title": "statemap fragment: the state machines one source file (or one lift/security pass) contributes",
+  "$comment": "Plain names: state = stage, transition = move. See references/glossary.md.",
   "type": "object",
   "required": [
     "schema",

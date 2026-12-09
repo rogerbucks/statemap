@@ -19,6 +19,8 @@ You work only on the files listed below and write one fragment file per source f
 1. The extraction guide: `{{GUIDE}}`
 2. The schema: `{{SCHEMA}}`
 
+Plain names for the terms (stage = `state`, move = `transition`) are in `glossary.md`, next to the guide.
+
 ## Repo
 
 `{{REPO}}` (paths below are relative to it)

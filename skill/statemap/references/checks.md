@@ -1,5 +1,43 @@
 # Checks catalogue
 
+> **In short**
+> 1. A check is a rule the scripts run over the pictures to spot something that looks wrong, such as a
+>    stage nothing leads to or a failure nobody handles.
+> 2. Each thing it spots is only a guess until a reviewer opens the code and confirms or rules it out.
+> 3. A confirmed problem is fixed, the fix is reviewed, and the next run shows whether it is gone.
+>
+> Terms are explained once in the [glossary](glossary.md).
+
+```mermaid
+flowchart LR
+  classDef good fill:#D6F0DC,stroke:#1E6B34,color:#000
+  classDef bad fill:#F8D7D7,stroke:#A32D2D,color:#000
+  classDef wait fill:#FFF0C2,stroke:#8A5A00,color:#000
+  classDef work fill:#DCE8FA,stroke:#0B57D0,color:#000
+  P["A check spots a possible problem<br/>(candidate)"]:::work --> R{"Reviewers look at the code"}
+  R -->|agree it is real| C["Confirmed"]:::bad
+  R -->|say it is not real| X["Ruled out (rejected)"]:::good
+  R -->|cannot agree| U["Unsure (uncertain)"]:::wait
+  C --> F["Fix made and reviewed<br/>(fixed)"]:::work
+  F --> N{"The next run"}
+  N -->|problem gone| S["Solved (resolved)"]:::good
+  N -->|still there| B["Back again (reopened)"]:::bad
+  B --> F
+  F -->|"turned down 3 times"| D["A person decides<br/>(needs_decision)"]:::wait
+  subgraph Key["Key: colour"]
+    g["Good: no problem left"]:::good
+    b["A real problem"]:::bad
+    w["Waiting for a person or unsure"]:::wait
+    k["Work in progress"]:::work
+  end
+```
+
+In words: a check spots a possible problem. Reviewers agree it is real, say it is not real or cannot agree.
+A confirmed problem gets a fix, the fix is reviewed, and the next run proves it is gone or still there.
+After three failed fixes, a person decides.
+
+## Exact rules
+
 `statemap analyse` runs these over the stitched model. Each produces **candidate**
 findings; a verifier then confirms or rejects each one against the code. The verifier
 section of each check says what to look at and the false positives to expect.

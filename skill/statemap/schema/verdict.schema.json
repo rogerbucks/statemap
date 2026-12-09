@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "statemap.verdict/1",
   "title": "statemap verdict: a verifier's ruling on one candidate finding",
+  "$comment": "Plain names: rejected = ruled out, uncertain = unsure, resolved = solved, reopened = back again. See references/glossary.md.",
   "type": "object",
   "required": [
     "schema",

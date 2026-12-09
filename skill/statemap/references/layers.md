@@ -1,7 +1,38 @@
 # The four layers
 
-statemap models a codebase as state machines at four altitudes. Each machine belongs to
-one layer; links tie the layers together so they can be checked against each other.
+> **In short**
+> 1. statemap looks at your code from four heights: the whole system, the business things in it, the
+>    functions, and who is allowed to do what.
+> 2. Each height gets its own set of step-by-step pictures, and links join them, so a problem can be traced
+>    from a big idea down to the line of code.
+> 3. Pick the height by the question: what talks to what, what happens to an order, what a function does,
+>    or who may do it.
+>
+> Terms are explained once in the [glossary](glossary.md).
+
+```mermaid
+flowchart TB
+  classDef arch fill:#DCE8FA,stroke:#0B57D0,color:#000
+  classDef flow fill:#D6F0DC,stroke:#1E6B34,color:#000
+  classDef code fill:#E9DDF7,stroke:#6B3FA0,color:#000
+  classDef sec fill:#F8D7D7,stroke:#A32D2D,color:#000
+  A["The whole system<br/>what talks to what (architecture)"]:::arch -->|"is made of"| W["Business things<br/>an order, a sign-up (workflow)"]:::flow
+  W -->|"is carried out by"| C["Functions and jobs<br/>what the code really does (code)"]:::code
+  S["Who may do what<br/>logins, trust, risky input (security)"]:::sec -.->|"protects"| C
+  S -.->|"protects"| W
+  subgraph Key["Key"]
+    ka["Blue: the whole system"]:::arch
+    kw["Green: business things"]:::flow
+    kc["Purple: functions"]:::code
+    ks["Red: security, drawn over the others"]:::sec
+    kl["Solid arrow: is made of or carried out by. Dotted arrow: protects"]
+  end
+```
+
+In words: the whole system is made of business things; business things are carried out by functions; the
+security view sits over both and protects them.
+
+## Exact rules
 
 ```
 architecture   components and their lifecycles; the system graph (built for you)

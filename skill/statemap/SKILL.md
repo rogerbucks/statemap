@@ -5,6 +5,17 @@ description: Use when asked to review a codebase (any size) for missing states, 
 
 # statemap: layered state machine review
 
+> **In short**
+> 1. statemap reads code and draws it as small step-by-step pictures: *stages* a thing can be in and
+>    *moves* between them.
+> 2. Scripts check the pictures for things that look wrong; reviewers open the code to confirm or rule out
+>    each one.
+> 3. You get a plain-language report with the proof one click away, and a to-do list of what is real.
+>
+> Every term is explained once in [the glossary](references/glossary.md). The exact rules follow.
+
+## Exact rules
+
 Turns a codebase into four linked layers of state machines (solution architecture,
 workflow, code structure, security), checks them for missing states, missing links,
 paradoxes, unhandled errors and security gaps, has each finding verified against the
@@ -63,6 +74,29 @@ scripts do the merging, checking and rendering.
 `S` stands for `python3 <this skill>/scripts/statemap.py --out <OUT>` (Python 3.9+,
 standard library only). `S status` says where things stand; **`S plan` lists every
 subagent job still to run with the model tier for it.**
+
+```mermaid
+flowchart LR
+  classDef script fill:#DCE8FA,stroke:#0B57D0,color:#000
+  classDef reader fill:#E9DDF7,stroke:#6B3FA0,color:#000
+  classDef person fill:#FFF0C2,stroke:#8A5A00,color:#000
+  A["0-1 List and batch the files"]:::script --> B["2 Read each file"]:::reader
+  B --> C["2b Re-read a sample"]:::reader
+  C --> D["3 Stitch"]:::script
+  D --> E["4-5 Business and security views"]:::reader
+  E --> F["6 Run the checks"]:::script
+  F --> G["6 Confirm or rule out"]:::reader
+  G --> H["7 Report and to-do list"]:::script
+  H --> I["8 Fixes, only on request"]:::person
+  subgraph Key["Key: who does the step"]
+    k1["A script"]:::script
+    k2["A model reading the code"]:::reader
+    k3["Only when a person asks"]:::person
+  end
+```
+
+In words: scripts list the files and stitch, check and report; readers (models) read files, add the business
+and security views and judge findings; fixes run only when asked. The table says which command is which.
 
 | Stage | Command | Done by |
 |---|---|---|
@@ -434,6 +468,14 @@ and becomes `reopened` if it comes back. A fixed or resolved finding still prese
 7. Report the diff to the user, with any non-blocking fragility notes; they review and commit.
 
 ### The finding lifecycle
+
+In plain words: a check spots a possible problem. Reviewers agree it is real (`confirmed`), say it is not
+real (`rejected`, "ruled out") or cannot agree (`uncertain`, "unsure"). A confirmed problem gets a fix, the
+fix is reviewed, and the next run proves it is gone (`resolved`, "solved") or still there (`reopened`,
+"back again"). After three failed fixes, a person decides (`needs_decision`). Diagram and exact rules are in
+`references/checks.md`; the words are in `references/glossary.md`.
+
+**Exact rules:**
 
 | Status | Meaning | Moves to (and what moves it) |
 |---|---|---|

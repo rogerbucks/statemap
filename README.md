@@ -6,6 +6,76 @@ the machine for missing states, missing links, paradoxes, unhandled errors and s
 gaps. Every finding is verified against the code by a strong model, and confirmed
 findings become an action list and, on request, fixes.
 
+> **In short**
+> 1. statemap reads your code and draws it as small step-by-step pictures: places a thing can be in
+>    (*stages*) and the ways it moves between them (*moves*).
+> 2. It checks the pictures for things that look wrong, such as a stage nothing leads to, and a second
+>    reader opens the code to confirm or rule out each one.
+> 3. You get a report anyone can read, with the proof one click away, and a to-do list of what is real.
+>
+> Every word is explained once in the [glossary](skill/statemap/references/glossary.md).
+
+### How a review runs
+
+```mermaid
+flowchart LR
+  classDef script fill:#DCE8FA,stroke:#0B57D0,color:#000
+  classDef reader fill:#E9DDF7,stroke:#6B3FA0,color:#000
+  classDef person fill:#FFF0C2,stroke:#8A5A00,color:#000
+  A["List and batch the files"]:::script --> B["Read each file, write a small picture"]:::reader
+  B --> C["A second reader re-reads a sample"]:::reader
+  C --> D["Stitch the pictures together"]:::script
+  D --> E["Zoom out to business things, add security"]:::reader
+  E --> F["Run the checks"]:::script
+  F --> G["Readers confirm or rule out each finding"]:::reader
+  G --> H["Report and to-do list"]:::script
+  H --> I["Fixes, only if you ask"]:::person
+  I --> J["A reviewer checks each fix"]:::reader
+  subgraph Key["Key: who does the step"]
+    k1["A script (same answer every time)"]:::script
+    k2["A model reading the code"]:::reader
+    k3["Only when a person asks"]:::person
+  end
+```
+
+In words: scripts list and batch the files; readers (models) write one small picture per file, and a
+second reader re-reads a sample; scripts stitch the pictures together; readers add the business and
+security views; scripts run the checks; readers confirm or rule out each finding; scripts write the report
+and to-do list; fixes happen only on request, and a reviewer checks each one. The exact command for each
+step is in the stage table in [SKILL.md](skill/statemap/SKILL.md).
+
+### Life of a finding
+
+```mermaid
+flowchart LR
+  classDef good fill:#D6F0DC,stroke:#1E6B34,color:#000
+  classDef bad fill:#F8D7D7,stroke:#A32D2D,color:#000
+  classDef wait fill:#FFF0C2,stroke:#8A5A00,color:#000
+  classDef work fill:#DCE8FA,stroke:#0B57D0,color:#000
+  P["A check spots a possible problem<br/>(candidate)"]:::work --> R{"Reviewers look at the code"}
+  R -->|agree it is real| C["Confirmed"]:::bad
+  R -->|say it is not real| X["Ruled out (rejected)"]:::good
+  R -->|cannot agree| U["Unsure (uncertain)"]:::wait
+  C --> F["Fix made and reviewed<br/>(fixed)"]:::work
+  F --> N{"The next run"}
+  N -->|problem gone| S["Solved (resolved)"]:::good
+  N -->|still there| B["Back again (reopened)"]:::bad
+  B --> F
+  F -->|"turned down 3 times"| D["A person decides<br/>(needs_decision)"]:::wait
+  subgraph Key["Key: colour"]
+    g["Good: no problem left"]:::good
+    b["A real problem"]:::bad
+    w["Waiting for a person or unsure"]:::wait
+    k["Work in progress"]:::work
+  end
+```
+
+In words: a check spots a possible problem. Reviewers agree it is real (confirmed), say it is not real
+(ruled out), or cannot agree (unsure). A confirmed problem gets a fix, the fix is reviewed, and the next
+run proves it is gone (solved) or still there (back again). After three failed fixes, a person decides.
+
+## Exact rules
+
 ```
 inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
    ─▶ build (stitch + architecture) ─▶ lift ─▶ security overlay

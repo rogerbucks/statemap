@@ -22,6 +22,8 @@ The check catalogue, for what each check means and its known false positives:
 
 The verdict schema: `{{SCHEMA}}`
 
+Plain names for the statuses (`rejected` = ruled out, `uncertain` = unsure) are in `glossary.md`, next to the check catalogue.
+
 ## Repo
 
 `{{REPO}}`
