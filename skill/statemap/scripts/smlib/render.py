@@ -17,6 +17,7 @@ from typing import Any
 
 from . import delta, plain
 from .checks import statuses
+from .model import event_key
 from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn, write_text
 
 SEVERITIES = SEVERITY_ORDER
@@ -60,9 +61,18 @@ def xml_clean(text: str) -> str:
     return XML_BAD.sub("", text)
 
 
+READ_STATUSES = ("new", "changed", "unchanged")
+
+
 class Ctx:
-    def __init__(self, model: dict[str, Any], style: dict[str, Any], link_template: str):
+    def __init__(self, model: dict[str, Any], style: dict[str, Any], link_template: str,
+                 inventory: list[dict[str, Any]] | None = None):
         self.model = model
+        # The inventory's files, when the run has one: which were read, and why the others were not.
+        self.inventory = inventory or []
+        self.unread = {f["path"]: str(f.get("reason") or f.get("status") or "not read")
+                       for f in self.inventory if f.get("path") and f.get("status") not in READ_STATUSES}
+        self.dotted = {re.sub(r"\.[^./]+$", "", f["path"]).replace("/", "."): f["path"] for f in self.inventory if f.get("path")}
         self.style = style
         self.repo = Path(model["repo"])
         self.link_template = link_template
@@ -517,16 +527,141 @@ VIEWER_JS = (Path(__file__).with_name("viewer.js")).read_text(encoding="utf-8")
 VIEWER_CSS = (Path(__file__).with_name("viewer.css")).read_text(encoding="utf-8")
 
 
+CHANNEL_WORDS = {"http": "Web clients (HTTP)", "queue": "Message queue", "cli": "Person at the command line",
+                 "ui": "Person using the screen", "cron": "Timer", "external": "Something outside the code", "db": "Database",
+                 "handoff": "Hand-off", "signal": "Signal", "call": "Caller"}
+OUT_CHANNELS = {"external", "http", "queue", "cli", "ui", "db"}  # a message on these with no receiver leaves the system
+# A message on these with no sender in the code read came from beyond the system's edge. A call or signal with no
+# sender is not drawn: it is more likely code inside that was missed or a dead path, which the findings report.
+EDGE_CHANNELS = {"http", "queue"}
+
+
+def _some(names: list[str]) -> str:
+    names = list(dict.fromkeys(n for n in names if n))
+    return ", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _plain_line(text: str) -> str:
+    """One plain sentence: no code marks, only the first sentence."""
+    text = re.sub(r"[`*]", "", text or "").strip()
+    return re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+
+
+def _callee(event: str, ctx: Ctx) -> tuple[str, str] | None:
+    """Where a call with no receiver in the model goes: code that was not read, code not in the repo, or (None) a
+    file that was read, which makes it a helper with no states of its own."""
+    if not ctx.inventory or "." not in event:
+        return None
+    mod = event.rsplit(".", 1)[0]
+    hits = [p for d, p in ctx.dotted.items()
+            if d == mod or d.endswith("." + mod) or d == mod + ".__init__" or d.endswith("." + mod + ".__init__")]
+    if not hits:
+        return ("absent", mod)
+    unread = [p for p in hits if p in ctx.unread]
+    return ("unread", unread[0]) if len(unread) == len(hits) else None
+
+
+def black_boxes(m: dict[str, Any], ctx: Ctx, nums: dict[str, int]) -> list[dict[str, Any]]:
+    """The parts a machine's paths touch whose inside is not drawn here: outside systems that start a path or take
+    what one sends, sub-processes a stage is expanded by (drawn elsewhere), and code the review did not read.
+    Each is tied to the numbers of the paths it touches, or for a sub-process to its stage."""
+    if m.get("generated") or m["id"] == "architecture:system":  # the system view draws the outside as a stage already
+        return []
+    model = ctx.model
+    events = model.get("events", {})
+    context = {e: c for c in (model.get("mission") or {}).get("context", []) for e in c.get("events", [])}
+    sts = states_of(m)
+    acc: dict[tuple, dict[str, Any]] = {}
+
+    def note(key: tuple, kind: str, name: str, way: str, n: int, event: str | None, purpose: str | None = None) -> None:
+        b = acc.setdefault(key, {"kind": kind, "name": name, "way": way, "ns": [], "events": [], "purpose": purpose})
+        if n not in b["ns"]:
+            b["ns"].append(n)
+        if event:
+            b["events"].append(event)
+
+    for t in m["transitions"]:
+        if t["from"] == "*" or t["from"] not in sts or t["id"] not in nums:
+            continue
+        n = nums[t["id"]]
+        ch = t.get("channel") or "internal"
+        key = event_key(ch, t["event"])
+        senders = events.get(key, {}).get("emitters", [])
+        if key in context:
+            c = context[key]
+            note(("in", "ctx", c["id"]), "outside", c["id"], "in", n, t["event"], _plain_line(c.get("text", "")))
+        elif t.get("entry"):
+            way = ch if ch != "internal" else "external"
+            note(("in", way), "outside", CHANNEL_WORDS.get(way, way), "in", n, t["event"])
+        elif ch in EDGE_CHANNELS and not senders and not t.get("registered"):
+            # Nothing in the code read sends this: it may come from outside, or from code that was not read.
+            note(("in", "unknown"), "outside", "Unknown sender", "in", n, f"{ch} {t['event']}")
+        for e in t.get("emits", []):
+            ech = e.get("channel", "signal")
+            ekey = event_key(ech, e["event"])
+            if events.get(ekey, {}).get("consumers"):
+                continue
+            if ekey in context:
+                c = context[ekey]
+                note(("out", "ctx", c["id"]), "outside", c["id"], "out", n, e["event"], _plain_line(c.get("text", "")))
+            elif ech == "call":
+                where = _callee(e["event"], ctx)
+                if where and where[0] == "unread":
+                    note(("out", "unread", where[1]), "unread", where[1], "out", n, None, ctx.unread[where[1]])
+                elif where:
+                    note(("out", "absent", where[1]), "unread", where[1], "out", n, None, "its code is not in the repo")
+            elif ech in OUT_CHANNELS:
+                note(("out", ech), "outside", CHANNEL_WORDS.get(ech, ech), "out", n, e["event"])
+        for ev in t.get("evidence", []):
+            if ev.get("file") in ctx.unread:
+                note(("out", "unread", ev["file"]), "unread", ev["file"], "out", n, None, ctx.unread[ev["file"]])
+    out: list[dict[str, Any]] = []
+    for b in acc.values():
+        purpose = b["purpose"] or (("sends " if b["way"] == "in" else "receives ") + _some(b["events"]))
+        out.append({"kind": b["kind"], "name": b["name"], "purpose": purpose,
+                    "in": sorted(b["ns"]) if b["way"] == "in" else [], "out": sorted(b["ns"]) if b["way"] == "out" else []})
+    by_id = {x["id"]: x for x in model.get("machines", [])}
+    seen: set[tuple[str, str]] = set()
+    for link in model.get("links", []):
+        if link.get("type") != "refines" or not link.get("resolved") or not str(link.get("from", "")).startswith(m["id"] + "@"):
+            continue
+        st = link["from"].split("@", 1)[1]
+        tid = re.split(r"[#@]", str(link.get("to", "")), maxsplit=1)[0]
+        target = by_id.get(tid)
+        if st not in sts or not target or (st, tid) in seen:
+            continue
+        seen.add((st, tid))
+        box = {"kind": "sub", "name": plain.machine_title(target), "purpose": _plain_line(plain.summary_of(target, model)), "state": st,
+               "in": sorted(nums[t["id"]] for t in m["transitions"] if t["to"] == st and t["id"] in nums),
+               "out": sorted(nums[t["id"]] for t in m["transitions"] if t["from"] == st and t["id"] in nums)}
+        if target.get("layer") in ctx.style["layers"]:  # its section is on the page: the box leads there
+            box["href"] = "#" + slug(tid)
+        out.append(box)
+    c = xml_clean
+    for i, b in enumerate(out, 1):
+        b["id"] = f"b{i}"
+        b["name"], b["purpose"] = c(b["name"]), c(b["purpose"])
+        if "state" in b:
+            b["state"] = c(b["state"])
+    return out
+
+
 def viewer_data(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = None, path: list[int] | None = None) -> dict[str, Any]:
     """What the drawing component needs for one machine (or the part of one an issue is about)."""
     nums = numbers or {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
     sts = states_of(m)
     start = [i for i in m.get("initial", []) if i in sts] or [s["id"] for s in m["states"] if s["kind"] == "initial"]
     c = xml_clean
+    # An end is a stage with no way out in the whole machine, not only in the part drawn here.
+    whole = next((x for x in ctx.model.get("machines", []) if x["id"] == m["id"]), m)
+    leaves = {t["from"] for t in whole["transitions"] if t["to"] != t["from"]}
+    anywhere = any(t["from"] == "*" for t in whole["transitions"])
     return {
         "title": c(plain.machine_title(m)), "start": [c(i) for i in start], "path": path,
-        "states": [{"id": c(s["id"]), "name": c(plain.state_name(s)), "kind": s["kind"], "sev": ctx.state_flags.get((m["id"], s["id"]))}
+        "states": [{"id": c(s["id"]), "name": c(plain.state_name(s)), "kind": s["kind"], "sev": ctx.state_flags.get((m["id"], s["id"])),
+                    "end": s["kind"] == "terminal" or (not anywhere and s["id"] not in leaves)}
                    for s in m["states"]],
+        "boxes": black_boxes(m, ctx, nums),
         "edges": [{"n": nums[t["id"]], "f": c(t["from"]), "t": c(t["to"]), "label": c(plain.edge_short(t, m, 999)),
                    "sentence": c(plain.edge_sentence(t, m, sts).replace("**", "")), "sev": ctx.edge_flags.get((m["id"], t["id"])),
                    "inferred": t.get("sources") == ["inferred"]}
@@ -1051,7 +1186,13 @@ def full(ctx: Ctx, paths: dict[str, Path]) -> str:
               f'<li><span style="color:{style["edges"]["entry"]}"><strong>Purple arrow</strong></span> = a path that something outside the code starts (an entry point). '
               '<strong>Dashed arrow</strong> = guessed, not seen in the code. “Any stage” in a list means the path can happen from wherever it is.</li>'
               '<li><strong>A thick coloured outline, a coloured arrow and a ▲ with a severity word</strong> mark an open problem in the same place; colour is never the only cue. '
-              'There are no lines without an arrowhead: every line is a path.</li>'
+              'There are no lines without an arrowhead: every line is a path, apart from the dotted lines to the dark boxes described below.</li>'
+              '<li><strong>In the live drawing</strong> (when scripts run), stages are <strong>filled circles</strong> with their names inside. '
+              'A circle with a <strong>second ring</strong> is an end: no path leaves it. A problem colours the circle and adds an outer ring. '
+              'Each path is its own line with <strong>its words written along it</strong>; “Numbers only” shows just the numbers. '
+              '<strong>Dark boxes</strong> are parts whose inside is not drawn there, named above the box: an <em>outside system</em>, '
+              'a <em>sub-process</em> (press it to go to its own drawing), or code that was <em>not read</em>. '
+              'Their dotted lines say which paths they touch.</li>'
               '<li>Hover a box or an arrow for a short description.</li></ul></div>')
     out = [f'<section id="full"><h2 class="lvl-f">Machines</h2>{legend}']
     order = list(style["layers"])
@@ -1183,6 +1324,7 @@ svg.sm .hl-done path{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .h
 svg.sm .hl-problem path{stroke:PROBLEMCOL!important;stroke-width:3.8!important}
 svg.sm path.hit{stroke:transparent!important}svg.sm .edge-row.hl-done>rect,svg.sm .edge-row.hl-now>rect{fill:HLCOL!important}svg.sm .edge-row.hl-problem>rect{fill:PROBLEMCOL!important}svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
 svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
+svg.sm .node.hl-done circle.hl-ring,svg.sm .node.hl-now circle.hl-ring{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem circle.hl-ring{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .edge-row.hl-done text.w,svg.sm .edge-row.hl-now text.w{fill:HLCOL!important;font-weight:600}svg.sm .edge-row.hl-problem text.w{fill:PROBLEMCOL!important;font-weight:600}
 .tok{fill:HLCOL;stroke:#fff;stroke-width:1.5}
 li.hl-done,li.hl-now,li.hl-problem,tr.hl-done,tr.hl-now,tr.hl-problem{border-left:4px solid var(--focus);background:var(--rule)}
 a.hl-ev{outline:3px solid var(--focus);outline-offset:2px;background:var(--rule)}
@@ -1546,7 +1688,15 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     if not paths["style"].exists():
         shutil.copyfile(STYLE_FILE, paths["style"])
     style = _with_defaults(read_json(paths["style"]))
-    ctx = Ctx(model, style, link_template)
+    inventory = None
+    inv_path = out / "inventory.json"
+    if inv_path.exists():
+        try:
+            loaded = read_json(inv_path)
+            inventory = loaded.get("files") if isinstance(loaded, dict) and isinstance(loaded.get("files"), list) else None
+        except (OSError, ValueError):
+            warn("inventory.json could not be read: the drawings show no boxes for code that was not read")
+    ctx = Ctx(model, style, link_template, inventory)
     sev_borders = "".join(f".sev-{k}{{border-left-color:{v['colour']}}}" for k, v in style["severity"].items())
     css = CSS.replace("FONT", style["font"]).replace("MONO", style["mono"]).replace("SEVBORDERS", sev_borders)
     css = css.replace("OPPACCENT", style["opportunity"]["accent"]).replace("LIGHTVARS", _vars("light")).replace("DARKVARS", _vars("dark"))
