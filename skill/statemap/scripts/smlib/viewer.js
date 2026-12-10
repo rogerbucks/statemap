@@ -1455,6 +1455,7 @@
     pause: [{ d: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z', fill: 1 }],
     prev: ['M6 5.5v13', { d: 'M18.5 5.5v13L9 12z', fill: 1 }],
     next: ['M18 5.5v13', { d: 'M5.5 5.5v13L15 12z', fill: 1 }],
+    whole: ['M3 12h2.5M8.5 12h2.5M14 12h2.5', 'M17 7.5l4.5 4.5-4.5 4.5'],
     full: ['M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5'],
     unfull: ['M20 10h-6V4M14 10l6.5-6.5M4 14h6v6M10 14l-6.5 6.5'],
     copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
@@ -1786,7 +1787,7 @@
       copy.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
       copy.setAttribute('width', lay.w); copy.setAttribute('height', lay.h);
       copy.querySelector('.smv-view').removeAttribute('transform');
-      copy.querySelectorAll('.tok').forEach(function (n) { n.parentNode.removeChild(n); });
+      copy.querySelectorAll('.smv-belts,.smv-toks').forEach(function (n) { n.parentNode.removeChild(n); });
       copy.setAttribute('style', 'font-family:' + FONT + ';background:#fff');
       return new XMLSerializer().serializeToString(copy).replace(XML_BAD, '');
     }
@@ -1881,6 +1882,7 @@
       restoreHL(marked);
       buildMini();
       if (curStep) { markMini(stepCentre(curStep), curStep.problem); }
+      if (instances.indexOf(self) >= 0) { flowRedrawn(self); }  // a flow's movement moves into the new drawing
       say((focusOn ? 'Focused on one stage and its neighbours. ' : '') +
           (lay.crossings ? 'Lines cross in ' + lay.crossings + ' place' + (lay.crossings > 1 ? 's' : '') + '. ' : ''));
     }
@@ -1973,8 +1975,12 @@
     stage.appendChild(mini); view.appendChild(miniTab);
     var miniSvg = null, miniBox = null;
     function buildMini() {
+      // The new copy starts at the old map's size, never the drawing's full size: a full-size copy would squeeze the
+      // view to nothing, and the view needs a size before the map can be sized again.
+      var was = miniSvg ? [miniSvg.getAttribute('width'), miniSvg.getAttribute('height')] : ['160', '90'];
       miniBody.textContent = '';
       miniSvg = svg.cloneNode(true);
+      miniSvg.setAttribute('width', was[0]); miniSvg.setAttribute('height', was[1]);
       miniSvg.removeAttribute('class');
       miniSvg.querySelectorAll('[tabindex]').forEach(function (n) { n.removeAttribute('tabindex'); n.removeAttribute('role'); });
       // The copy is only a map: it must not look like stages and paths to the page's click handlers.
@@ -1988,6 +1994,7 @@
       miniSvg.querySelector('.smv-view').removeAttribute('transform');
       miniBox = el('rect', { 'class': 'smv-mini-box', fill: 'rgba(26,86,219,.08)', stroke: C.focus, 'stroke-width': Math.max(2, lay.w / 120) }, miniSvg);
       miniBody.appendChild(miniSvg);
+      updateMini();
     }
     // Judged against the room without the map, so showing the map (docked beside the view, so the view is narrower
     // while it shows) never hides it again.
@@ -2154,11 +2161,47 @@
       }
       requestAnimationFrame(frame);
     }
-    this.toStep = function (step, instant) {
+    // `gentle`: move only if no part of the step is in view at all (the whole flow opens where the reader is).
+    this.toStep = function (step, instant, gentle) {
       curStep = step;
       var box = stepBox(step);
       markMini(box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : null, step.problem);
-      if (box) { glide(box, instant); }
+      if (!box) { return; }
+      if (gentle) {
+        var room = freeRoom(), x0 = box.x * scale + tx, y0 = box.y * scale + ty;
+        if (x0 + box.w * scale > room.l && x0 < room.r && y0 + box.h * scale > room.t && y0 < room.b) { return; }
+      }
+      glide(box, instant);
+    };
+    /* A flow's movement lives in the drawing, in its own units, so it pans and zooms with it: the moving dashes just
+       above the lines and under the words, the token on top of everything. A rebuild makes them afresh. */
+    this.lineOf = function (step) {
+      if (!svg || !step || !step.n) { return null; }
+      var n = +step.n, ln = svg.querySelector('g.edge[data-n="' + n + '"]') || svg.querySelector('g.edge[data-ns~="' + n + '"]');
+      return ln ? ln.querySelector('path:not(.hit)') : null;
+    };
+    this.stageAt = function (id) {
+      var nd = id && svg ? nodeFor(id) : null, c = nd && nd.querySelector('circle.body');
+      return c ? { x: +c.getAttribute('cx'), y: +c.getAttribute('cy') } : null;
+    };
+    this.stageName = function (id) {
+      var nd = id && svg ? nodeFor(id) : null;
+      return nd ? nd.getAttribute('data-name') : null;
+    };
+    this.pathFrom = function (n) {
+      for (var i = 0; i < g.edges.length; i++) { if (g.edges[i].n === +n) { return g.edges[i].f; } }
+      return null;
+    };
+    this.motionLayer = function () {
+      var v = svg && svg.querySelector('.smv-view');
+      if (!v) { return null; }
+      var belts = v.querySelector('.smv-belts'), top = v.querySelector('.smv-toks');
+      if (!belts) {
+        belts = el('g', { 'class': 'smv-belts', 'pointer-events': 'none', 'aria-hidden': 'true' });
+        v.insertBefore(belts, v.firstChild ? v.firstChild.nextSibling : null);  // over the lines, under the words
+      }
+      if (!top) { top = el('g', { 'class': 'smv-toks', 'pointer-events': 'none', 'aria-hidden': 'true' }, v); }
+      return { belts: belts, top: top, svg: svg };
     };
     this.takeFlowBar = function (b) {
       if (laidOut) { touched = true; }  // from here the reader's view is kept: nothing refits it while the flow plays
@@ -2356,13 +2399,23 @@
     installGlobals();
   }
 
-  /* ---------- the flow: a path played step by step inside its drawing ----------
-     One flow plays at a time on the page. It starts playing by itself; space pauses and plays, the arrow keys step,
-     Escape stops. When the device asks for less motion, nothing plays: the whole path is marked at once and Back
-     and Next go one step at a time. A flow ends on its last step; it never starts over by itself.
-     The page says what the steps are (cfg.steps), where each one is drawn (cfg.hostFor), marks them (cfg.show),
-     explains one (cfg.explain) and clears its marks at the end (cfg.clear). */
+  /* ---------- the flow: a path shown moving inside its drawing ----------
+     One flow plays at a time on the page. It opens on the whole flow: every step's line lit at once and moving from
+     its start to its end at one steady speed, like a conveyor, until the reader acts. Play goes step by step by
+     itself: the step's line strongly lit, those done quieter, and one token travelling along each line, through the
+     stage it reaches and on into the next. Space plays and pauses, the arrow keys step, Escape stops; a pause holds
+     every movement still. When the device asks for less motion nothing moves: the whole path is marked (its arrowheads
+     show the way) and Back and Next go one step at a time. A flow ends on its last step; it never starts over by itself.
+     The page says what the steps are (cfg.steps), where each one is drawn (cfg.hostFor), marks them (cfg.show, with
+     `whole` for the whole flow), explains one (cfg.explain) and clears its marks at the end (cfg.clear). */
   var flow = null, flowBar = null, fb = {};
+  var BELT_DASH = 6, BELT_GAP = 10, BELT_SPEED = 100;  // the moving dashes: their length and gap, and drawing units a second
+  var BELT_RUN = (BELT_DASH + BELT_GAP) * 10;  // how far one cycle of the dash animation moves them (whole patterns)
+  var BELT_RANK = { quiet: 0, now: 1, problem: 2 };
+  var TRAVEL = 0.7;  // the share of a step the token takes along its line; the rest takes it through the stage
+  function nowMs() { var p = window.performance; return p && p.now ? p.now() : Date.now(); }
+  function frame(fn) { return typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : 0; }
+  function unframe(id) { if (id && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(id); } }
   function makeFlowBar() {
     if (flowBar) { return; }
     flowBar = document.createElement('div'); flowBar.className = 'smv-flow'; flowBar.setAttribute('role', 'group');
@@ -2375,20 +2428,27 @@
     fb.fill = document.createElement('div'); fb.fill.className = 'smv-flow-fill'; fb.prog.appendChild(fb.fill);
     var row = document.createElement('div'); row.className = 'smv-flow-row';
     fb.back = control('Back', 'Back one step', 'prev', function () { flowStep(-1); });
-    fb.play = control('Pause', 'Pause the flow', 'pause', flowToggle);
+    fb.play = control('Play', 'Play: go through the flow step by step', 'play', flowToggle);
     fb.next = control('Next', 'Next step', 'next', function () { flowStep(1); });
+    fb.hold = control('Pause', 'Pause: hold the whole flow still', 'pause', function () { flowHold(); });
+    fb.hold.setAttribute('aria-pressed', 'false');
+    fb.whole = control('Whole flow', 'Whole flow: show every step moving at once', 'whole', flowShowWhole);
     fb.stop = control('Stop', 'Stop the flow', 'close', stopFlow);
     fb.cap = document.createElement('button'); fb.cap.type = 'button'; fb.cap.className = 'smv-flow-cap';
     fb.cap.setAttribute('data-tip', 'Explain this step');
     fb.count = document.createElement('span'); fb.count.className = 'smv-flow-count';
     fb.text = document.createElement('span'); fb.text.className = 'smv-flow-text';
     fb.cap.appendChild(fb.count); fb.cap.appendChild(fb.text);
-    fb.cap.addEventListener('click', function () {  // that step's explanation, inside the drawing's view
-      if (!flow || !flow.cfg.explain) { return; }
-      flowPause();
+    fb.cap.addEventListener('click', function () {
+      if (!flow) { return; }
+      if (flow.mode === 'whole') { flowStep(1); return; }  // the whole flow's caption: go through it from the first step
+      if (!flow.cfg.explain) { return; }
+      flowPause();  // that step's explanation, inside the drawing's view
       flow.cfg.explain(flow.i, fb.cap, flow.inst ? flow.inst.wrap : null);
     });
-    [['back', fb.back], ['play', fb.play], ['next', fb.next]].forEach(function (x) { x[1].setAttribute('data-fb', x[0]); row.appendChild(x[1]); });
+    [['back', fb.back], ['play', fb.play], ['next', fb.next], ['hold', fb.hold], ['whole', fb.whole]].forEach(function (x) {
+      x[1].setAttribute('data-fb', x[0]); row.appendChild(x[1]);
+    });
     row.appendChild(fb.cap);
     fb.stop.setAttribute('data-fb', 'stop'); row.appendChild(fb.stop);
     fb.live = document.createElement('div'); fb.live.className = 'smv-sr'; fb.live.setAttribute('role', 'status'); fb.live.setAttribute('aria-live', 'polite');
@@ -2399,52 +2459,233 @@
     for (var i = 0; i < instances.length; i++) { if (instances[i].host === h) { return instances[i]; } }
     return null;
   }
-  function flowGo(i) {
-    var cfg = flow.cfg, st = cfg.steps[i], n = cfg.steps.length;
-    flow.i = i;
-    cfg.show(i);  // the page marks the steps so far and reveals where they are drawn
-    var h = cfg.hostFor ? cfg.hostFor(i) : null, inst = h ? instanceFor(h) : null;
+  function flowInst(k) { var h = flow.cfg.hostFor ? flow.cfg.hostFor(k) : null; return h ? instanceFor(h) : null; }
+  // The step bar sits along the bottom of this drawing, or floats on the page when there is none.
+  function flowHome(inst) {
     if (flow.inst && flow.inst !== inst) {  // the flow moves on to another machine's drawing
       if (flow.inst.isFull()) { flow.inst.exitFull(); }
       flow.inst.dropFlowBar();
     }
     flow.inst = inst;
     if (inst) { inst.takeFlowBar(flowBar); }
-    else if (flowBar.parentNode !== document.body) { document.body.appendChild(flowBar); }  // nothing drawn here: the bar floats
+    else if (flowBar.parentNode !== document.body) { document.body.appendChild(flowBar); }
     flowBar.classList.toggle('smv-flow-float', !inst);
-    var words = String(st.caption || '').replace(/^Step \d+\.\s*/, '');
-    var count = 'Step ' + (i + 1) + ' of ' + n + (st.problem ? ', the problem' : '');
-    fb.count.textContent = count + ': ';
-    fb.text.textContent = words;
-    fb.cap.setAttribute('aria-label', count + ': ' + words + ' Press for an explanation of this step.');
-    fb.fill.style.width = ((i + 1) / n * 100).toFixed(1) + '%';
-    fb.prog.setAttribute('aria-valuemax', String(n)); fb.prog.setAttribute('aria-valuenow', String(i + 1));
-    fb.prog.setAttribute('aria-valuetext', 'Step ' + (i + 1) + ' of ' + n);
-    fb.live.textContent = count + '. ' + words;
-    if (inst) { inst.flowSized(); }  // measured with this step's caption, before the view centres on it
-    if (inst) {
-      inst.toStep(st, reduced());
-      if (!inst.isFull()) {
-        try { inst.wrap.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch (err) { inst.wrap.scrollIntoView(false); }
-      }
+  }
+  function flowInView(inst, st, gentle) {
+    if (!inst) { return; }
+    inst.flowSized();  // measured with this caption, before the view moves
+    inst.toStep(st, reduced(), gentle);
+    if (!inst.isFull()) {
+      try { inst.wrap.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch (err) { inst.wrap.scrollIntoView(false); }
     }
   }
+  function flowCaption(count, words, label, live, done, total, valuetext) {
+    fb.count.textContent = count + ': ';
+    fb.text.textContent = words;
+    fb.cap.setAttribute('aria-label', label);
+    fb.fill.style.width = (done / total * 100).toFixed(1) + '%';
+    fb.prog.setAttribute('aria-valuemax', String(total)); fb.prog.setAttribute('aria-valuenow', String(done));
+    fb.prog.setAttribute('aria-valuetext', valuetext);
+    fb.live.textContent = live;
+  }
+  // The whole flow at once: every step's line lit and moving, every stage on the path marked as reached.
+  function flowWhole() {
+    var cfg = flow.cfg, steps = cfg.steps, n = steps.length, inst = null, k;
+    flow.mode = 'whole'; flow.i = -1; flow.playing = false; flow.acc = 0; flow.since = flow.frozen ? null : nowMs();
+    tokClear();
+    cfg.show(n - 1, true);
+    for (k = 0; k < n && !inst; k++) { inst = flowInst(k); }
+    flowHome(inst);
+    var first = steps[0], lastSt = steps[n - 1], i0 = flowInst(0), iz = flowInst(n - 1);
+    var from = i0 && first.n ? i0.pathFrom(first.n) : null;
+    var fromName = from === '*' ? 'any stage' : (from && i0.stageName(from));
+    var toName = iz && lastSt.state ? iz.stageName(lastSt.state) : null;
+    var words = n + (n === 1 ? ' step' : ' steps') + (fromName ? ', from “' + fromName + '”' : '') + (toName ? ' to “' + toName + '”' : '') + '.';
+    var how = reduced() ? 'Press Next to go one step at a time.' : 'Press Play to go step by step.';
+    flowCaption('The whole flow', words, 'The whole flow: ' + words + ' Press to go through it step by step.',
+                'Whole flow shown, ' + n + (n === 1 ? ' step. ' : ' steps. ') + how, n, n, 'The whole flow, ' + n + ' steps');
+    if (inst) { flowInView(inst, steps[0], true); }  // the reader's view stays, unless the start is nowhere in it
+    flowMotion();
+  }
+  // One step: its line strongly lit, those before it quieter, the token travelling along it.
+  function flowGo(i) {
+    var cfg = flow.cfg, st = cfg.steps[i], n = cfg.steps.length;
+    flow.mode = 'step'; flow.i = i; flow.acc = 0; flow.since = flow.frozen ? null : nowMs();
+    cfg.show(i, false);  // the page marks the steps so far and reveals where they are drawn
+    var inst = flowInst(i);
+    if (flow.tok && flow.inst !== inst) { tokClear(); }  // the token goes with the step into its own drawing
+    flowHome(inst);
+    var words = String(st.caption || '').replace(/^Step \d+\.\s*/, '');
+    var count = 'Step ' + (i + 1) + ' of ' + n + (st.problem ? ', the problem' : '');
+    flowCaption(count, words, count + ': ' + words + ' Press for an explanation of this step.', count + '. ' + words,
+                i + 1, n, 'Step ' + (i + 1) + ' of ' + n);
+    flowInView(inst, st, false);
+    flowMotion();
+  }
+
+  /* the moving dashes: one copy of each lit line, dashed, its dashes moving start to end at BELT_SPEED whatever its length */
+  function beltsClear() {
+    if (!flow) { return; }
+    flow.belts.forEach(function (b) {
+      if (b.anim) { b.anim.cancel(); }
+      if (b.el.parentNode) { b.el.parentNode.removeChild(b.el); }
+    });
+    flow.belts = [];
+  }
+  function beltsDraw() {
+    var old = flow.belts, phase = null;
+    old.forEach(function (b) { if (phase === null && b.anim && b.anim.currentTime !== null && b.anim.currentTime !== undefined) { phase = b.anim.currentTime; } });
+    if (reduced()) { beltsClear(); return; }  // less motion: the marked path and its arrowheads show the way; nothing moves
+    var steps = flow.cfg.steps, upto = flow.mode === 'whole' ? steps.length - 1 : flow.i, lines = [];
+    flow.belts = [];
+    for (var k = 0; k <= upto; k++) {
+      var inst = flowInst(k), p = inst ? inst.lineOf(steps[k]) : null, lay = p ? inst.motionLayer() : null;
+      if (!lay) { continue; }
+      var kind = steps[k].problem ? 'problem' : (flow.mode === 'step' && k < flow.i ? 'quiet' : 'now');
+      var j = lines.indexOf(p), b;
+      if (j >= 0) {  // a line walked twice keeps one belt, the strongest
+        b = flow.belts[j];
+        if (BELT_RANK[kind] > BELT_RANK[b.kind]) { b.kind = kind; b.el.setAttribute('class', 'smv-belt smv-belt-' + kind); }
+        continue;
+      }
+      b = null;
+      for (var m = 0; m < old.length && !b; m++) {  // the belt already on this line keeps moving, unbroken
+        if (old[m].src === p && old[m].el.parentNode === lay.belts) { b = old.splice(m, 1)[0]; }
+      }
+      if (b) {
+        if (b.kind !== kind) { b.kind = kind; b.el.setAttribute('class', 'smv-belt smv-belt-' + kind); }
+      } else {
+        var ov = el('path', { d: p.getAttribute('d'), 'class': 'smv-belt smv-belt-' + kind, fill: 'none',
+                              'stroke-dasharray': BELT_DASH + ' ' + BELT_GAP, 'stroke-linecap': 'round' }, lay.belts);
+        var anim = null;
+        if (ov.animate) {  // steady: the same distance a second on every line, long or short
+          anim = ov.animate([{ strokeDashoffset: BELT_RUN }, { strokeDashoffset: 0 }],
+                            { duration: BELT_RUN / BELT_SPEED * 1000, iterations: Infinity, easing: 'linear' });
+          if (phase !== null) { try { anim.currentTime = phase; } catch (err) { /* starts from its own beginning */ } }  // in step with the rest
+          if (flow.frozen) { anim.pause(); }
+        }
+        b = { el: ov, anim: anim, kind: kind, src: p };
+      }
+      lines.push(p); flow.belts.push(b);
+    }
+    old.forEach(function (x) {  // lines no longer lit, or from a drawing that was rebuilt
+      if (x.anim) { x.anim.cancel(); }
+      if (x.el.parentNode) { x.el.parentNode.removeChild(x.el); }
+    });
+  }
+
+  /* the token: one small blue dot with a white halo, in the current step's drawing */
+  function tokClear() {
+    if (!flow) { return; }
+    unframe(flow.raf); flow.raf = 0;
+    if (flow.tok && flow.tok.parentNode) { flow.tok.parentNode.removeChild(flow.tok); }
+    flow.tok = null;
+  }
+  function tokEl(inst) {
+    var lay = inst.motionLayer();
+    if (!lay) { return null; }
+    if (!flow.tok) {
+      flow.tok = el('g', { 'class': 'smv-tok' });
+      el('circle', { 'class': 'smv-tok-ring', r: 11 }, flow.tok);
+      el('circle', { 'class': 'smv-tok-dot', r: 6 }, flow.tok);
+    }
+    if (flow.tok.parentNode !== lay.top) { lay.top.appendChild(flow.tok); }  // after a rebuild: into the new drawing
+    return flow.tok;
+  }
+  function flowElapsed() { return flow.acc + (flow.since === null ? 0 : nowMs() - flow.since); }
+  function lineLen(p) { try { return p.getTotalLength(); } catch (err) { return 0; } }
+  // Where the next step starts, if the token goes on to it in this drawing: the start of its own line, or its stage
+  // (the stage the flow finishes in, for the closing step). Null: it waits where its line ends.
+  function tokNext(inst) {
+    var steps = flow.cfg.steps, k = flow.i + 1, ns = steps[k], st = steps[flow.i];
+    if (!ns || flowInst(k) !== inst) { return null; }
+    if (ns.end) { return inst.stageAt(ns.state); }
+    if (ns.n && st.n && +ns.n === +st.n) { return null; }
+    var p = inst.lineOf(ns);
+    return p && lineLen(p) ? p.getPointAtLength(0) : inst.stageAt(ns.state);
+  }
+  // Puts the token where it is now. True while it still has somewhere to go this step.
+  function tokPlace() {
+    if (!flow || flow.mode !== 'step') { return false; }
+    var steps = flow.cfg.steps, st = steps[flow.i], prev = steps[flow.i - 1], inst = flow.inst;
+    if (!inst || !document.body.contains(inst.wrap)) { tokClear(); return false; }  // no drawing, or it was taken away
+    var t = tokEl(inst);
+    if (!t) { return false; }
+    var p = st.end ? null : inst.lineOf(st), L = p ? lineLen(p) : 0, pt = null, going = false;
+    var again = prev && prev.n && st.n && +prev.n === +st.n;  // the same line as the step before: the token waits at its end
+    if (!L) { pt = inst.stageAt(st.state); }
+    else if (reduced() || again) { pt = p.getPointAtLength(L); }
+    else {
+      var e = flowElapsed(), travel = STEP_MS * TRAVEL;
+      if (e < travel) { pt = p.getPointAtLength(L * e / travel); going = true; }
+      else {
+        var b = p.getPointAtLength(L), nx = flow.playing ? tokNext(inst) : null;
+        if (nx) {
+          var k = Math.min(1, (e - travel) / (STEP_MS - travel)), s = k * k * (3 - 2 * k);
+          pt = { x: b.x + (nx.x - b.x) * s, y: b.y + (nx.y - b.y) * s }; going = k < 1;
+        } else { pt = b; }
+      }
+    }
+    if (!pt) { t.setAttribute('display', 'none'); return false; }
+    t.removeAttribute('display');
+    t.setAttribute('transform', 'translate(' + pt.x.toFixed(1) + ' ' + pt.y.toFixed(1) + ')');
+    t.classList.toggle('smv-tok-rest', !!st.end && !reduced());  // where it finishes: a gentle pulse on the end stage
+    t.classList.toggle('smv-held', !!flow.frozen);
+    return going;
+  }
+  function tokRun() {
+    if (!flow) { return; }
+    unframe(flow.raf); flow.raf = 0;
+    if (flow.mode !== 'step') { tokClear(); return; }
+    if (!tokPlace() || flow.frozen || reduced()) { return; }
+    var f = flow;
+    f.raf = frame(function tick() {
+      f.raf = 0;
+      if (flow !== f || f.frozen) { return; }
+      if (tokPlace()) { f.raf = frame(tick); }
+    });
+  }
+  function flowMotion() { beltsDraw(); tokRun(); }
+  // A drawing was rebuilt (turned, labels, focus, full screen): its movement is made again in the new drawing.
+  function flowRedrawn() { if (flow) { flowMotion(); } }
+  // Holds every movement still, or sets it going again from where it stopped.
+  function flowFreeze(on) {
+    if (!flow || !!flow.frozen === on) { return; }
+    if (on) { flow.acc = flowElapsed(); flow.since = null; } else { flow.since = nowMs(); }
+    flow.frozen = on;
+    flow.belts.forEach(function (b) { if (b.anim) { if (on) { b.anim.pause(); } else { b.anim.play(); } } });
+    if (flow.tok) { flow.tok.classList.toggle('smv-held', on); }
+    if (on) { unframe(flow.raf); flow.raf = 0; } else { tokRun(); }
+  }
+
   function flowShowState() {
     if (!flow) { return; }
-    var last = flow.i >= flow.cfg.steps.length - 1;
-    if (reduced()) { setControl(fb.play, 'Whole path', 'Whole path: mark every step at once', 'play'); }
+    var whole = flow.mode === 'whole', red = reduced(), last = flow.i >= flow.cfg.steps.length - 1;
+    if (whole && red) { setControl(fb.play, 'Step by step', 'Step by step: go through the flow one step at a time', 'play'); }
+    else if (whole) { setControl(fb.play, 'Play', 'Play: go through the flow step by step', 'play'); }
     else if (flow.playing) { setControl(fb.play, 'Pause', 'Pause the flow', 'pause'); }
     else if (last) { setControl(fb.play, 'Play again', 'Play again from the first step', 'play'); }
     else { setControl(fb.play, 'Play', 'Play the flow from here', 'play'); }
-    fb.back.setAttribute('aria-disabled', flow.i <= 0 ? 'true' : 'false');
-    fb.next.setAttribute('aria-disabled', last ? 'true' : 'false');
+    var focus = document.activeElement;
+    fb.play.hidden = red && !whole;  // less motion: nothing plays by itself; Back and Next step
+    fb.hold.hidden = !whole || red;  // the whole flow's own pause; going step by step, Play and Pause do it
+    fb.hold.setAttribute('aria-pressed', flow.frozen ? 'true' : 'false');
+    fb.whole.hidden = whole;
+    fb.back.setAttribute('aria-disabled', whole || flow.i <= 0 ? 'true' : 'false');
+    fb.next.setAttribute('aria-disabled', !whole && last ? 'true' : 'false');
+    fb.cap.setAttribute('data-tip', whole ? 'Go through it step by step' : 'Explain this step');
     flowBar.classList.toggle('playing', flow.playing);
+    flowBar.classList.toggle('smv-flow-whole', whole);
+    if (focus && focus.hidden && flowBar.contains(focus)) {  // a control that went away keeps no focus: the next one has it
+      var to = !fb.play.hidden ? fb.play : (fb.next.getAttribute('aria-disabled') !== 'true' ? fb.next : (!fb.whole.hidden ? fb.whole : fb.back));
+      try { to.focus({ preventScroll: true }); } catch (err) { to.focus(); }
+    }
     if (flow.inst) { flow.inst.flowSized(); }
   }
   function flowSched() {
     if (!flow) { return; }
     clearTimeout(flow.timer);
-    flow.timer = flow.playing ? setTimeout(flowTick, STEP_MS) : null;
+    flow.timer = flow.mode === 'step' && flow.playing && !flow.frozen ? setTimeout(flowTick, Math.max(0, STEP_MS - flowElapsed())) : null;
   }
   function flowTick() {
     if (!flow || !flow.playing) { return; }
@@ -2453,42 +2694,57 @@
     if (flow.i >= last) { flow.playing = false; }  // the flow ends on its last step
     flowShowState(); flowSched();
   }
-  function flowPause() { if (!flow) { return; } flow.playing = false; flowSched(); flowShowState(); }
+  function flowPause() {
+    if (!flow) { return; }
+    flow.playing = false; flowFreeze(true); flowSched(); flowShowState();
+  }
   function flowToggle() {
     if (!flow) { return; }
-    if (flow.playing) { flowPause(); return; }
-    var last = flow.cfg.steps.length - 1;
-    if (reduced()) { flowGo(last); flowShowState(); return; }  // less motion: the whole path at once, never played
-    if (flow.i >= last) { flowGo(0); }
-    flow.playing = true;
+    if (flow.mode === 'step' && flow.playing) { flowPause(); return; }
+    flowFreeze(false);
+    if (flow.mode === 'whole' || flow.i >= flow.cfg.steps.length - 1) { flowGo(0); }
+    else if (flow.chosen) {  // a step the reader went to: from the end of its line, the token goes on through the stage
+      flow.acc = Math.min(flowElapsed(), STEP_MS * TRAVEL); flow.since = nowMs();
+    }
+    flow.chosen = false;
+    flow.playing = !reduced();  // less motion: step by step, only as the reader asks
+    if (flow.playing) { tokRun(); }  // on from here: the token now goes through the stage into the next step
     flowShowState(); flowSched();
   }
   function flowStep(d) {
     if (!flow) { return; }
-    flow.playing = false;
-    var i = Math.max(0, Math.min(flow.cfg.steps.length - 1, flow.i + d));
-    if (i !== flow.i) { flowGo(i); }
+    var i = flow.mode === 'whole' ? (d > 0 ? 0 : -1) : Math.max(0, Math.min(flow.cfg.steps.length - 1, flow.i + d));
+    if (i < 0) { return; }  // Back in the whole flow: nothing to go back to, and its pause stays as it is
+    flow.playing = false; flowFreeze(false);
+    if (flow.mode === 'whole' || i !== flow.i) { flowGo(i); }  // from the whole flow, Next goes to its first step
+    flow.chosen = true;
     flowShowState(); flowSched();
+  }
+  function flowShowWhole() {
+    if (!flow) { return; }
+    flowFreeze(false); flowWhole(); flowShowState(); flowSched();
+  }
+  function flowHold() {  // the whole flow's pause: everything still, or moving again
+    if (!flow || flow.mode !== 'whole') { return; }
+    flowFreeze(!flow.frozen); flowShowState();
   }
   function startFlow(cfg) {
     stopFlow();
     if (!cfg || !cfg.steps || !cfg.steps.length) { return; }
     makeFlowBar();
     installGlobals();
-    // It plays by itself, unless the device asks for less motion: then the whole path shows at once instead.
-    flow = { cfg: cfg, i: -1, playing: !reduced(), timer: null, inst: null, trigger: cfg.trigger || null };
+    flow = { cfg: cfg, i: -1, mode: 'whole', playing: false, frozen: false, timer: null, inst: null, trigger: cfg.trigger || null,
+             belts: [], tok: null, raf: 0, acc: 0, since: null, chosen: false };
     flowBar.setAttribute('aria-label', 'Steps of ' + (cfg.title || 'the flow'));
-    flowGo(reduced() ? cfg.steps.length - 1 : 0);
-    if (reduced()) {
-      fb.live.textContent = 'Your device asks for less motion, so the whole path is marked at once. Back and Next go one step at a time. ' + fb.live.textContent;
-    }
+    flowWhole();  // it opens on the whole flow moving; Play goes step by step
     flowShowState(); flowSched();
     try { fb.play.focus({ preventScroll: true }); } catch (err) { fb.play.focus(); }
   }
   function stopFlow() {
     if (!flow) { return; }
     var f = flow, hadFocus = flowBar.contains(document.activeElement);
-    flow = null; clearTimeout(f.timer);
+    clearTimeout(f.timer); beltsClear(); tokClear();
+    flow = null;
     if (f.inst) { f.inst.dropFlowBar(); }
     if (flowBar.parentNode) { flowBar.parentNode.removeChild(flowBar); }
     if (f.cfg.clear) { f.cfg.clear(); }
@@ -2500,7 +2756,10 @@
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) { return; }
     var inPort = t.classList && t.classList.contains('smv-port');  // there the arrow keys move the drawing
     var pressable = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || (t.getAttribute && t.getAttribute('role') === 'button');
-    if (e.key === ' ' || e.key === 'Spacebar') { if (pressable) { return; } flowToggle(); }  // space on a button presses it
+    if (e.key === ' ' || e.key === 'Spacebar') {  // space on a button presses it
+      if (pressable) { return; }
+      if (flow.mode === 'whole' && !reduced()) { flowHold(); } else { flowToggle(); }  // the whole flow: space pauses the conveyor
+    }
     else if (e.key === 'ArrowRight' && !inPort) { flowStep(1); }
     else if (e.key === 'ArrowLeft' && !inPort) { flowStep(-1); }
     else if (e.key === 'Escape') { stopFlow(); }
@@ -2555,6 +2814,8 @@
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; },
                  layout: layout, draw: draw, rowGeom: rowGeom, openingLeft: openingLeft, panInto: panInto, KEEP: KEEP,
-                 fitScale: fitScale, openingDir: openingDir, TIP_MS: TIP_MS };
+                 fitScale: fitScale, openingDir: openingDir, TIP_MS: TIP_MS,
+                 // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
+                 adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
 })();

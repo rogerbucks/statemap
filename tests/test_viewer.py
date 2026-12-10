@@ -693,12 +693,13 @@ class Component(unittest.TestCase):
         self.assertIn("miniTab", self.js)
         self.assertIn("setPrefs({ miniW: getPrefs().miniW, mini: 'open' })", self.js)
 
-    def test_the_flow_plays_by_itself_inside_the_drawing_and_shows_the_whole_path_at_once_for_less_motion(self):
+    def test_the_flow_opens_on_the_whole_flow_moving_inside_the_drawing_and_plays_step_by_step(self):
         start = self.js[self.js.index("function startFlow(cfg)"):self.js.index("function stopFlow()")]
-        self.assertIn("playing: !reduced()", start, "it plays by default")
-        self.assertIn("flowGo(reduced() ? cfg.steps.length - 1 : 0)", start, "less motion: every step at once")
+        self.assertIn("mode: 'whole', playing: false", start, "it opens on the whole flow, with nothing playing yet")
+        self.assertIn("flowWhole();", start)
         self.assertIn("mq('(prefers-reduced-motion: reduce)')", self.js)
-        self.assertNotRegex(self.js, r"setInterval|iterations")
+        self.assertNotRegex(self.js, r"setInterval")
+        self.assertEqual(self.js.count("iterations"), 1, "only the moving dashes repeat, and only while the flow shows")
         tick = self.js[self.js.index("function flowTick()"):self.js.index("function flowPause()")]
         self.assertIn("flow.playing = false; }  // the flow ends on its last step", tick)
         keys = self.js[self.js.index("function flowKeys(e)"):self.js.index("// One handler each")]
@@ -713,6 +714,19 @@ class Component(unittest.TestCase):
         self.assertIn("if (instant) {", glide)
         self.assertIn("markMini(box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : null, step.problem)", self.js, "the map marks the current step")
         self.assertIn("'smv-mini-step'", self.js)
+
+    def test_the_flows_movement_lives_in_the_drawing_and_follows_a_rebuild(self):
+        layer = self.js[self.js.index("this.motionLayer = function"):self.js.index("this.takeFlowBar")]
+        self.assertIn("svg.querySelector('.smv-view')", layer, "in the drawing's own units, so it pans and zooms with it")
+        self.assertIn("v.insertBefore(belts, v.firstChild ? v.firstChild.nextSibling : null)", layer, "over the lines, under the words")
+        build = self.js[self.js.index("function build()"):self.js.index("function portSize()")]
+        self.assertLess(build.index("buildMini()"), build.index("flowRedrawn(self)"), "made again in a rebuilt drawing, never copied into its map")
+        self.assertIn("querySelectorAll('.smv-belts,.smv-toks')", self.js, "a copied picture carries no movement")
+        self.assertIn(".smv-flow,.smv-belts,.smv-toks{display:none!important}", self.css, "nor does paper")
+        self.assertIn(".smv-printing .smv-belts,.smv-printing .smv-toks{display:none}", self.css)
+        self.assertIn(".smv-tok-dot{fill:#1A56DB;stroke:#FFFFFF", self.css, "the token is focus blue with a white halo")
+        self.assertIn("@media (prefers-reduced-motion:reduce){.smv-tok-rest .smv-tok-ring{animation:none", self.css)
+        self.assertIn(".smv-held .smv-tok-ring{animation-play-state:paused}", self.css, "a pause holds the pulse too")
 
     def test_a_phone_folds_the_controls_into_one_button_and_gives_the_drawing_most_of_the_screen(self):
         phone = "@media (max-width:639.98px),(pointer:coarse){"
@@ -737,7 +751,9 @@ class Component(unittest.TestCase):
         self.assertNotIn("bottom:84px", self.css)
         sized = self.js[self.js.index("this.flowSized = function"):self.js.index("this.dropFlowBar")]
         self.assertIn("flowBar.offsetHeight + status.offsetHeight", sized)
-        self.assertIn("inst.flowSized()", self.js[self.js.index("function flowGo(i)"):self.js.index("function flowShowState()")])
+        into = self.js[self.js.index("function flowInView("):self.js.index("function flowCaption(")]
+        self.assertLess(into.index("inst.flowSized()"), into.index("inst.toStep("), "measured with the caption before the view moves")
+        self.assertIn("flowInView(inst, st, false)", self.js[self.js.index("function flowGo(i)"):self.js.index("function beltsClear()")])
         self.assertIn("new ResizeObserver(function () { if (flow && flow.inst) { flow.inst.flowSized(); } }).observe(flowBar)", self.js)
 
     def test_on_a_phone_the_step_bar_and_the_drawing_fit_the_screen_together(self):
@@ -845,20 +861,34 @@ class Component(unittest.TestCase):
 
 
 # Plays a flow outside a browser: a small stand-in for the page (elements, classes, events) and a clock the test moves.
-FLOW_HARNESS = r"""
+STANDIN = r"""
 var REDUCED = process.argv[process.argv.length - 1] === 'reduced';
 var timers = [], now = 0;
 global.setTimeout = function (fn, ms) { timers.push({ fn: fn, at: now + (ms || 0) }); return timers.length; };
 global.clearTimeout = function (id) { if (id && timers[id - 1]) { timers[id - 1].fn = null; } };
-function advance(ms) {
-  var end = now + ms;
+// Frames come every 16ms as the clock moves; animations are recorded, never run.
+var frames = [], framesAsked = 0, anims = [], onFrame = null;
+global.requestAnimationFrame = function (fn) { frames.push(fn); framesAsked++; return frames.length; };
+global.cancelAnimationFrame = function (id) { if (frames[id - 1]) { frames[id - 1] = null; } };
+function pendingFrames() { return frames.filter(Boolean).length; }
+function pendingTimers() { return timers.filter(function (t) { return t.fn; }).length; }
+function runTimers(end) {
   for (;;) {
     var due = null;
     timers.forEach(function (t) { if (t.fn && t.at <= end && (!due || t.at < due.at)) { due = t; } });
     if (!due) { break; }
     now = due.at; var f = due.fn; due.fn = null; f();
   }
-  now = end;
+}
+function advance(ms) {
+  var end = now + ms;
+  while (now < end) {
+    var next = Math.min(end, now + 16);
+    runTimers(next); now = next;
+    var run = frames; frames = [];
+    run.forEach(function (fn) { if (fn) { fn(now); } });
+    if (onFrame) { onFrame(); }
+  }
 }
 function El(tag) {
   var self = this;
@@ -899,6 +929,12 @@ El.prototype.querySelector = function (sel) {
   return hit;
 };
 El.prototype.addEventListener = function (t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); };
+El.prototype.scrollIntoView = function () {};
+El.prototype.animate = function (kf, opts) {
+  var a = { el: this, kf: kf, opts: opts, state: 'running' };
+  a.pause = function () { a.state = 'paused'; }; a.play = function () { a.state = 'running'; }; a.cancel = function () { a.state = 'idle'; };
+  anims.push(a); return a;
+};
 El.prototype.focus = function () { document.activeElement = this; };
 El.prototype.click = function () {
   var self = this;
@@ -913,14 +949,18 @@ document.createElementNS = function (ns, t) { return new El(t); };
 document.querySelectorAll = function () { return []; };
 global.window = {
   matchMedia: function (q) { return { matches: REDUCED && q.indexOf('reduced-motion') >= 0, addEventListener: function () {} }; },
-  addEventListener: function () {}
+  addEventListener: function () {}, performance: { now: function () { return now; } }
 };
 require(process.argv[process.argv.length - 2]);
 function key(k, target) {
   var e = { key: k, target: target || document.body, defaultPrevented: false, preventDefault: function () { this.defaultPrevented = true; } };
   (document.listeners.keydown || []).forEach(function (fn) { fn(e); });
 }
+"""
+
+FLOW_HARNESS = STANDIN + r"""
 var bar = null, shown = [], explained = [], cleared = 0, out = {};
+function fbNamed(fb) { var hit = null; bar.walk(function (c) { if (c.getAttribute && c.getAttribute('data-fb') === fb) { hit = c; } }); return hit; }
 function state() {
   bar = bar || document.querySelector('.smv-flow');
   var play = null, buttons = [];
@@ -929,19 +969,29 @@ function state() {
     if (c.getAttribute('data-fb') === 'play') { play = c; }
     var ico = c.children.filter(function (x) { return x.tagName === 'SVG'; })[0];
     buttons.push({ label: c.getAttribute('aria-label'), title: c.title || c.getAttribute('title'), tip: c.getAttribute('data-tip'),
-                   icon: !!ico && ico.getAttribute('aria-hidden') === 'true',
+                   icon: !!ico && ico.getAttribute('aria-hidden') === 'true', fb: c.getAttribute('data-fb'), hidden: !!c.hidden,
                    disabled: c.getAttribute('aria-disabled') });
   });
   return { shown: shown.slice(), playing: bar.classList.contains('playing'), play: play.getAttribute('aria-label'),
            inPage: document.body.contains(bar), buttons: buttons, count: document.querySelector('.smv-flow-count').textContent,
-           active: window.SMV.flowActive() };
+           live: document.querySelector('.smv-sr').textContent, active: window.SMV.flowActive(),
+           held: fbNamed('hold').getAttribute('aria-pressed') };
 }
 var trigger = new El('button'); document.body.appendChild(trigger);
 window.SMV.flow({ title: 't', trigger: trigger,
   steps: [{ n: 1, caption: 'Step 1. one' }, { n: 2, caption: 'two' }, { n: 3, caption: 'three', problem: true }],
-  hostFor: function () { return null; }, show: function (i) { shown.push(i); },
+  hostFor: function () { return null; }, show: function (i, whole) { shown.push(whole ? 'whole' : i); },
   explain: function (i) { explained.push(i); }, clear: function () { cleared++; } });
 out.start = state();
+advance(2600 * 6);
+out.waitedWhole = state();
+key(' ');
+out.spaceWhole = state();
+key(' ');
+function pressFb(fb) { var hit = fbNamed(fb); hit.focus(); hit.click(); }
+pressFb('play');
+out.played0 = state();
+out.focusAfterPlay = document.activeElement.getAttribute('data-fb');
 advance(2600 * 6);
 out.played = state();
 key(' ');
@@ -954,7 +1004,8 @@ out.waited = state();
 document.querySelector('.smv-flow-cap').click();
 out.explained = explained.slice();
 key('Escape');
-out.stopped = { active: window.SMV.flowActive(), cleared: cleared, inPage: document.body.contains(bar), focus: document.activeElement === trigger };
+out.stopped = { active: window.SMV.flowActive(), cleared: cleared, inPage: document.body.contains(bar), focus: document.activeElement === trigger,
+                timers: pendingTimers(), frames: pendingFrames() };
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -968,14 +1019,24 @@ class FlowInNode(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
-    def test_a_flow_plays_by_itself_to_its_last_step_and_stops_there(self):
+    def test_a_flow_opens_on_the_whole_flow_and_nothing_plays_until_play(self):
         r = self.play("normal")
-        self.assertEqual(r["start"]["shown"], [0])
-        self.assertTrue(r["start"]["playing"])
-        self.assertEqual(r["start"]["play"], "Pause the flow")
+        self.assertEqual(r["start"]["shown"], ["whole"], "every step marked at once")
+        self.assertFalse(r["start"]["playing"])
+        self.assertEqual(r["start"]["play"], "Play: go through the flow step by step")
+        self.assertEqual(r["start"]["count"], "The whole flow: ")
+        self.assertEqual(r["start"]["live"], "Whole flow shown, 3 steps. Press Play to go step by step.")
         self.assertTrue(r["start"]["inPage"], "with no drawing to play in, the bar floats on the page")
-        self.assertEqual(r["start"]["count"], "Step 1 of 3: ")
-        self.assertEqual(r["played"]["shown"], [0, 1, 2], "one step at a time, and never round again")
+        self.assertEqual(r["waitedWhole"]["shown"], ["whole"], "no autoplay: the whole flow stays until the reader acts")
+
+    def test_play_goes_step_by_step_by_itself_to_the_last_step_and_stops_there(self):
+        r = self.play("normal")
+        self.assertEqual(r["played0"]["shown"], ["whole", 0])
+        self.assertTrue(r["played0"]["playing"])
+        self.assertEqual(r["played0"]["play"], "Pause the flow")
+        self.assertEqual(r["played0"]["count"], "Step 1 of 3: ")
+        self.assertEqual(r["played0"]["live"], "Step 1 of 3. one")
+        self.assertEqual(r["played"]["shown"], ["whole", 0, 1, 2], "one step at a time, and never round again")
         self.assertFalse(r["played"]["playing"])
         self.assertEqual(r["played"]["play"], "Play again from the first step")
         self.assertEqual(r["played"]["count"], "Step 3 of 3, the problem: ")
@@ -988,27 +1049,297 @@ class FlowInNode(unittest.TestCase):
         self.assertEqual(r["right"]["shown"][-1], 2)
         self.assertEqual(r["waited"]["shown"], r["right"]["shown"], "nothing moves while paused")
         self.assertEqual(r["explained"], [2])
-        self.assertEqual(r["stopped"], {"active": False, "cleared": 1, "inPage": False, "focus": True})
+        self.assertEqual(r["stopped"], {"active": False, "cleared": 1, "inPage": False, "focus": True, "timers": 0, "frames": 0})
+
+    def test_space_on_the_whole_flow_pauses_the_conveyor_and_play_goes_step_by_step(self):
+        r = self.play("normal")
+        self.assertEqual(r["spaceWhole"]["shown"], ["whole"], "space keeps the whole flow")
+        self.assertEqual(r["spaceWhole"]["held"], "true", "and holds it still")
+        self.assertEqual(r["played0"]["shown"], ["whole", 0], "the Play button goes step by step")
+
+    def test_with_less_motion_step_by_step_hands_focus_to_next(self):
+        r = self.play("reduced")
+        self.assertEqual(r["focusAfterPlay"], "next", "pressing again goes on a step, not back to the whole flow")
 
     def test_with_less_motion_the_whole_path_shows_at_once_and_nothing_plays(self):
         r = self.play("reduced")
-        self.assertEqual(r["start"]["shown"], [2], "every step marked at once")
+        self.assertEqual(r["start"]["shown"], ["whole"], "every step marked at once")
         self.assertFalse(r["start"]["playing"])
-        self.assertEqual(r["played"]["shown"], [2], "nothing plays by itself")
-        self.assertEqual(r["start"]["play"], "Whole path: mark every step at once")
+        self.assertEqual(r["start"]["play"], "Step by step: go through the flow one step at a time")
+        self.assertEqual(r["played0"]["shown"], ["whole", 0], "step by step from the first step")
+        self.assertFalse(r["played0"]["playing"])
+        self.assertEqual(r["played"]["shown"], ["whole", 0], "nothing plays by itself")
+        play = next(b for b in r["played0"]["buttons"] if b["fb"] == "play")
+        self.assertTrue(play["hidden"], "with less motion, Back and Next step; there is nothing to play")
 
     def test_every_button_on_the_step_bar_is_an_icon_with_a_name_and_a_tooltip(self):
         r = self.play("normal")
-        buttons = [b for b in r["start"]["buttons"] if b["icon"]]
-        self.assertEqual(len(buttons), 4)  # back, play or pause, next, stop
-        for b in buttons:
-            self.assertTrue(b["label"] and b["tip"], b)
-            self.assertIsNone(b["title"], "no native title: the quick tooltip alone, or two would show")
-            self.assertEqual(b["tip"], b["label"], "the tooltip says what is heard")
-        caption = [b for b in r["start"]["buttons"] if not b["icon"]]
-        self.assertEqual(len(caption), 1)
-        self.assertIn("Press for an explanation of this step", caption[0]["label"])
-        self.assertEqual(next(b for b in buttons if b["label"] == "Back one step")["disabled"], "true")
+        for st in ("start", "played0"):
+            buttons = [b for b in r[st]["buttons"] if b["icon"]]
+            self.assertEqual(len(buttons), 6)  # back, play or pause, next, pause the whole flow, whole flow, stop
+            for b in buttons:
+                self.assertTrue(b["label"] and b["tip"], b)
+                self.assertIsNone(b["title"], "no native title: the quick tooltip alone, or two would show")
+                self.assertEqual(b["tip"], b["label"], "the tooltip says what is heard")
+            caption = [b for b in r[st]["buttons"] if not b["icon"]]
+            self.assertEqual(len(caption), 1)
+        def shown(st):
+            return {b["fb"] for b in r[st]["buttons"] if b["icon"] and not b["hidden"]}
+        self.assertEqual(shown("start"), {"back", "play", "next", "hold", "stop"}, "the whole flow has its own pause")
+        self.assertEqual(shown("played0"), {"back", "play", "next", "whole", "stop"}, "step by step, a way back to the whole flow")
+        self.assertIn("Press for an explanation of this step", [b for b in r["played0"]["buttons"] if not b["icon"]][0]["label"])
+        self.assertIn("Press to go through it step by step", [b for b in r["start"]["buttons"] if not b["icon"]][0]["label"])
+        self.assertEqual(next(b for b in r["start"]["buttons"] if b["fb"] == "back")["disabled"], "true")
+        whole = next(b for b in r["played0"]["buttons"] if b["fb"] == "whole")
+        self.assertEqual(whole["label"], "Whole flow: show every step moving at once")
+
+
+# A flow in a stand-in drawing: three lines of different lengths, apart from one another (the stage between), and
+# a closing step. It records the moving dashes, the token, the frames asked for and the animations made.
+DRAW_HARNESS = STANDIN + r"""
+var shown = [], out = {}, cleared = 0;
+function Line(n, x0, len) {
+  var p = new El('path'); p.n = n;
+  p.setAttribute('d', 'M' + x0 + ' 0H' + (x0 + len));
+  p.getTotalLength = function () { return len; };
+  p.getPointAtLength = function (l) { return { x: x0 + Math.max(0, Math.min(len, l)), y: 0 }; };
+  return p;
+}
+var lines = { 1: Line(1, 0, 100), 2: Line(2, 130, 400), 3: Line(3, 560, 50) };
+var host = new El('div'); host.classList.add('smv-host'); host.classList.add('smv-ready');
+var wrap = new El('div'); document.body.appendChild(wrap);
+var view = new El('g'), belts = new El('g'), top = new El('g'); view.appendChild(belts); view.appendChild(top);
+var moved = [];
+var inst = { host: host, wrap: wrap, isFull: function () { return false; }, exitFull: function () {},
+  takeFlowBar: function (b) { wrap.appendChild(b); }, dropFlowBar: function () {}, flowSized: function () {},
+  toStep: function (st, instant, gentle) { moved.push({ n: st.n || null, instant: !!instant, gentle: !!gentle }); },
+  lineOf: function (st) { return st && st.n ? lines[st.n] : null; },
+  stageAt: function (id) { return { b: { x: 115, y: 0 }, c: { x: 545, y: 0 }, d: { x: 625, y: 0 } }[id] || null; },
+  stageName: function (id) { return { a: 'Open', d: 'Closed' }[id] || null; },
+  pathFrom: function (n) { return n === 1 ? 'a' : null; },
+  motionLayer: function () { return { belts: belts, top: top }; } };
+window.SMV.adopt(inst);
+function tokAt() {
+  var t = top.children[0];
+  if (!t) { return null; }
+  var m = /translate\(([-\d.]+) ([-\d.]+)\)/.exec(t.getAttribute('transform') || '');
+  return m ? { x: +m[1], y: +m[2], cls: t.className, hidden: t.getAttribute('display') === 'none' } : { x: null, cls: t.className };
+}
+var barEl = null;
+function look() {
+  barEl = barEl || document.querySelector('.smv-flow');
+  var running = anims.filter(function (a) { return a.state === 'running'; }).length;
+  var live = anims.filter(function (a) { return a.state !== 'idle'; });
+  return { shown: shown.slice(),
+           belts: belts.children.map(function (b) {
+             return { d: b.getAttribute('d'), cls: b.className, dash: b.getAttribute('stroke-dasharray') };
+           }),
+           anims: live.map(function (a) {
+             return { d: a.el.getAttribute('d'), kf: a.kf, dur: a.opts.duration,
+                      it: a.opts.iterations === Infinity ? 'always' : a.opts.iterations, state: a.state };
+           }),
+           running: running, tok: tokAt(), toks: top.children.length, frames: pendingFrames(), timers: pendingTimers(),
+           playing: barEl.classList.contains('playing'),
+           live: barEl.querySelector('.smv-sr').textContent, text: barEl.querySelector('.smv-flow-text').textContent };
+}
+function press(fb) { var hit = null; barEl.walk(function (c) { if (c.getAttribute && c.getAttribute('data-fb') === fb) { hit = c; } }); hit.click(); }
+window.SMV.flow({ title: 't',
+  steps: [{ n: 1, state: 'b', caption: 'one' }, { n: 2, state: 'c', caption: 'two' }, { n: 3, state: 'd', caption: 'three', problem: true },
+          { n: 3, state: 'd', end: true, caption: 'It finishes in Closed.' }],
+  hostFor: function () { return host; }, show: function (i, whole) { shown.push(whole ? 'whole' : i); },
+  explain: function () {}, clear: function () { cleared++; } });
+out.start = look(); out.startMoved = moved.slice();
+// Back in the whole flow while it is held: it stays held
+press('hold'); key('ArrowLeft');
+out.heldBack = look();
+press('hold');
+advance(2600 * 3);
+out.waited = look();
+// Play: step by step, the token travelling. Every frame, note where it is and whether it is there.
+var track = [], gone = 0;
+onFrame = function () { var t = tokAt(); if (!t || t.hidden) { gone++; } else { track.push(t.x); } };
+press('play');
+out.play = look();
+advance(900);
+out.mid = look();
+advance(1700);
+out.step2 = look();
+advance(2600 * 3 + 200);
+onFrame = null;
+out.end = look(); out.track = track; out.gone = gone;
+// Play again, then pause: everything still, however long
+press('play'); advance(500);
+key(' ');
+out.paused = look();
+advance(3000);
+out.stillPaused = look();
+key(' ');
+out.resumed = look();
+advance(300);
+out.resumedLater = look();
+press('whole');
+out.whole = look();
+advance(2600 * 2);
+out.wholeWaited = look();
+press('hold');
+out.held = look();
+press('hold');
+out.unheld = look();
+key('ArrowRight');
+out.arrow = look();
+// Next, a long wait on that step, then Play: the step gets its time, and the token travels on without a jump
+var madeBefore = anims.length;
+key('ArrowRight'); advance(10000);
+var track2 = [], steps2 = [];
+onFrame = function () { var t = tokAt(); if (t && !t.hidden) { track2.push(t.x); } steps2.push(shown[shown.length - 1]); };
+press('play'); advance(2600);
+onFrame = null;
+out.chosenTrack = track2; out.chosenSteps = steps2; out.madeOnSteps = anims.length - madeBefore;
+key('Escape');
+out.stopped = look(); out.stopped.active = window.SMV.flowActive(); out.stopped.cleared = cleared;
+out.framesAsked = framesAsked; out.made = anims.length;
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(NODE, "needs node to play a flow")
+class FlowMovement(unittest.TestCase):
+    """The whole flow moving like a conveyor, then step by step with a token, in a stand-in drawing."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.r = {}
+        for mode in ("normal", "reduced"):
+            done = subprocess.run([NODE, "-e", DRAW_HARNESS, str(VIEWER), mode], capture_output=True, text=True, timeout=60)
+            assert done.returncode == 0, done.stderr
+            cls.r[mode] = json.loads(done.stdout)
+
+    def test_the_whole_flow_moves_on_every_step_line_with_no_autoplay(self):
+        r = self.r["normal"]
+        s = r["start"]
+        self.assertEqual(s["shown"], ["whole"])
+        self.assertEqual(sorted(b["d"] for b in s["belts"]), sorted(["M0 0H100", "M130 0H530", "M560 0H610"]),
+                         "one belt on every step's line, a line walked twice once")
+        self.assertEqual(len(s["anims"]), 3)
+        self.assertEqual(s["running"], 3)
+        self.assertEqual(s["timers"], 0, "no autoplay timer")
+        self.assertIsNone(s["tok"], "no token in the whole flow")
+        self.assertIn("smv-belt-problem", next(b["cls"] for b in s["belts"] if b["d"] == "M560 0H610"), "the problem's line moves in red")
+        self.assertEqual(s["text"], "4 steps, from “Open” to “Closed”.")
+        self.assertEqual(s["live"], "Whole flow shown, 4 steps. Press Play to go step by step.")
+        self.assertEqual(r["startMoved"], [{"n": 1, "instant": False, "gentle": True}], "the view moves only if the start is nowhere in it")
+        w = r["waited"]
+        self.assertEqual(w["shown"], ["whole"])
+        self.assertEqual(w["running"], 3, "it keeps moving until the reader acts")
+
+    def test_the_dashes_move_start_to_end_at_one_speed_whatever_the_length(self):
+        anims = self.r["normal"]["start"]["anims"]
+        speeds = set()
+        for a in anims:
+            first, last = a["kf"][0]["strokeDashoffset"], a["kf"][-1]["strokeDashoffset"]
+            self.assertGreater(first, last, "a falling offset moves the dashes from the start of the line to its end")
+            self.assertEqual(a["it"], "always")
+            speeds.add(round((first - last) / a["dur"] * 1000, 6))
+        self.assertEqual(len(speeds), 1, "the same speed on a line of 50, 100 and 400")
+        self.assertTrue(80 <= speeds.pop() <= 120, "about 100 drawing units a second")
+        dashes = {b["dash"] for b in self.r["normal"]["start"]["belts"]}
+        self.assertEqual(len(dashes), 1)
+
+    def test_play_goes_step_by_step_with_the_dashes_only_on_lines_reached(self):
+        r = self.r["normal"]
+        p = r["play"]
+        self.assertEqual(p["shown"][-1], 0)
+        self.assertTrue(p["playing"])
+        self.assertEqual([b["d"] for b in p["belts"]], ["M0 0H100"], "only the lines reached so far move")
+        self.assertEqual(p["timers"], 1, "autoplay")
+        s2 = r["step2"]
+        self.assertEqual(s2["shown"][-1], 1)
+        self.assertEqual([(b["d"], b["cls"]) for b in s2["belts"]], [("M0 0H100", "smv-belt smv-belt-quiet"), ("M130 0H530", "smv-belt smv-belt-now")],
+                         "the step done quieter, the current one strongly")
+        e = r["end"]
+        self.assertEqual(e["shown"][-1], 3)
+        self.assertFalse(e["playing"], "it stops on its last step")
+        self.assertEqual(e["tok"]["x"], 625, "the token rests on the end stage")
+        self.assertIn("smv-tok-rest", e["tok"]["cls"], "with a gentle pulse")
+
+    def test_the_token_travels_without_a_break_from_line_to_line_through_the_stage(self):
+        r = self.r["normal"]
+        self.assertEqual(r["gone"], 0, "the token is never taken away while the flow plays")
+        tr = r["track"]
+        self.assertTrue(tr)
+        self.assertLess(max(abs(b - a) for a, b in zip(tr, tr[1:])), 12, "no jumps: it travels, never vanishes and reappears")
+        self.assertTrue(0 < r["mid"]["tok"]["x"] < 100, "half way along the first line")
+        self.assertTrue(120 <= r["step2"]["tok"]["x"] <= 140, "through the stage, at the start of the next line as its step begins")
+        self.assertEqual(sorted(tr), tr, "always forwards, start to end")
+
+    def test_pause_holds_every_movement_and_play_resumes(self):
+        r = self.r["normal"]
+        p, still = r["paused"], r["stillPaused"]
+        self.assertFalse(p["playing"])
+        self.assertEqual(p["running"], 0, "every dash animation paused")
+        self.assertEqual(p["frames"], 0, "no frames asked for")
+        self.assertEqual(p["timers"], 0)
+        self.assertEqual(still["tok"], p["tok"], "the token stays where it was")
+        self.assertEqual(still["shown"], p["shown"])
+        q = r["resumed"]
+        self.assertTrue(q["playing"])
+        self.assertEqual(q["running"], len(q["anims"]))
+        self.assertGreater(r["resumedLater"]["tok"]["x"], q["tok"]["x"], "and it travels on from where it stopped")
+
+    def test_whole_flow_returns_to_the_conveyor_and_its_own_pause_holds_it(self):
+        r = self.r["normal"]
+        w = r["whole"]
+        self.assertEqual(w["shown"][-1], "whole")
+        self.assertEqual(len(w["belts"]), 3)
+        self.assertEqual(w["toks"], 0, "no token in the whole flow")
+        self.assertEqual(w["timers"], 0)
+        self.assertEqual(r["wholeWaited"]["shown"], w["shown"], "no autoplay")
+        self.assertEqual(r["held"]["running"], 0)
+        self.assertEqual(r["unheld"]["running"], 3)
+        self.assertEqual(r["arrow"]["shown"][-1], 0, "an arrow key goes step by step from the first step")
+        self.assertFalse(r["arrow"]["playing"])
+
+    def test_back_on_the_held_whole_flow_leaves_it_held(self):
+        h = self.r["normal"]["heldBack"]
+        self.assertEqual(h["running"], 0)
+        self.assertEqual(h["shown"], ["whole"])
+
+    def test_play_after_next_gives_the_step_its_time_and_the_token_no_jump(self):
+        r = self.r["normal"]
+        tr, steps = r["chosenTrack"], r["chosenSteps"]
+        self.assertTrue(tr)
+        self.assertLess(max(abs(b - a) for a, b in zip(tr, tr[1:])), 12, "it travels through the stage, never jumps")
+        frames = round(2600 * (1 - 0.7) / 16) - 1
+        self.assertEqual(set(steps[:frames]), {1}, "the chosen step stays for the rest of its time")
+        self.assertIn(2, steps, "then the next step comes")
+
+    def test_belts_on_lines_already_reached_keep_moving_unbroken(self):
+        # three step lines, one made each as it is first reached: a step change never remakes a belt
+        self.assertEqual(self.r["normal"]["madeOnSteps"], 2)
+
+    def test_escape_takes_away_every_dash_and_the_token_and_leaves_nothing_running(self):
+        st = self.r["normal"]["stopped"]
+        self.assertFalse(st["active"])
+        self.assertEqual(st["belts"], [])
+        self.assertEqual(st["toks"], 0)
+        self.assertEqual(st["anims"], [], "every animation cancelled")
+        self.assertEqual(st["frames"], 0)
+        self.assertEqual(st["timers"], 0)
+        self.assertEqual(st["cleared"], 1)
+
+    def test_with_less_motion_nothing_moves_and_the_steps_go_only_on_back_and_next(self):
+        r = self.r["reduced"]
+        self.assertEqual(r["made"], 0, "no animation is ever made")
+        self.assertEqual(r["framesAsked"], 0, "no frame is ever asked for")
+        self.assertEqual(r["start"]["belts"], [], "the marked path and its arrowheads show the way")
+        self.assertEqual(r["start"]["shown"], ["whole"])
+        self.assertEqual(r["play"]["shown"], ["whole", 0])
+        self.assertFalse(r["play"]["playing"])
+        self.assertEqual(r["play"]["tok"]["x"], 100, "the token sits still at the end of the step's line")
+        self.assertEqual(r["end"]["shown"], ["whole", 0], "nothing plays by itself")
+        self.assertNotIn("smv-tok-rest", r["play"]["tok"]["cls"])
+        self.assertEqual(r["start"]["live"], "Whole flow shown, 4 steps. Press Next to go one step at a time.")
+        self.assertEqual(r["stopped"]["toks"], 0)
 
 
 class OnThePage(unittest.TestCase):
@@ -1044,16 +1375,18 @@ class OnThePage(unittest.TestCase):
         ids = [h for h, _ in self.hosts()]
         self.assertEqual(len(ids), len(set(ids)))
 
-    def test_the_walk_reveals_a_section_before_it_builds_the_drawing_in_it_and_keeps_its_token_in_the_drawing(self):
+    def test_the_walk_reveals_a_section_before_it_builds_the_drawing_in_it_and_leaves_the_movement_to_the_drawing(self):
         mark = self.raw[self.raw.index("function mark(step,cls,at)"):]
-        mark = mark[:mark.index("function animateEdge")]
+        mark = mark[:mark.index("function draw(i,whole)")]
         self.assertNotIn("reveal(", mark)  # explainEdge shares mark(); it must not change the altitude
-        draw = self.raw[self.raw.index("function draw(i,animate)"):]
+        draw = self.raw[self.raw.index("function draw(i,whole)"):]
         draw = draw[:draw.index("function explainStep")]
         self.assertLess(draw.index("reveal(sq)"), draw.index("mark(st,"))
         self.assertIn("SMV.flow({", self.raw, "the walk is the drawing's own flow")
+        self.assertIn("show:function(i,whole){draw(i,whole);}", self.raw, "the whole flow marks every step at once")
         self.assertNotIn('id="w-play"', self.raw, "no second set of walk controls in the side panel")
-        self.assertIn(".smv-view", self.raw[self.raw.index("function animateEdge"):self.raw.index("function draw(i,animate)")])
+        for gone in ("animateEdge", "class','tok'", ".tok{"):
+            self.assertNotIn(gone, self.raw, "the page only marks; the drawing moves along the path")
 
     def test_boxes_on_the_page_hang_on_paths_the_drawing_has(self):
         seen = 0
@@ -1299,6 +1632,16 @@ class StageColours(unittest.TestCase):
             self.assertEqual(style["state_kinds"][kind]["stroke"], "#2B3A67", kind)
         self.assertIn('stroke-dasharray="6 4"', self.page)
 
+    def test_a_rebuilt_map_never_starts_at_the_drawings_full_size(self):
+        # A full-size map copy squeezed the view to nothing after a direction switch, and the view needs a size
+        # before the map can be sized again.
+        mk = self.js[self.js.index("function buildMini()"):self.js.index("function miniNeeded()")]
+        self.assertIn("miniSvg.setAttribute('width', was[0])", mk)
+        self.assertLess(mk.index("miniSvg.setAttribute('width', was[0])"), mk.index("miniBody.appendChild(miniSvg)"))
+        self.assertIn("updateMini();", mk[mk.index("miniBody.appendChild(miniSvg)"):])
+        mini_css = re.search(r"\.smv-mini\{[^}]*\}", self.css).group(0)
+        self.assertIn("max-width:60%", mini_css, "the map can never take the whole width")
+
     def test_the_closing_flow_step_shows_the_stage_it_finishes_in(self):
         parts = self.js[self.js.index("function stepParts(step)"):self.js.index("function stepBox(step)")]
         self.assertIn("step.end && step.state ? nodeFor(step.state)", parts)
@@ -1383,7 +1726,7 @@ class ViewRules(unittest.TestCase):
         self.assertIn("!wrapEl.classList.contains('smv-flowing')", resized, "a size change while a flow plays keeps the zoom")
         self.assertIn("if (laidOut) { touched = true; }", self.js[self.js.index("this.takeFlowBar"):self.js.index("this.flowSized")])
         page = (VIEWER.parent / "render.py").read_text()
-        draw = page[page.index("function draw(i,animate){"):page.index("function explainStep(")]
+        draw = page[page.index("function draw(i,whole){"):page.index("function explainStep(")]
         for bad in ("fit", "setScale", "scale", "SMV.start"):
             self.assertNotIn(bad, draw, "marking a step never refits its drawing")
         room = self.js[self.js.index("function freeRoom()"):self.js.index("function markMini(")]
