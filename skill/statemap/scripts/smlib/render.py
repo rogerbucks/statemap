@@ -495,6 +495,32 @@ def focus_parts(f: dict[str, Any], ctx: Ctx) -> list[tuple[dict[str, Any], set[s
     return out
 
 
+VIEWER_JS = (Path(__file__).with_name("viewer.js")).read_text(encoding="utf-8")
+VIEWER_CSS = (Path(__file__).with_name("viewer.css")).read_text(encoding="utf-8")
+
+
+def viewer_data(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = None, path: list[int] | None = None) -> dict[str, Any]:
+    """What the drawing component needs for one machine (or the part of one an issue is about)."""
+    nums = numbers or {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
+    sts = states_of(m)
+    start = [i for i in m.get("initial", []) if i in sts] or [s["id"] for s in m["states"] if s["kind"] == "initial"]
+    return {
+        "title": plain.machine_title(m), "start": start, "path": path,
+        "states": [{"id": s["id"], "name": plain.state_name(s), "kind": s["kind"], "sev": ctx.state_flags.get((m["id"], s["id"]))}
+                   for s in m["states"]],
+        "edges": [{"n": nums[t["id"]], "f": t["from"], "t": t["to"], "label": plain.edge_short(t, m, 999),
+                   "sentence": plain.edge_sentence(t, m, sts).replace("**", ""), "sev": ctx.edge_flags.get((m["id"], t["id"])),
+                   "inferred": t.get("sources") == ["inferred"]}
+                  for t in m["transitions"] if t["from"] != "*"],
+    }
+
+
+def viewer_host(data: dict[str, Any], hid: str, fallback: str, mid_attr: str) -> str:
+    """The drawing component's place on the page. With scripting off, the fallback inside it shows instead."""
+    blob = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f'<div class="smv-host" id="{esc(hid)}" {mid_attr} data-g="{esc(blob)}">{fallback}</div>'
+
+
 def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
     """The part of the state machine this finding is about, drawn inside its own card."""
     blocks = []
@@ -506,15 +532,17 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
         if not sub["initial"] and not any(s["kind"] == "initial" for s in sub["states"]):
             first = next((t["from"] for t in sub["transitions"] if t["id"] in on_path), None)
             sub["initial"] = [first] if first else []
-        svg = layout_svg(sub, ctx, numbers=nums, sid=f'{slug(f["id"])}-{i}', on_path=on_path or None)
+        sid = f'{slug(f["id"])}-{i}'
+        svg = layout_svg(sub, ctx, numbers=nums, sid=sid, on_path=on_path or None)
         name = esc(plain.machine_title(m))
         link = f'<a href="#{slug(m["id"])}" class="muted lvl-f">whole machine</a>'
-        if svg:
-            blocks.append(f'<figure class="focus"><figcaption>Where it happens in <strong>{name}</strong>: the stages involved, '
-                          f'the path to the problem drawn bold, nearby paths faint. {link}</figcaption>'
-                          f'<div class="diagram" tabindex="0" aria-label="Part of {name}, scrolls sideways">{svg}</div></figure>')
-        else:
-            blocks.append(f'<p class="muted">Too many paths here to draw clearly; the steps below say it in words. {link}</p>')
+        fallback = (f'<div class="diagram" tabindex="0" aria-label="Part of {name}, scrolls sideways">{svg}</div>' if svg
+                    else '<p class="muted">The steps below say it in words.</p>')
+        data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
+        fmid = f'data-fmid="{esc(m["id"])}"'
+        blocks.append(f'<figure class="focus"><figcaption>Where it happens in <strong>{name}</strong>: the stages involved, '
+                      f'the path to the problem in blue (or in its problem colour), nearby paths in grey. {link}</figcaption>'
+                      f'{viewer_host(data, "v-" + sid, fallback, fmid)}</figure>')
     return "".join(blocks)
 
 
@@ -963,13 +991,17 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
         f'<a href="#{esc(f["id"])}">{esc(finding_text(f, ctx))}</a> '
         f'<span class="muted">({esc(status_style(ctx.style, f.get("status", "candidate"))["label"].lower())})</span></li>' for f in fs) + "</ul>") if fs else ""
     if svg:
-        drawing = f'<div class="diagram" role="group" tabindex="0" aria-label="Picture of {esc(plain.machine_title(m))}, scrolls sideways">{svg}</div>'
+        fallback = f'<div class="diagram" role="group" tabindex="0" aria-label="Picture of {esc(plain.machine_title(m))}, scrolls sideways">{svg}</div>'
     elif m["states"]:
         why = (f'it has {len(m["transitions"])} paths, too many to draw so you can tell the arrows apart' if too_busy(m, ctx)
                else f'it has {len(m["states"])} stages, too many to draw')
-        drawing = f'<p class="warnline">No picture: {why}. The list of paths below says the same in words.</p>'
+        fallback = f'<p class="warnline">No picture: {why}. The list of paths below says the same in words.</p>'
     else:
-        drawing = ""
+        fallback = ""
+    if m["states"] and len(m["transitions"]) <= ctx.style["diagram"].get("viewer_max_edges", 160):
+        drawing = viewer_host(viewer_data(m, ctx), "v-" + slug(m["id"]), fallback, "")
+    else:
+        drawing = fallback
     internal = f' <span class="pill ghost">{term("internal helper")}</span>' if m.get("kind") == "function" and plain.is_internal(m["id"]) else ""
     text = " ".join([plain.machine_title(m), m["id"], plain.summary_of(m, ctx.model)]).lower()
     return (f'<section class="machine lvl-f" id="{slug(m["id"])}" data-mid="{esc(m["id"])}" aria-labelledby="{slug(m["id"])}-h" data-text="{esc(text)}">'
@@ -1126,7 +1158,7 @@ button.walk-btn{margin-left:8px;font-size:13px}button.why-btn{min-height:28px;pa
 svg.js-i g.node,svg.js-i g.edge{cursor:pointer}g.node:focus-visible,g.edge:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 svg.sm .hl-done path{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .hl-now path{stroke:HLCOL!important;stroke-width:3.6!important}
 svg.sm .hl-problem path{stroke:PROBLEMCOL!important;stroke-width:3.8!important}
-svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
+svg.sm path.hit{stroke:transparent!important}svg.sm .edge-row.hl-done>rect,svg.sm .edge-row.hl-now>rect{fill:HLCOL!important}svg.sm .edge-row.hl-problem>rect{fill:PROBLEMCOL!important}svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
 svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
 .tok{fill:HLCOL;stroke:#fff;stroke-width:1.5}
 li.hl-done,li.hl-now,li.hl-problem,tr.hl-done,tr.hl-now,tr.hl-problem{border-left:4px solid var(--focus);background:var(--rule)}
@@ -1296,12 +1328,13 @@ function explainTerm(key,trigger){
 }
 function mark(step,cls){
   var s=sec(step.m);if(!s){return;}
-  if(step.n){all('[data-n="'+step.n+'"]',s).forEach(function(e){e.classList.add(cls);});}
+  if(window.SMV){all('.smv-host',s).forEach(function(h){SMV.ensure(h);});}
+  if(step.n){all('[data-n="'+step.n+'"],[data-ns~="'+step.n+'"]',s).forEach(function(e){e.classList.add(cls);});}
   if(step.state){all('.node',s).forEach(function(g){if(g.getAttribute('data-state')===step.state){g.classList.add(cls);}});}
 }
 function animateEdge(step){
   var s=sec(step.m);if(!s||!step.n||motion.matches){return;}
-  var g=s.querySelector('g.edge[data-n="'+step.n+'"]'),p=g&&g.querySelector('path');
+  var g=s.querySelector('g.edge[data-ns~="'+step.n+'"]')||s.querySelector('g.edge[data-n="'+step.n+'"]'),p=g&&g.querySelector('path:not(.hit)');
   if(!p||!p.getTotalLength||!p.animate){return;}
   var len=p.getTotalLength(),svg=p.ownerSVGElement;
   p.style.strokeDasharray=len;
@@ -1398,8 +1431,8 @@ all('svg.sm').forEach(function(svg){
 });
 d.addEventListener('click',function(e){
   var t=e.target;if(!t.closest){return;}
-  var g=t.closest('g.node,g.edge'),dfn=t.closest('dfn.term'),w=t.closest('button.walk-btn'),nf=t.closest('button.flow-btn'),ex=t.closest('button.why-btn');
-  if(g){var m=g.closest('.machine'),mid=m&&m.getAttribute('data-mid');
+  var g=t.closest('g.node,g.edge-row,g.edge'),dfn=t.closest('dfn.term'),w=t.closest('button.walk-btn'),nf=t.closest('button.flow-btn'),ex=t.closest('button.why-btn');
+  if(g){var m=g.closest('[data-mid],[data-fmid]'),mid=m&&(m.getAttribute('data-mid')||m.getAttribute('data-fmid'));
     if(g.classList.contains('node')){explainState(mid,g.getAttribute('data-state'),g);}else{explainEdge(mid,g.getAttribute('data-n'),g);}return;}
   if(dfn){explainTerm(dfn.getAttribute('data-term'),dfn);return;}
   if(w){explainFinding(w.getAttribute('data-f'),w);return;}
@@ -1409,7 +1442,7 @@ d.addEventListener('click',function(e){
 d.addEventListener('keydown',function(e){
   if(e.key!=='Enter'&&e.key!==' '){return;}
   var t=e.target;if(!t.closest){return;}
-  var g=t.closest('g.node,g.edge'),dfn=t.closest('dfn.term');
+  var g=t.closest('g.node,g.edge-row,g.edge'),dfn=t.closest('dfn.term');
   if(g||dfn){e.preventDefault();(g||dfn).dispatchEvent(new MouseEvent('click',{bubbles:true}));}
 });
 all('dfn.term').forEach(function(x){x.setAttribute('tabindex','0');x.setAttribute('role','button');
@@ -1504,7 +1537,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         "<!DOCTYPE html>\n"
         '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f'<meta name="bundle" content="{esc(model["bundle"])}"><meta name="bundle_role" content="report">'
-        f'<meta name="generator" content="statemap"><title>{esc(title)}</title><style>{css}</style></head><body>'
+        f'<meta name="generator" content="statemap"><title>{esc(title)}</title><style>{css}{VIEWER_CSS}</style></head><body>'
         '<a class="skip" href="#main">Skip to the report</a>'
         f'<header><div class="banner">Generated by statemap from <code>{esc(paths["source"].name)}</code> on {esc(now_iso())}. '
         'Do not hand-edit: change the source or the style sidecar and run <code>statemap render</code>.</div>'
@@ -1516,7 +1549,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         f'<nav class="alts" aria-label="Report view and contents"><div class="in"><div class="views" role="group" aria-label="Level of detail">'
         '<label for="alt-o">Overview</label><label for="alt-w">Working</label><label for="alt-f">Full</label></div>'
         f'<ul class="toc">{toc}</ul></div></nav>'
-        f'<main id="main" tabindex="-1">{body}</main><script type="application/json" id="sm-data">{interaction_data(ctx)}</script><script>{JS}</script></body></html>\n'
+        f'<main id="main" tabindex="-1">{body}</main><script type="application/json" id="sm-data">{interaction_data(ctx)}</script><script>{JS}\n{VIEWER_JS}</script></body></html>\n'
     )
     write_text(paths["report"], page)
     return paths["report"]
