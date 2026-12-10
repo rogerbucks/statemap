@@ -9,11 +9,13 @@ Rules checked (the owner's drawing rules):
 - no two parallel line segments of different paths closer than 6px;
 - the start dot within 80px of the stage it points at;
 - every word block within 12px of a drawn part of its own line or arc, measured from what is inked (numbers and
-  words, not the block's padding), and the nearest of its path numbers within 12px too;
+  words, not the block's padding), and its path numbers within 12px too: top to bottom every row of numbers (but
+  for an arc several paths share), left to right the nearest;
 - a path back into the same stage is a small arc: it rises no more than 20px above its circle;
 - no two dark boxes in one drawing's data with the same kind and name (one box per outside part);
 - no line jogs across the flow by less than 14px;
-- everything on the canvas, every line ending on its shapes, every segment level or upright.
+- everything on the canvas, every line ending on its shapes, every segment level or upright;
+- words always read level: nothing in the drawn picture is turned (no rotate, no matrix, no upright writing mode).
 
 Run it on a file of drawings: python3 tests/viewer_geometry.py drawings.json  (a JSON object of name -> drawing data).
 """
@@ -35,12 +37,28 @@ OWN_REACH = 12.0  # px from a word block to its own line, at most
 RING_RISE = 20.0  # px an arc back into its stage rises above the circle, at most
 JOG = 14.0  # px: a step across the flow shorter than this reads as a mistake (two 7px rounded corners)
 
-# Text is measured as 7px a character, as in the other layout tests.
+# Text is measured as 7px a character, as in the other layout tests. A very small stand-in for the page's document lets
+# draw() build the picture, so what it would put on screen can be checked for turned text.
 HARNESS = r"""
 global.window = {};
+function Node(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.textContent = ''; }
+Node.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+Node.prototype.appendChild = function (n) { this.kids.push(n); return n; };
 global.document = { readyState: 'complete', querySelectorAll: function () { return []; },
+  createElementNS: function (ns, tag) { return new Node(tag); },
   createElement: function () { return { getContext: function () { return { font: '', measureText: function (t) { return { width: t.length * 7 }; } }; } }; } };
 require(process.argv[process.argv.length - 1]);
+function turned(root) {  // every element of the drawn picture that would turn what it holds
+  var out = [];
+  (function walk(n, path) {
+    var tr = n.attrs.transform || '', st = (n.attrs.style || '') + ' ' + (n.attrs['writing-mode'] || '');
+    if (/rotate|matrix|skew/.test(tr) || n.attrs.rotate || /writing-mode|vertical|tb-rl|rotate/.test(st.trim() ? st : '')) {
+      out.push(path + '<' + n.tag + (n.attrs['class'] ? '.' + n.attrs['class'] : '') + '> ' + (tr || st.trim() || 'rotate=' + n.attrs.rotate));
+    }
+    n.kids.forEach(function (k) { walk(k, path + n.tag + '/'); });
+  })(root, '');
+  return out;
+}
 var all = JSON.parse(require('fs').readFileSync(0, 'utf8')), res = {};
 function W(t) { return String(t).length * 7; }
 Object.keys(all).forEach(function (name) {
@@ -50,10 +68,8 @@ Object.keys(all).forEach(function (name) {
       var L = window.SMV.layout(g, { dir: dir, labels: labels }), shapes = [], lines = [], words = [];
       function label(at, l, owner) {
         // What is inked (numbers and words), in the block's own frame, then turned onto the page as the viewer does.
-        var turned = !(dir === 'LR' ? !l.turn : !!l.turn), left = Infinity, right = 0, top = Infinity, bottom = 0, badges = [];
-        function onPage(px, py) {
-          return turned ? [at.x + (py - l.lv / 2), at.y - (px - l.lu / 2)] : [at.x - l.lu / 2 + px, at.y - l.lv / 2 + py];
-        }
+        var left = Infinity, right = 0, top = Infinity, bottom = 0, badges = [];
+        function onPage(px, py) { return [at.x - l.lu / 2 + px, at.y - l.lv / 2 + py]; }
         function rect(x0, y0, x1, y1) {
           var a = onPage(x0, y0), b = onPage(x1, y1);
           return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) };
@@ -86,7 +102,8 @@ Object.keys(all).forEach(function (name) {
           shapes.push({ id: it.id, kind: 'circle', cx: b.cx, cy: b.cy, r: it.r, R: it.R, lines: it.lines.map(W) });
           (it.rings || []).forEach(function (rg, k) {
             var id = 'path ' + rg.e.ns.join('+') + ' back into ' + it.id;
-            lines.push({ id: id, f: it.id, t: it.id, pts: rg.pts, gap: rg.gap || null, start: false });
+            lines.push({ id: id, f: it.id, t: it.id, pts: rg.pts, gap: rg.gap || null, start: false,
+                         shared: labels === 'full' && rg.e.ns.length > 1 });  // one arc for several paths' words
             label(rg.at, rg.lab, id);
           });
         } else if (it.kind === 'any') {  // the marker for paths from any stage: a small ring, its words beside it
@@ -100,7 +117,9 @@ Object.keys(all).forEach(function (name) {
                         text: it.name.map(W).concat(it.purpose.map(W)), textH: it.name.length * 17 + it.purpose.length * 15 });
         }
       });
-      out[dir + '/' + labels] = { w: L.w, h: L.h, crossings: L.crossings, shapes: shapes, lines: lines, words: words };
+      var svg = window.SMV.draw(g, L, { uid: 'x', labels: labels });
+      out[dir + '/' + labels] = { dir: dir, w: L.w, h: L.h, crossings: L.crossings, shapes: shapes, lines: lines, words: words,
+                                  turned: turned(svg) };
     });
   });
   res[name] = out;
@@ -343,6 +362,10 @@ def problems(geo: dict) -> list:
             if hi - lo > 0.5 and d < PARALLEL:
                 out.append(f"{i} and {j} run side by side {d:.1f}px apart")
 
+    # Words always read level: nothing in the drawn picture is turned.
+    for t in geo.get("turned", []):
+        out.append(f"turned text in the picture: {t}")
+
     # Words sit beside their own line; an arc back into a stage stays small.
     by_line = {ln["id"]: ln for ln in lines}
     for w in words:
@@ -352,10 +375,19 @@ def problems(geo: dict) -> list:
             d = min((seg_rect(p, q, w.get("ink") or w) for p, q in pieces), default=math.inf)
             if d > OWN_REACH:
                 out.append(f"{w['id']} are {d:.0f}px from their own line")
-            if w.get("badges"):  # the number that names the path sits beside its line or arc too
-                d = min((seg_rect(p, q, b) for b in w["badges"] for p, q in pieces), default=math.inf)
+            # The number that names each path sits beside its line or arc too. Top to bottom that is every row of
+            # numbers in the block (one row per path when words are shown; a row of several numbers when only numbers
+            # are). Left to right, and where so many paths back into one stage share an arc that their words stack in
+            # one block, only the nearest row is held to it: the rest stack away from it.
+            rows = {}
+            every = geo.get("dir") == "TB" and not ln.get("shared")
+            for b in w.get("badges") or []:
+                rows.setdefault(round(b["y"]) if every else 0, []).append(b)
+            for y in sorted(rows):
+                d = min((seg_rect(p, q, b) for b in rows[y] for p, q in pieces), default=math.inf)
                 if d > OWN_REACH:
                     out.append(f"the numbers in {w['id']} are {d:.0f}px from their own line")
+                    break
     for ln in lines:
         s = by_id.get(ln["f"])
         if ln["f"] == ln["t"] and s and s["kind"] == "circle":

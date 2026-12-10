@@ -323,11 +323,15 @@ def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = Non
         k = kinds.get(s["kind"], kinds["normal"])
         sev = ctx.state_flags.get((m["id"], s["id"]))
         stroke = ctx.sev_colour(sev) if sev else k["stroke"]
-        sw = 2.5 if sev else 1
+        sw = max(2.5, k.get("stroke_width", 2)) if sev else k.get("stroke_width", 2)
+        outline = k.get("outline", "solid")  # the kind shows in the outline as well as the fill: never colour alone
+        dash = ' stroke-dasharray="6 4"' if outline == "dashed" else ""
         tip = f"{plain.state_name(s)}: {plain.STATE_KIND_PLAIN.get(s['kind'], s['kind'])}" + (f" · name in the code: {s['id']}" if s["id"] != plain.state_name(s) else "") \
             + (f" · trust {s['trust']}" if s.get("trust") else "") + (f" · requires {s['requires']}" if s.get("requires") else "") + (f" · open problem: {sev}" if sev else "")
         parts.append(f'<g class="node" data-state="{esc(s["id"])}"><title>{esc(tip)}</title>'
-                     f'<rect x="{x0:.0f}" y="{y0:.0f}" width="{w}" height="{h}" rx="6" fill="{k["fill"]}" stroke="{stroke}" stroke-width="{sw}"/>'
+                     f'<rect x="{x0:.0f}" y="{y0:.0f}" width="{w}" height="{h}" rx="6" fill="{k["fill"]}" stroke="{stroke}" stroke-width="{sw}"{dash}/>'
+                     + (f'<rect x="{x0 + 4:.0f}" y="{y0 + 4:.0f}" width="{w - 8}" height="{h - 8}" rx="3" fill="none" stroke="{stroke}" stroke-width="1.5"/>'
+                        if outline == "double" else "") +
                      f'<text x="{x0 + w / 2:.0f}" y="{y0 + h / 2 + 4:.0f}" text-anchor="middle" fill="{k["text"]}" class="nl">{esc(labels[s["id"]])}</text>')
         if sev:
             parts.append(f'<text x="{x0 + w:.0f}" y="{y0 - 4:.0f}" class="fl" text-anchor="end" fill="{ctx.sev_colour(sev)}">▲ {esc(sev)}</text>')
@@ -1323,12 +1327,19 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
 
 def full(ctx: Ctx, paths: dict[str, Path]) -> str:
     model, style = ctx.model, ctx.style
-    kinds = " ".join(f'<span class="sw" style="background:{v["fill"]};border-color:{v["stroke"]};color:{v["text"]}">{esc(v["label"])}</span>'
+    border = {"thick": "3px solid", "dashed": "2px dashed", "double": "4px double", "solid": "2px solid"}
+    outline_words = {"thick": " (a thicker outline)", "dashed": " (a dashed outline)", "double": " (a double outline)"}
+
+    def how(kind: str) -> str:
+        k = style["state_kinds"].get(kind, {})
+        return outline_words.get(k.get("outline", "solid"), " (red)" if kind == "error" else "")
+    kinds = " ".join(f'<span class="sw" style="background:{v["fill"]};border:{border[v.get("outline", "solid")]} {v["stroke"]};color:{v["text"]}">{esc(v["label"])}</span>'
                      for v in style["state_kinds"].values())
     legend = ('<div class="lvl-f howto"><h3>How to read a picture</h3><ul>'
-              f'<li><strong>Boxes are stages</strong>: situations the part can be in. Colour says what kind: {kinds}. '
-              'In words: <em>Initial</em> is where it starts, <em>Waiting</em> is waiting for something, <em>Terminal</em> is finished, <em>Error</em> is something went wrong.</li>'
-              '<li><strong>A green dot</strong> to the left of a box marks where it starts.</li>'
+              f'<li><strong>Boxes are stages</strong>: situations the part can be in. The outline and fill say what kind: {kinds}. '
+              f'In words: <em>Initial</em> is where it starts{how("initial")}, <em>Waiting</em> is waiting for something{how("wait")}, '
+              f'<em>Terminal</em> is finished{how("terminal")}, <em>Error</em> is something went wrong{how("error")}, and any other stage has a plain outline.</li>'
+              '<li><strong>A small dot</strong> to the left of a box marks where it starts.</li>'
               '<li><strong>Arrows are paths</strong>: a move from one stage to another. Each has a <strong>number in a circle</strong>; '
               'the numbered list under the picture says in words, “From this stage, if this is true, it goes to that stage.” '
               'An arrow that goes round below or beside the boxes is a way back, a jump over a column, or a move inside one column: it never runs behind a box.</li>'
@@ -1490,7 +1501,7 @@ svg.sm .hl-done path{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .h
 svg.sm .hl-problem path{stroke:PROBLEMCOL!important;stroke-width:3.8!important}
 svg.sm path.hit{stroke:transparent!important}svg.sm .edge-row.hl-done>rect,svg.sm .edge-row.hl-now>rect{fill:HLCOL!important}svg.sm .edge-row.hl-problem>rect{fill:PROBLEMCOL!important}svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
 svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
-svg.sm .node.hl-done circle.hl-ring,svg.sm .node.hl-now circle.hl-ring{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem circle.hl-ring{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .edge-row.hl-done text.w,svg.sm .edge-row.hl-now text.w{fill:HLCOL!important;font-weight:600}svg.sm .edge-row.hl-problem text.w{fill:PROBLEMCOL!important;font-weight:600}
+svg.sm .node.hl-done circle.hl-ring,svg.sm .node.hl-now circle.hl-ring{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem circle.hl-ring{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .node.hl-done circle.body,svg.sm .node.hl-now circle.body{stroke:HLCOL!important;stroke-width:3.5!important}svg.sm .node.hl-problem circle.body{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .edge-row.hl-done text.w,svg.sm .edge-row.hl-now text.w{fill:HLCOL!important;font-weight:600}svg.sm .edge-row.hl-problem text.w{fill:PROBLEMCOL!important;font-weight:600}
 .tok{fill:HLCOL;stroke:#fff;stroke-width:1.5}
 li.hl-done,li.hl-now,li.hl-problem,tr.hl-done,tr.hl-now,tr.hl-problem{border-left:4px solid var(--focus);background:var(--rule)}
 a.hl-ev{outline:3px solid var(--focus);outline-offset:2px;background:var(--rule)}
@@ -1892,13 +1903,15 @@ fromHash();
 
 def _with_defaults(style: dict[str, Any]) -> dict[str, Any]:
     """A bundle's sidecar may predate a key (a new category, say): fill it from the default style."""
-    default = read_json(STYLE_FILE)
-    for k, v in default.items():
-        if k not in style:
-            style[k] = v
-        elif isinstance(v, dict) and isinstance(style[k], dict):
-            style[k] = {**v, **style[k]}
-    return style
+    def merge(mine: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
+        out = dict(mine)
+        for k, v in base.items():
+            if k not in out:
+                out[k] = v
+            elif isinstance(v, dict) and isinstance(out[k], dict):
+                out[k] = merge(out[k], v)  # a key added inside a kind (its outline, say) is filled too
+        return out
+    return merge(style, read_json(STYLE_FILE))
 
 
 def render(model: dict[str, Any], out: Path, link_template: str) -> Path:

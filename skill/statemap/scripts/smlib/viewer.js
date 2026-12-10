@@ -1,6 +1,7 @@
 /* statemap state machine viewer.
    A layered drawing made for state machines. Stages are filled circles with their names inside; each path is its
-   own line with its words written along it, in a gap the line leaves for them; dark boxes stand for parts whose
+   own line with its words beside it, always reading level: left to right in a gap the line leaves for them, top to
+   bottom just beside the upright line, its number next to the line and its words running away from it; dark boxes stand for parts whose
    inside is not drawn here (an outside system, a sub-process drawn elsewhere, code the review did not read). A path
    that can happen from any stage starts at a small dashed ring beside the stage it leads to; where a path can fail,
    a quiet dashed line goes to the stage a failure leads to.
@@ -10,19 +11,23 @@
    as the map itself.
    On a phone the controls fold into one button. Choices (labels shown, the map's size) stay in this browser only.
    No outside code; the page reads without it (each drawing keeps a plain fallback underneath).
-   Colour means something or it is grey: problems red to amber, the path being followed blue, everything else neutral. */
+   Colour means something or it is grey: problems red to amber, the path being followed blue, everything else neutral.
+   Stages are pale circles with a dark blue-grey outline and dark names: the outline turns blue, and thicker, on the stage
+   being followed or focused, so it stands out from every other stage. */
 (function () {
   'use strict';
   var NS = 'http://www.w3.org/2000/svg';
   var C = {
-    state: '#5F6368', stateText: '#FFFFFF', text: '#202124', line: '#5F6368', quiet: '#C4C7CC', quietText: '#80868B',
+    state: '#E6ECF7', stateLine: '#2B3A67', stateText: '#1B2547', text: '#202124', line: '#5F6368', quiet: '#C4C7CC', quietText: '#80868B',
     quietFill: '#E8EAED', quietStateText: '#5F6368', focus: '#1A56DB', start: '#202124', ground: '#FAFAF9',
     bbox: '#3C4043', bboxText: '#FFFFFF', bboxPurpose: '#E8EAED', kindText: '#5F6368', linkText: '#5F6368',
     sev: { critical: '#B3261E', high: '#C2410C', medium: '#9A5B00', low: '#5F6368', info: '#6E7378' }
   };
   var SEV_RANK = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-  // Path words: at most about 200px along the line, on at most two lines, with a small pad either side of the gap.
-  var LABEL_MAX = 200, LPAD = 6, LFS = 12, LLH = 15, BADGE = 18;
+  // Path words: at most about 200px wide, on at most three lines, with a small pad either side of the gap. Top to bottom
+  // they sit beside their upright line, LGAP clear of it, and wrap narrower (LABEL_MAX_TB) to suit a narrow screen.
+  // Words always read level: they are never turned.
+  var LABEL_MAX = 200, LABEL_MAX_TB = 112, LINES_TB = 6, LPAD = 6, LFS = 12, LLH = 15, BADGE = 18, LGAP = 3;
   // Stage circles: up to three centred lines, at least 8px clear inside the edge, never under 56px across.
   var FS = 12.5, LINE_H = 16, CIRCLE_MIN = 56, CLEAR = 8, RING_GAP = 4, PORT = 11;
   // Dark boxes: the kind word above the box, the name, then a short purpose.
@@ -46,6 +51,8 @@
     var words = String(text).split(/\s+/).filter(Boolean), lines = [], cur = '';
     words.forEach(function (w) {
       var t = cur ? cur + ' ' + w : w, room = lines.length ? max : max - indent;
+      // A first word too long to follow the tag on its line, though it fits a whole line, starts the next one whole.
+      if (!cur && !lines.length && indent && measure(w, size, weight) > room && measure(w, size, weight) <= max) { lines.push(''); }
       if (measure(t, size, weight) <= room || !cur) { cur = t; } else { lines.push(cur); cur = w; }
     });
     if (cur) { lines.push(cur); }
@@ -89,14 +96,17 @@
     return best;
   }
   function badgeW(n) { var k = String(n).length; return k > 1 ? 10 + 7 * k : BADGE; }
-  // A label is laid out along the line (lu) and across it (lv); `sized` turns that into width and height on screen.
-  function sized(lab, LR) { lab.w = LR ? lab.lu : lab.lv; lab.h = LR ? lab.lv : lab.lu; return lab; }
-  function wordLabel(e) {  // one path: its number, then its words on at most two lines
+  // A label block is lu wide and lv tall, always level on screen (it is never turned).
+  function sized(lab) { lab.w = lab.lu; lab.h = lab.lv; return lab; }
+  function wordLabel(e, max, most) {  // one path: its number, then its words on at most `most` lines (three by default)
     var bw = badgeW(e.n), tag = e.sev ? '▲ ' + String(e.sev).toUpperCase() : '';
     var tagW = tag ? Math.ceil(measure(tag, 10, 700)) + 5 : 0;
-    var room = LABEL_MAX - 2 * LPAD - bw - 6, lines = wrap(e.label || '', room, LFS, 400, tagW);
-    // Wording is never cut: it wraps, and a long one gets a little wider so it stays at three lines or fewer.
-    for (var extra = 40; lines.length > 3 && extra <= 200; extra += 40) { lines = wrap(e.label || '', room + extra, LFS, 400, tagW); }
+    var room = (max || LABEL_MAX) - 2 * LPAD - bw - 6, lines = wrap(e.label || '', room, LFS, 400, tagW);
+    most = most || 3;
+    // Wording is never cut: it wraps, and a long one gets a little wider so it stays at `most` lines or fewer.
+    // A narrower wrap may widen further, up to the same widest block as the wider one.
+    var limit = LABEL_MAX - 2 * LPAD - bw - 6 + 200;
+    for (var wide = room + 40; lines.length > most && wide < limit + 40; wide += 40) { lines = wrap(e.label || '', Math.min(wide, limit), LFS, 400, tagW); }
     if (!lines.length && tag) { lines = ['']; }
     var tw = lines.reduce(function (m, l, i) { return Math.max(m, measure(l, LFS, 400) + (i ? 0 : tagW)); }, 0);
     var h = Math.max(BADGE, lines.length * LLH + 3);
@@ -132,8 +142,8 @@
     });
     return { rows: rows, lu: lu, lv: y };
   }
-  function linkLabel(words) {  // the words on a line to a dark box
-    var lines = wrap(words, LABEL_MAX - 2 * LPAD, LFS, 400), h = lines.length * LLH + 3;
+  function linkLabel(words, max) {  // the words on a line to a dark box, or where a path can fail
+    var lines = wrap(words, (max || LABEL_MAX) - 2 * LPAD, LFS, 400), h = lines.length * LLH + 3;
     return { rows: [{ link: true, text: lines, x: LPAD, y: 2, h: h, bw: 0 }],
              lu: Math.ceil(widest(lines, LFS, 400) + 2 * LPAD), lv: h + 4 };
   }
@@ -197,10 +207,14 @@
         trySplit(trial);
       });
     }
+    if (opts.dir === 'TB' && best.jogs) {  // words on the left made a line step too short to read: all on the right
+      var right = layoutOnce(g, Object.assign({}, opts, { allRight: true }), split, carry);
+      if (right.jogs < best.jogs && right.crossings <= best.crossings) { best = right; }
+    }
     return best;
   }
   function layoutOnce(g, opts, split, carry) {
-    var LR = opts.dir !== 'TB', numbersOnly = opts.labels === 'numbers';
+    var LR = opts.dir !== 'TB', numbersOnly = opts.labels === 'numbers', WRAP = LR ? LABEL_MAX : LABEL_MAX_TB, LINES = LR ? 3 : LINES_TB;
     var SIDE = LR ? -1 : 1;  // the side paths back into the same stage go round: above left to right, right top to bottom
     var items = dict(), order = [];
     function add(it) { items[it.id] = it; order.push(it); return it; }
@@ -241,7 +255,7 @@
         groups[k].push(e);
       });
       gorder.forEach(function (k) {
-        var list = groups[k], e0 = list[0], f0 = from(e0), lab = sized(numberLabel(list), LR);
+        var list = groups[k], e0 = list[0], f0 = from(e0), lab = sized(numberLabel(list));
         if (f0 === e0.t) { items[f0].rings.push({ e: merged(list), lab: lab }); return; }
         edges.push({ e: merged(list), lab: lab, f: f0, t: e0.t });
       });
@@ -249,17 +263,18 @@
       g.edges.forEach(function (e0) {
         var f0 = from(e0);
         if (!items[f0] || !items[e0.t]) { return; }
-        var lab = sized(wordLabel(e0), LR);
-        if (f0 === e0.t) { items[f0].rings.push({ e: merged([e0]), lab: lab }); return; }
+        // Words beside an arc back into the stage stand clear of the lanes, so they keep the wider, shorter wrap.
+        if (f0 === e0.t) { items[f0].rings.push({ e: merged([e0]), lab: sized(wordLabel(e0)) }); return; }
+        var lab = sized(wordLabel(e0, WRAP, LINES));
         edges.push({ e: merged([e0]), lab: lab, f: f0, t: e0.t });
       });
-      order.forEach(function (it) {  // past two paths back into one stage, they share two arcs, half on each side
-        if (!it.rings || it.rings.length <= 2) { return; }
+      order.forEach(function (it) {  // left to right, past two paths back into one stage, they share two arcs, half on each side
+        if (!LR || !it.rings || it.rings.length <= 2) { return; }
         var half = Math.ceil(it.rings.length / 2);
         it.rings = [it.rings.slice(0, half), it.rings.slice(half)].map(function (part) {
           var all = [];
           part.forEach(function (x) { all = all.concat(x.e.list); });
-          return { e: merged(all), lab: sized(stackLabels(part.map(function (x) { return x.lab; })), LR) };
+          return { e: merged(all), lab: sized(stackLabels(part.map(function (x) { return x.lab; }))) };
         });
       });
     }
@@ -278,7 +293,7 @@
     forder.forEach(function (k) {
       var x = fails[k], ns = x.ns.sort(function (a, b) { return a - b; });
       var words = 'if ' + (ns.length > 1 ? 'path ' + ns.slice(0, -1).join(', ') + ' or ' + ns[ns.length - 1] : 'path ' + ns[0]) + ' fails';
-      edges.push({ e: { n: 0, fail: true, ns: [], failNs: ns, words: words }, lab: sized(linkLabel(words), LR), f: x.f, t: x.t });
+      edges.push({ e: { n: 0, fail: true, ns: [], failNs: ns, words: words }, lab: sized(linkLabel(words, WRAP)), f: x.f, t: x.t });
     });
     // Dark boxes: one per outside part, with a line to each stage its paths leave: in for what starts a path, out for
     // what a path sends. Each line meets the box at a port of its own.
@@ -322,7 +337,7 @@
         add(bboxItem(bx, cid, String(i)));
         copies[at].forEach(function (l) {
           edges.push({ e: { n: 0, link: true, ns: [], words: l.words }, box: String(i), anchor: l.anchor,
-                       lab: numbersOnly ? null : sized(linkLabel(l.words), LR),
+                       lab: numbersOnly ? null : sized(linkLabel(l.words, WRAP)),
                        f: l.f === bid ? cid : l.f, t: l.t === bid ? cid : l.t });
         });
       });
@@ -413,9 +428,11 @@
         if (free) {
           var st = items[other(free)];
           hungOn[st.id] = it; it.hangOn = st; free.hung = true; layer[it.id] = layer[st.id];
-          it.hangGap = Math.max(28, free.lab ? free.lab.lu + 20 : 0);
-          free.lab = free.lab ? sized(linkLabel(free.e.words), !LR) : null;
-          if (free.lab) { free.lab.turn = true; }
+          // Its line runs across the flow: top to bottom its words sit in a gap along it; left to right the line is
+          // upright, so the words sit level beside it, and the column keeps room for them.
+          free.lab = free.lab ? sized(linkLabel(free.e.words)) : null;
+          it.hangGap = Math.max(28, free.lab ? (LR ? free.lab.lv + 12 : free.lab.lu + 20) : 0);
+          if (free.lab && LR) { it.ringHi = LGAP + free.lab.lu + 2; }
           if (LR) { it.rw = Math.max(it.rw, 2 * (it.kindW + 14)); it.w = it.rw; }  // the line comes down clear of the kind word
           mine.forEach(function (ed) { if (!ed.hung) { ed.rev = layer[ed.f] > layer[ed.t]; } });
           return;
@@ -561,7 +578,7 @@
     // Where lines may meet a shape, across the flow, measured from its drawn centre.
     function portRange(itm, side) {
       if (itm.kind === 'state' || itm.kind === 'any') {
-        var near = (itm.rings.length ? 0.35 : 0.7) * itm.R, far = 0.7 * itm.R;
+        var near = (itm.rings.length ? 0.35 : 0.7) * itm.R, far = (itm.ringH2 ? 0.35 : 0.7) * itm.R;
         return SIDE < 0 ? [-near, far] : [-far, near];  // the side the arcs are on keeps clear of other lines
       }
       if (itm.kind === 'bbox') {
@@ -576,26 +593,99 @@
       if (itm.kind === 'bbox') { return LR ? itm.rw / 2 : itm.rh / 2; }
       return 0;
     }
-    // Paths back into the same stage: at most two small arcs on top of the circle, each one word-row high, side by
-    // side. The first arc's words sit beside its top on the far side, the second's on the near side, so the words of
-    // one never sit inside the other, and each block stands on the level of its own arc's top. Each block is turned
-    // so its numbers are at the end nearest its arc, the words running away from it.
-    var RA = 7, RISE = 14, WGAP = 2;  // WGAP: the block's padding (LPAD) is the rest of the room between an arc and its words
+    // Paths back into the same stage: small arcs on the circle.
+    // Left to right, at most two, side by side on top of the circle: the first arc's words sit beside its top on the far
+    // side, the second's on the near side, so the words of one never sit inside the other, and each block stands on the
+    // level of its own arc's top, its numbers at the end nearest its arc and the words running away from it.
+    // Top to bottom, every path has an arc of its own, standing out to the right of the circle (and the left too, when the
+    // right is full), one under another, and its words sit level just past the arc's tip, the number level with the arc.
+    // The arcs keep to the middle of the circle's side, clear of the lines that meet it at the top and bottom.
+    var RA = 7, RISE = 14, RISE_MAX = 19, WGAP = 2;  // WGAP: the block's padding (LPAD) is the rest of the room between an arc and its words
+    // Top to bottom: arcs within 0.85 of the radius from the middle, their blocks 4px apart, and a circle grows by at most
+    // RING_GROW to make room for them; past that, they share two arcs as left to right.
+    var RING_SPAN = 0.85, RING_SEP = 4, RING_GROW = 24;
     function ringGeom(itm) {
       itm.ringH = 0; itm.ringLo = 0; itm.ringHi = 0;
-      var R = itm.R, n = itm.rings.length;
+      var n = itm.rings.length;
       if (!n) { return; }
-      var T = R + RISE;
+      if (!LR) { ringGeomTB(itm); return; }
+      var R = itm.R, T = R + RISE;
       itm.rings.forEach(function (rg, k) {
         var dir = k ? -1 : 1, x = n > 1 ? dir * (RA + 4) : 0, lv = rg.lab.lv, lu = rg.lab.lu;
         var near = x + dir * (RA + WGAP);  // the words' edge nearest the arc
         rg.geo = { x: x, T: T, lv: lv, lu: lu, cu: near + dir * lu / 2, cl: T - 9 + lv / 2 };
-        rg.lab.mirror = LR ? dir < 0 : dir > 0;  // the end of the words nearest the arc carries the number,
-        rg.lab.near = LR ? 'end' : 'start';      // level with the arc's top, not halfway up a tall row
+        rg.lab.mirror = dir < 0;  // the end of the words nearest the arc carries the number,
+        rg.lab.near = 'end';      // level with the arc's top, not halfway up a tall row
         if (dir > 0) { itm.ringHi = Math.max(itm.ringHi, near + lu); } else { itm.ringLo = Math.max(itm.ringLo, -near + lu); }
         itm.ringH = Math.max(itm.ringH, T - 9 + lv + 2 - R);
       });
       itm.ringLo = Math.max(itm.ringLo, RA + 2 + (n > 1 ? RA + 4 : 0));
+    }
+    function ringGeomTB(itm) {
+      // On the right, the side arcs go, while they fit along it; past that, shared between both sides (never the left
+      // where a dark box hangs beside the stage), so the circle grows as little as it can.
+      function stack(list) {
+        var total = list.reduce(function (t, rg) { return t + rg.lab.lv; }, 0) + RING_SEP * Math.max(0, list.length - 1);
+        var top = -total / 2, far = 0;
+        list.forEach(function (rg) { rg.along = top + rg.lab.lv / 2; top += rg.lab.lv + RING_SEP; far = Math.max(far, Math.abs(rg.along) + RA); });
+        return { total: total, far: far };
+      }
+      var right = itm.rings.slice(), left = [], one = stack(right);
+      if (one.far > RING_SPAN * itm.R && itm.rings.length > 1 && !hungOn[itm.id]) {
+        var hr = 0, hl = 0; right = [];
+        itm.rings.forEach(function (rg) {
+          if (hr <= hl) { right.push(rg); hr += rg.lab.lv + RING_SEP; } else { left.push(rg); hl += rg.lab.lv + RING_SEP; }
+        });
+      }
+      var a = stack(right), b = stack(left), R = Math.max(itm.R, Math.max(a.far, b.far) / RING_SPAN);
+      // Where each arc's tip stands: RISE clear of the circle at its outer corner, so an arc off the middle is no taller
+      // than one on it. A block reaching nearer the middle than its arc would meet the circle there, so the tip stands
+      // out further (rising at most RISE_MAX) and the block with it; if even that is not enough, the circle grows.
+      function tips(R) {
+        var all = [];
+        [[right, 1], [left, -1]].forEach(function (sd) {
+          sd[0].forEach(function (rg) {
+            var x = rg.along, out2 = (Math.abs(x) + RA) * (Math.abs(x) + RA), inner = Math.max(0, Math.abs(x) - rg.lab.lv / 2);
+            var edge = Math.sqrt(Math.max(0, R * R - inner * inner)) + 3;
+            var T = Math.max(Math.sqrt((R + RISE) * (R + RISE) - out2), edge - LGAP);
+            all.push({ rg: rg, side: sd[1], T: T, ok: T <= Math.sqrt((R + RISE_MAX) * (R + RISE_MAX) - out2) });
+          });
+        });
+        return all;
+      }
+      var placed = tips(R);
+      for (var tries = 0; tries < 200 && placed.some(function (p) { return !p.ok; }); tries++) { R += 2; placed = tips(R); }
+      itm.ringH2 = 0;
+      if (R - itm.R > RING_GROW && itm.rings.length > 2) { ringSharedTB(itm); return; }
+      var grow = R - itm.R;
+      if (grow > 0) { itm.r += grow; itm.R += grow; itm.w = itm.h = 2 * itm.R; }
+      placed.forEach(function (p) {
+        var rg = p.rg, x = rg.along, lv = rg.lab.lv, lu = rg.lab.lu;
+        rg.geo = { x: x, T: p.T, lv: lv, lu: lu, cu: x, cl: p.T + LGAP + lu / 2, side: p.side };
+        rg.lab.mirror = p.side < 0; rg.lab.near = null;  // on the left the number is at the block's right, next to its arc
+        var reach = p.T + LGAP + lu + 2 - R;
+        if (p.side > 0) { itm.ringH = Math.max(itm.ringH, reach); } else { itm.ringH2 = Math.max(itm.ringH2, reach); }
+      });
+      itm.ringLo = itm.ringHi = Math.max(a.total / 2, b.total / 2, RA + 2);
+    }
+    // So many paths back into one stage that each arc of its own would swell the circle: as left to right, they share
+    // two arcs on its right, their words stacked in one block beside each, one row a path.
+    function ringSharedTB(itm) {
+      var half = Math.ceil(itm.rings.length / 2);
+      itm.rings = [itm.rings.slice(0, half), itm.rings.slice(half)].map(function (part) {
+        var all = [];
+        part.forEach(function (x) { all = all.concat(x.e.list); });
+        return { e: merged(all), lab: sized(stackLabels(part.map(function (x) { return x.lab; }))) };
+      });
+      var R = itm.R, T = R + RISE;
+      itm.rings.forEach(function (rg, k) {
+        var dir = k ? -1 : 1, x = dir * (RA + 4), lv = rg.lab.lv, lu = rg.lab.lu, mid = dir * (2 + lv / 2);
+        rg.geo = { x: x, T: T, lv: lv, lu: lu, cu: mid, cl: T + LGAP + lu / 2 };
+        rg.lab.mirror = false; rg.lab.near = dir > 0 ? 'start' : 'end';  // the first number level with its arc
+        if (dir > 0) { itm.ringHi = Math.max(itm.ringHi, mid + lv / 2); } else { itm.ringLo = Math.max(itm.ringLo, -mid + lv / 2); }
+        itm.ringH = Math.max(itm.ringH, T + LGAP + lu + 2 - R);
+      });
+      itm.ringLo = Math.max(itm.ringLo, 2 * RA + 6); itm.ringHi = Math.max(itm.ringHi, 2 * RA + 6);
     }
     // A marker's words sit on the side the arcs go, centred on it: above it left to right, beside it top to bottom.
     function anyGeom(itm) {
@@ -625,8 +715,13 @@
 
     // 5. Across positions: each item moves towards its neighbours (median), without breaking order or spacing.
     function su(it) { return LR ? it.w : it.h; }
-    function sv(it) { return (LR ? it.h : it.w) + (it.ringH || 0); }
+    function sv(it) { return (LR ? it.h : it.w) + (it.ringH || 0) + (it.ringH2 || 0); }
     function real(x) { return x.kind !== 'dummy' && x.kind !== 'label'; }
+    // How far an item reaches across the flow before (aLo) and after (aHi) its v. Most are centred on it; top to bottom a
+    // word block sits beside its upright line, which runs at its v, so it reaches only past it.
+    function beside(it) { return !LR && it.kind === 'label'; }
+    function aLo(it) { return beside(it) ? (it.left ? LGAP + it.w : 0) : sv(it) / 2; }
+    function aHi(it) { return beside(it) ? (it.left ? 0 : LGAP + it.w) : sv(it) / 2; }
     function gapBetween(a, b) {
       if (a.hangOn === b) { return a.hangGap; }
       if (b.hangOn === a) { return b.hangGap; }
@@ -634,13 +729,21 @@
       if (a.kind === 'dummy' && b.kind === 'dummy') { return 12; }
       return 18;
     }
+    // Top to bottom, the first path's words in a busy rank sit on the left of its line, where nothing else is, so the
+    // lines beside it need not stand a whole block apart.
+    if (!LR && !opts.allRight) {
+      ranks.forEach(function (rk) {
+        var it = rk[0];
+        if (rk.length > 1 && it.kind === 'label' && it.ed.lab.rows.some(function (r) { return r.bw; })) { it.left = true; it.ed.lab.mirror = true; }
+      });
+    }
     ranks.forEach(function (rk) {
       var v = 0;
-      rk.forEach(function (it, i) { if (i) { v += sv(rk[i - 1]) / 2 + gapBetween(rk[i - 1], it) + sv(it) / 2; } it.v = v; });
+      rk.forEach(function (it, i) { if (i) { v += aHi(rk[i - 1]) + gapBetween(rk[i - 1], it) + aLo(it); } it.v = v; });
     });
     function place(rk, want, weight) {  // least-squares fit to `want`, keeping order and minimum gaps (pool adjacent violators)
       var off = [0];
-      for (var i = 1; i < rk.length; i++) { off[i] = off[i - 1] + sv(rk[i - 1]) / 2 + gapBetween(rk[i - 1], rk[i]) + sv(rk[i]) / 2; }
+      for (var i = 1; i < rk.length; i++) { off[i] = off[i - 1] + aHi(rk[i - 1]) + gapBetween(rk[i - 1], rk[i]) + aLo(rk[i]); }
       var blocks = [];
       rk.forEach(function (itm, k) {
         blocks.push({ val: want[k] - off[k], w: weight[k], n: 1 });
@@ -702,7 +805,7 @@
 
     // 6. Ports: where each line leaves and meets a shape, spread across it in the order of the other end. The start
     // arrow takes a port of its own on the way in.
-    function boxV(it) { return it.v - SIDE * (it.ringH || 0) / 2; }  // centre of the drawn shape, beside its arcs
+    function boxV(it) { return it.v - SIDE * ((it.ringH || 0) - (it.ringH2 || 0)) / 2; }  // centre of the drawn shape, beside its arcs
     var segsByGap = [], segOf = dict();
     chains.forEach(function (ch, ci) {
       for (var i = 0; i + 1 < ch.length; i++) {
@@ -795,8 +898,8 @@
     function tight(a, b) { return a.kind === 'dummy' && b.kind === 'dummy' ? (loose ? 7 : 8) : real(a) && real(b) ? gapBetween(a, b) : 10; }
     function pointFree(b, v) {
       var rk = ranks[b.rank], i = rk.indexOf(b), p = rk[i - 1], q = rk[i + 1];
-      if (p && v - p.v < sv(p) / 2 + tight(p, b) + sv(b) / 2 - 0.01) { return false; }
-      if (q && q.v - v < sv(q) / 2 + tight(b, q) + sv(b) / 2 - 0.01) { return false; }
+      if (p && v - p.v < aHi(p) + tight(p, b) + aLo(b) - 0.01) { return false; }
+      if (q && q.v - v < aHi(b) + tight(b, q) + aLo(q) - 0.01) { return false; }
       return true;
     }
     function okStep(d) { return d <= 0.5 || d >= JOG; }
@@ -955,7 +1058,7 @@
       u += lo + hi + gapSize[r3];
     }
     var minV = Infinity, maxV = -Infinity;
-    ranks.forEach(function (rk) { rk.forEach(function (itm) { minV = Math.min(minV, itm.v - sv(itm) / 2); maxV = Math.max(maxV, itm.v + sv(itm) / 2); }); });
+    ranks.forEach(function (rk) { rk.forEach(function (itm) { minV = Math.min(minV, itm.v - aLo(itm)); maxV = Math.max(maxV, itm.v + aHi(itm)); }); });
     var M = 16;
     function P(uu, vv) { return LR ? [uu + M, vv - minV + M] : [vv - minV + M, uu + M]; }
     // Points of each line, along u then v; a line through words keeps the gap they sit in.
@@ -973,23 +1076,25 @@
           pts.push(P(lane, va)); pts.push(P(lane, vb));
         }
         pts.push(P(ub, vb));
-        if (b.kind === 'label') { pts.push(P(b.u + su(b) / 2, vb)); gap = [pts[pts.length - 2], pts[pts.length - 1]]; }
+        if (b.kind === 'label' && LR) { pts.push(P(b.u + su(b) / 2, vb)); gap = [pts[pts.length - 2], pts[pts.length - 1]]; }
       }
       var owner = edges.filter(function (e) { return e.chain === ch; })[0];
       if (owner.rev) { pts.reverse(); if (gap) { gap = [gap[1], gap[0]]; } }
       owner.pts = pts; owner.gap = gap;
       var lbl = ch.filter(function (x) { return x.kind === 'label'; })[0];
-      if (lbl) { var c = P(lbl.u, lbl.v); owner.labelAt = { x: c[0], y: c[1] }; }
+      if (lbl) { var c = P(lbl.u, beside(lbl) ? lbl.v + (lbl.left ? -1 : 1) * (LGAP + lbl.w / 2) : lbl.v); owner.labelAt = { x: c[0], y: c[1] }; }
     });
-    // A hung box's line: straight across from the circle to the box, its words in a gap along it.
+    // A hung box's line: straight across the flow from the circle to the box. Top to bottom it is level and its words
+    // sit in a gap along it; left to right it is upright and its words sit level just beside it.
     edges.forEach(function (ed) {
       if (!ed.hung) { return; }
       var s = items[ed.f], b = items[ed.t], d = SIDE < 0 ? 1 : -1;
       var v1 = boxV(s) + d * s.R, v2 = boxV(b) - d * (LR ? b.rh / 2 : b.rw / 2);
       ed.pts = [P(s.u, v1), P(s.u, v2)]; ed.gap = null;
       if (ed.lab) {
-        var vm = (v1 + v2) / 2, hl = ed.lab.lu / 2, cm = P(s.u, vm);
-        ed.gap = [P(s.u, vm - d * hl), P(s.u, vm + d * hl)]; ed.labelAt = { x: cm[0], y: cm[1] };
+        var vm = (v1 + v2) / 2, hl = ed.lab.lu / 2, cm = P(LR ? s.u + LGAP + ed.lab.lu / 2 : s.u, vm);
+        if (!LR) { ed.gap = [P(s.u, vm - d * hl), P(s.u, vm + d * hl)]; }
+        ed.labelAt = { x: cm[0], y: cm[1] };
       }
     });
     var boxes = order.map(function (itm) {
@@ -997,7 +1102,7 @@
       function fl(x) { return Math.sqrt(Math.max(0, R * R - x * x)); }
       (itm.rings || []).forEach(function (rg) {  // the arc of a path back into this stage, and where its words sit
         var q = rg.geo;
-        function Q(du, level) { return P(cu + du, cv + SIDE * level); }
+        function Q(du, level) { return P(cu + du, cv + SIDE * (q.side || 1) * level); }
         rg.pts = [Q(q.x - RA, fl(q.x - RA)), Q(q.x - RA, q.T), Q(q.x + RA, q.T), Q(q.x + RA, fl(q.x + RA))];
         rg.gap = null;
         var at = Q(q.cu, q.cl); rg.at = { x: at[0], y: at[1] };
@@ -1023,7 +1128,17 @@
     });
     order.forEach(function (itm) { if (itm.kind === 'bbox') { nBox++; kinds[itm.idx] = true; } });
     return { boxes: boxes, edges: edges, w: Math.ceil(W), h: Math.ceil(H), crossings: crossCount(drawn), dir: LR ? 'LR' : 'TB',
-             dotted: Math.round(dotted), copies: nBox - Object.keys(kinds).length };
+             dotted: Math.round(dotted), copies: nBox - Object.keys(kinds).length, jogs: jogCount(drawn) };
+  }
+  function jogCount(drawn) {  // steps across a line too short to read as a turn
+    var n = 0;
+    drawn.forEach(function (pts) {
+      for (var i = 0; i + 1 < pts.length; i++) {
+        var d = Math.abs(pts[i][0] - pts[i + 1][0]) + Math.abs(pts[i][1] - pts[i + 1][1]);
+        if (i > 0 && i + 2 < pts.length && d > 0.5 && d < 14) { n++; }
+      }
+    });
+    return n;
   }
 
   /* ---------- drawing ---------- */
@@ -1075,8 +1190,68 @@
     t.textContent = s; return t;
   }
 
+  // Where a top-to-bottom drawing wider than the screen opens, across: the stretch, as wide as the screen shows at
+  // `scale`, that holds the start whole and as many whole word blocks (then shapes) as it can among what the opening
+  // view shows from the top. Gives the drawing's x at the screen's left edge.
+  function openingLeft(lay, viewW, viewH, scale) {
+    var band = viewH / scale, wide = viewW / scale, pad = 8 / scale, words = [], shapes = [], must = null;
+    function inBand(r) { return r.y < band && r.y + r.h > 0; }
+    function block(at, lab) { if (at && lab) { var r = { x: at.x - lab.w / 2, y: at.y - lab.h / 2, w: lab.w, h: lab.h }; if (inBand(r)) { words.push(r); } } }
+    lay.edges.forEach(function (ed) { block(ed.labelAt, ed.lab); });
+    lay.boxes.forEach(function (b) {
+      var it = b.it, r = { x: b.cx - it.w / 2, y: b.cy - it.h / 2, w: it.w, h: it.h };
+      (it.rings || []).forEach(function (rg) { block(rg.at, rg.lab); });
+      if (it.kind === 'any' && it.capAt) { block(it.capAt, { w: it.capW, h: it.capH }); }
+      if (it.kind === 'startdot') {  // the start: its dot and the stage it leads into
+        var to = lay.edges.filter(function (ed) { return ed.f === it.id; })[0], st = to && lay.boxes.filter(function (x) { return x.it.id === to.t; })[0];
+        if (st) { var sr = { x: st.cx - st.it.w / 2, y: st.cy - st.it.h / 2, w: st.it.w, h: st.it.h }; if (!must || sr.y < must.y) { must = sr; } }
+      }
+      if (inBand(r)) { shapes.push(r); }
+    });
+    var hi = Math.max(0, lay.w - wide), cands = [0, hi];
+    words.concat(shapes).forEach(function (r) { cands.push(r.x - pad, r.x + r.w + pad - wide); });
+    if (must) { cands.push(must.x + must.w / 2 - wide / 2); }
+    var best = null;
+    cands.forEach(function (a) {
+      a = Math.max(0, Math.min(hi, a));
+      if (must && must.w <= wide && (must.x < a || must.x + must.w > a + wide)) { return; }
+      function whole(r) { return r.x >= a - 0.5 && r.x + r.w <= a + wide + 0.5 ? 1 : 0; }
+      var score = words.reduce(function (t, r) { return t + whole(r); }, 0) + 0.5 * shapes.reduce(function (t, r) { return t + whole(r); }, 0);
+      var off = must ? Math.abs(a + wide / 2 - (must.x + must.w / 2)) : a;
+      if (!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && off < best.off)) { best = { a: a, score: score, off: off }; }
+    });
+    return best ? best.a : 0;
+  }
+
+  // Where the view goes so a flow's step is in it, never changing the zoom. `r` is the step's box in the drawing's
+  // own units, `start` the point it starts from; `room` is the part of the view nothing covers ({ l, t, r, b } in px).
+  // A step already in the room, KEEP px clear of its edges, leaves the view where it is. Otherwise the smallest move
+  // that brings it in; a step larger than the room brings in the side it starts from. Gives { tx, ty }.
+  var KEEP = 40;
+  function panInto(r, start, room, scale, tx, ty) {
+    function axis(lo, hi, s0, a, b, t) {  // lo..hi: the step on screen; a..b: where it may sit
+      var m = Math.min(KEEP, Math.max(0, (b - a) / 6)), A = a + m, B = b - m;
+      if (lo >= A && hi <= B) { return t; }
+      if (hi - lo <= B - A) { return lo < A ? t + (A - lo) : t - (hi - B); }
+      if (s0 >= A && s0 <= B) { return t; }  // larger than the room, and where it starts is already in view
+      return s0 - lo <= hi - s0 ? t + (A - lo) : t - (hi - B);  // its starting side, as much of it as fits
+    }
+    var x0 = r.x * scale + tx, y0 = r.y * scale + ty, sp = start || { x: r.x, y: r.y };
+    return { tx: axis(x0, x0 + r.w * scale, sp.x * scale + tx, room.l, room.r, tx),
+             ty: axis(y0, y0 + r.h * scale, sp.y * scale + ty, room.t, room.b, ty) };
+  }
+
+  // The largest scale that shows a layout whole in a view, never past actual size.
+  function fitScale(l, port) { return Math.min(port.w / l.w, port.h / l.h, 1); }
+  // Which way round a drawing opens, from the scale each way fits at: the larger; on a tie, left to right on a wide
+  // screen and top to bottom on a phone (taller than it is wide).
+  function openingDir(lrScale, tbScale, onPhone) {
+    if (Math.abs(lrScale - tbScale) < 1e-6) { return onPhone ? 'TB' : 'LR'; }
+    return tbScale > lrScale ? 'TB' : 'LR';
+  }
+
   function draw(g, lay, opts) {
-    var uid = opts.uid, LR = lay.dir !== 'TB';
+    var uid = opts.uid;
     var onPath = opts.path ? new Set(opts.path) : null;
     var svg = el('svg', { 'class': 'sm smv-svg', viewBox: '0 0 ' + lay.w + ' ' + lay.h, width: lay.w, height: lay.h,
                           role: 'group', 'aria-label': 'Drawing of ' + g.title + ': ' + g.states.length + ' stages and ' + g.edges.length + ' paths' });
@@ -1110,10 +1285,9 @@
       el('path', { d: gapPath(pts, gap, 7), fill: 'none', stroke: st.colour, 'stroke-width': st.width,
                    'stroke-dasharray': dashed ? '5 4' : null, 'marker-end': arrow(st.colour), 'stroke-linejoin': 'round' }, grp);
     }
-    // Words sit along their line: level left to right; turned to read upwards top to bottom.
-    function labelGroup(layer, lab, at, attrs) {  // words on a line that runs across the flow are turned the other way
-      var tr = (LR ? !lab.turn : !!lab.turn) ? 'translate(' + (at.x - lab.lu / 2).toFixed(1) + ' ' + (at.y - lab.lv / 2).toFixed(1) + ')'
-                  : 'translate(' + at.x.toFixed(1) + ' ' + at.y.toFixed(1) + ') rotate(-90) translate(' + (-lab.lu / 2).toFixed(1) + ' ' + (-lab.lv / 2).toFixed(1) + ')';
+    // Words always read level, whichever way the drawing runs: a block is only ever moved into place, never turned.
+    function labelGroup(layer, lab, at, attrs) {
+      var tr = 'translate(' + (at.x - lab.lu / 2).toFixed(1) + ' ' + (at.y - lab.lv / 2).toFixed(1) + ')';
       return el('g', Object.assign({ transform: tr }, attrs), layer);
     }
     function drawLabel(layer, lab, e, at) {
@@ -1221,17 +1395,18 @@
       }
       if (it.kind !== 'state') { return; }
       var quiet = onPath && !opts.pathStates.has(it.id);
-      var fill = it.sev ? C.sev[it.sev] : C.state, txt = C.stateText;
-      if (quiet) { fill = C.quietFill; txt = C.quietStateText; }
+      // A plain stage is pale with a dark outline and dark words; a problem fills it with its colour, the words white.
+      var fill = it.sev ? C.sev[it.sev] : C.state, txt = it.sev ? '#FFFFFF' : C.stateText, edge = it.sev ? C.sev[it.sev] : C.stateLine;
+      if (quiet) { fill = C.quietFill; txt = C.quietStateText; edge = C.quiet; }
       var extra = (it.end ? ', an end: no way out' : '') + (it.sev ? ', open problem: ' + it.sev : '');
       var grp = el('g', { 'class': 'node', 'data-state': it.id, 'data-name': it.name, tabindex: 0, role: 'button', 'aria-label': it.name + extra }, boxLayer);
       el('title', {}, grp).textContent = it.name + (it.end ? ' (an end: no way out)' : '') + (it.sev ? ' (open problem: ' + it.sev + ')' : '');
       el('circle', { 'class': 'hl-ring', cx: b.cx, cy: b.cy, r: (it.R + 3).toFixed(1), fill: 'none', stroke: 'none' }, grp);
-      el('circle', { 'class': 'body', cx: b.cx, cy: b.cy, r: it.r.toFixed(1), fill: fill, stroke: quiet ? C.quiet : null }, grp);
+      el('circle', { 'class': 'body', cx: b.cx, cy: b.cy, r: it.r.toFixed(1), fill: fill, stroke: edge, 'stroke-width': quiet ? 1 : 2 }, grp);
       var rr = it.r;
       if (it.end) {  // a stage with no way out: a second ring
         rr += RING_GAP;
-        el('circle', { 'class': 'end-ring', cx: b.cx, cy: b.cy, r: rr.toFixed(1), fill: 'none', stroke: quiet ? C.quiet : fill, 'stroke-width': 1.5 }, grp);
+        el('circle', { 'class': 'end-ring', cx: b.cx, cy: b.cy, r: rr.toFixed(1), fill: 'none', stroke: edge, 'stroke-width': 1.5 }, grp);
       }
       if (it.sev) {  // a problem: an outer ring as well as the colour, and the word in its name for a screen reader
         rr += RING_GAP;
@@ -1301,7 +1476,8 @@
     });
     return s;
   }
-  // A control: an icon, with its name as aria-label and tooltip, and short words beside it when labels are shown.
+  // A control: an icon, with its name as aria-label and as its quick tooltip (data-tip, shown by the page's one shared
+  // tooltip, never the browser's slow title), and short words beside it when labels are shown.
   // `words` is the full name and starts with the short `label`, so what is seen is also what is heard.
   function control(label, words, name, fn) {
     var b = document.createElement('button');
@@ -1313,11 +1489,79 @@
     return b;
   }
   function setControl(b, label, words, name) {
-    b.title = words; b.setAttribute('aria-label', words);
+    b.setAttribute('data-tip', words); b.setAttribute('aria-label', words);
     b.querySelector('.smv-lbl').textContent = label;
     if (name && b.getAttribute('data-icon') !== name) {
       b.replaceChild(icon(name), b.querySelector('.smv-ico')); b.setAttribute('data-icon', name);
     }
+    if (tipOn === b) { tipShow(b); }  // renamed while its tooltip shows (Play to Pause, say): the tooltip follows
+  }
+  /* ---------- the quick tooltip: one for the whole page ----------
+     It shows a control's name TIP_MS after the pointer comes to rest on it, and at once when the keyboard brings focus
+     to it; it goes on leaving, blur, Escape, scrolling or a press. Never for a finger. Below the control, or above it
+     near the foot of the screen, always inside the screen and never over the control. In full screen it lives inside
+     the full-screen element, or it would not show. It repeats the control's aria-label, so it is hidden from screen
+     readers: the name is heard once. */
+  var TIP_MS = 250, TIP_GAP = 6, tipEl = null, tipOn = null, tipWant = null, tipTimer = null;
+  function tipNode() {
+    if (!tipEl) {
+      tipEl = document.createElement('div'); tipEl.className = 'smv-tip'; tipEl.id = 'smv-tip';
+      tipEl.setAttribute('role', 'tooltip'); tipEl.setAttribute('aria-hidden', 'true'); tipEl.hidden = true;
+    }
+    var home = document.fullscreenElement || document.body;  // inside full screen, or it is not seen
+    if (tipEl.parentNode !== home) { home.appendChild(tipEl); }
+    return tipEl;
+  }
+  function tipPlace(b) {
+    var r = b.getBoundingClientRect(), t = tipEl, vw = document.documentElement.clientWidth || window.innerWidth;
+    var vh = document.documentElement.clientHeight || window.innerHeight, w = t.offsetWidth, h = t.offsetHeight;
+    var below = r.bottom + TIP_GAP, above = r.top - TIP_GAP - h;
+    // below it, unless that runs off the foot of the screen and there is more room above (a phone's toolbar, say)
+    var top = below + h <= vh - 4 || vh - r.bottom >= r.top ? below : above;
+    var left = Math.max(4, Math.min(vw - w - 4, r.left + r.width / 2 - w / 2));
+    t.style.left = Math.round(left) + 'px'; t.style.top = Math.round(top) + 'px';
+  }
+  function tipShow(b) {
+    clearTimeout(tipTimer); tipTimer = null; tipWant = null;
+    var words = b && b.getAttribute('data-tip');
+    if (!words || !document.body.contains(b)) { tipHide(); return; }
+    var t = tipNode();
+    t.textContent = words; t.hidden = false; tipOn = b;
+    tipPlace(b);
+  }
+  function tipHide() {
+    clearTimeout(tipTimer); tipTimer = null; tipOn = null; tipWant = null;
+    if (tipEl) { tipEl.hidden = true; }
+  }
+  function tipTarget(e) { return e.target && e.target.closest ? e.target.closest('[data-tip]') : null; }
+  function tipKeyed(b) { try { return b.matches(':focus-visible'); } catch (err) { return false; } }
+  function installTips() {
+    document.addEventListener('pointerover', function (e) {
+      var b = tipTarget(e);
+      if (e.pointerType === 'touch') { tipHide(); return; }  // a finger has no hover: no tooltip
+      if (!b) { return; }
+      if (b === tipOn || b === tipWant) { return; }  // still on the same control (its icon, say)
+      tipHide(); tipWant = b;
+      tipTimer = setTimeout(function () { tipShow(b); }, TIP_MS);
+    });
+    document.addEventListener('pointerout', function (e) {
+      var b = tipTarget(e);
+      if (b && !(e.relatedTarget && b.contains(e.relatedTarget))) { tipHide(); }
+    });
+    document.addEventListener('focusin', function (e) { var b = tipTarget(e); if (b && tipKeyed(b)) { tipShow(b); } else { tipHide(); } });
+    document.addEventListener('focusout', tipHide);
+    document.addEventListener('pointerdown', tipHide, true);
+    document.addEventListener('click', function (e) {
+      tipHide();
+      // A press by Enter or Space (a click with no pointer count) leaves the keyboard on the control: once its own
+      // handler has run, which may have renamed it, the tooltip comes back with its present name.
+      var b = tipTarget(e);
+      if (e.detail === 0 && b) {
+        setTimeout(function () { if (document.activeElement === b && tipKeyed(b)) { tipShow(b); } }, 0);
+      }
+    }, true);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' || e.key === 'Esc') { tipHide(); } }, true);
+    window.addEventListener('scroll', tipHide, true);
   }
   function settle(p) { if (p && p.then) { p.then(null, function () {}); } }  // a refused promise is not an error to show
 
@@ -1360,6 +1604,7 @@
     if (g.path) {
       g.edges.forEach(function (e) { if (g.path.indexOf(e.n) >= 0) { opts.pathStates.add(e.f); opts.pathStates.add(e.t); } });
     }
+    var READABLE = 0.85;  // never open smaller than this: text stays readable, and the map shows the rest
     var focusOn = null, scale = 1, tx = 0, ty = 0, lay = null, svg = null;
     var laidOut = false, touched = false, printing = false, lastW = 0, lastH = 0;
     var wrapEl = document.createElement('div'); wrapEl.className = 'smv';
@@ -1431,7 +1676,7 @@
       if (wrapEl.classList.contains('smv-full')) { fullByClass(); return; }
       var asked = null;
       try { asked = wrapEl.requestFullscreen ? wrapEl.requestFullscreen() : null; } catch (err) { asked = null; }
-      if (asked && asked.then) { asked.then(function () { setTimeout(fit, 60); }, fullByClass); }  // refused (an iframe, say): fill the page instead
+      if (asked && asked.then) { asked.then(function () { setTimeout(function () { fit(); }, 60); }, fullByClass); }  // refused (an iframe, say): fill the page instead
       else if (!asked) { fullByClass(); }
     }));
     add('copy', control('Copy', 'Copy the whole drawing as a picture', 'copy', copyDrawing));
@@ -1522,7 +1767,7 @@
         if (!g.hidden) { document.body.classList.add('ctx-open'); }
       }
     }
-    function fullByClass() { if (!wrapEl.classList.toggle('smv-full')) { guestsHome(); } setFullBtn(); setTimeout(fit, 60); }
+    function fullByClass() { if (!wrapEl.classList.toggle('smv-full')) { guestsHome(); } setFullBtn(); setTimeout(function () { fit(); }, 60); }
     function isFull() { return document.fullscreenElement === wrapEl || wrapEl.classList.contains('smv-full'); }
     function setFullBtn() {
       if (isFull()) { setControl(fullBtn, 'Leave full screen', 'Leave full screen', 'unfull'); }
@@ -1530,7 +1775,7 @@
     }
     function leaveFull() {
       if (document.fullscreenElement === wrapEl && document.exitFullscreen) { settle(document.exitFullscreen()); }
-      if (wrapEl.classList.contains('smv-full')) { wrapEl.classList.remove('smv-full'); guestsHome(); setFullBtn(); setTimeout(fit, 60); }
+      if (wrapEl.classList.contains('smv-full')) { wrapEl.classList.remove('smv-full'); guestsHome(); setFullBtn(); setTimeout(function () { fit(); }, 60); }
     }
     this.isFull = isFull;
     this.wrap = wrapEl;
@@ -1587,10 +1832,17 @@
                start: g.start.filter(function (s) { return keep.has(s); }), boxes: g.boxes || [],
                fails: (g.fails || []).filter(function (x) { return (keep.has(x.f) || x.f === '*') && keep.has(x.t); }) };
     }
-    function scaleFor(l) {
-      var w = host.clientWidth || 700, h = Math.max(220, Math.min(window.innerHeight * 0.72, 760));
-      return Math.min(w / l.w, h / l.h, 1);
+    // The view a layout would open in: as wide as the drawing's stage (less the map's rail, when the drawing would
+    // need the map and the map is not folded away), as tall as sizePort would make it. Full screen: the view as it is.
+    function portFor(l) {
+      var w = stage.clientWidth || Math.max(0, (host.clientWidth || 700) - 2), h;
+      if (isFull() && view.clientHeight) { h = view.clientHeight; } else { h = portHeight(l, w); }
+      if (Math.min(w / l.w, h / l.h, 1) < READABLE && miniState() !== 'min') {
+        w -= Math.min(getPrefs().miniW, w * (phone() ? 0.35 : 0.45)) + 21;  // the rail: the map, its padding and border
+      }
+      return { w: Math.max(1, w), h: Math.max(1, h) };
     }
+    function pickDir(lr, tb) { return openingDir(fitScale(lr, portFor(lr)), fitScale(tb, portFor(tb)), phone()); }
     // Highlights (a flow, an explained path) live on the drawing's elements; a rebuild carries them across.
     var HL = ['hl-done', 'hl-now', 'hl-problem'];
     var HL_KINDS = [['node', 'data-state'], ['edge', 'data-n'], ['edge-row', 'data-n'], ['smv-label', 'data-ns']];
@@ -1617,8 +1869,7 @@
       var sub = subGraph();
       if (opts.dir === 'auto') {  // whichever way round shows the drawing larger on this screen
         var lr = layout(sub, { dir: 'LR', labels: opts.labels }), tb = layout(sub, { dir: 'TB', labels: opts.labels });
-        // A phone is taller than it is wide: there, top to bottom wins whenever it is no smaller.
-        opts.dir = (phone() ? scaleFor(tb) >= scaleFor(lr) : scaleFor(tb) > scaleFor(lr) * 1.15 && scaleFor(tb) >= READABLE) ? 'TB' : 'LR';
+        opts.dir = pickDir(lr, tb);
         setDirBtn();
       }
       var made = layout(sub, opts), fresh = draw(sub, made, opts), marked = saveHL();
@@ -1647,35 +1898,37 @@
       svg.querySelector('.smv-view').setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ') scale(' + scale.toFixed(4) + ')');
       updateMini();
     }
-    var READABLE = 0.85;  // never open smaller than this: text stays readable, and the map shows the rest
-    function sizePort() {  // the port is as tall as the drawing needs at a readable size, up to most of the screen
+    function portHeight(l, w) {  // as tall as the drawing needs at a readable size, up to most of the screen
       // On a phone, a flow's step bar sits under the drawing: the two together must fit the screen, so its buttons stay in reach.
       var under = phone() && flowBar && wrapEl.classList.contains('smv-flowing') ? flowBar.offsetHeight + status.offsetHeight : 0;
       var avail = phone() ? Math.max(200, window.innerHeight * 0.82 - under) : Math.max(240, Math.min(window.innerHeight * 0.75, 800));
-      var s = Math.max(Math.min(1, (host.clientWidth || 600) / lay.w), Math.min(1, READABLE));
-      var h = Math.min(avail, Math.max(phone() ? Math.min(window.innerHeight * 0.55, avail) : 140, lay.h * s + 16));  // a phone gives the drawing most of the screen
-      if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = h + 'px'; }
+      var s = Math.max(Math.min(1, (w || host.clientWidth || 600) / l.w), Math.min(1, READABLE));
+      return Math.min(avail, Math.max(phone() ? Math.min(window.innerHeight * 0.55, avail) : 140, l.h * s + 16));  // a phone gives the drawing most of the screen
+    }
+    function sizePort() {
+      if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(lay, stage.clientWidth) + 'px'; }
     }
     function opening() {  // the whole drawing if it fits readably; else readable, from the start, with the map
       if (!shown()) { return; }
       touched = false; sizePort();
       var p = portSize();
       if (!p.w || !p.h) { return; }
-      var f = Math.min(p.w / lay.w, p.h / lay.h, 1);
-      if (f >= READABLE) { fit(); return; }
+      var f = fitScale(lay, p);
+      if (f >= READABLE) { fit(1); return; }  // the largest that shows it whole, never past actual size
       scale = READABLE;
       var st = svg.querySelector('.smv-start') || svg.querySelector('g.node circle.body');
-      var sx = st ? +st.getAttribute('cx') : 0, sy = st ? +st.getAttribute('cy') : 0;
-      tx = opts.dir === 'TB' ? p.w / 2 - sx * scale : 12;
+      var sy = st ? +st.getAttribute('cy') : 0;
+      // Top to bottom, across: the stretch that keeps the start and the most word blocks whole, not cut at the edges.
+      tx = opts.dir === 'TB' ? -openingLeft(lay, p.w, p.h - 12, scale) * scale : 12;
       ty = opts.dir === 'TB' ? 12 : p.h / 2 - sy * scale;
       apply();
     }
-    function fit() {
+    function fit(most) {  // the whole drawing in view; the Fit control may enlarge a small one a little, the opening never
       if (!shown()) { return; }
       touched = false; sizePort();
       var p = portSize();
       if (!p.w || !p.h) { return; }
-      var s = Math.min(p.w / lay.w, p.h / lay.h, 1.25);
+      var s = Math.min(p.w / lay.w, p.h / lay.h, typeof most === 'number' ? most : 1.25);
       scale = s; tx = (p.w - lay.w * s) / 2; ty = (p.h - lay.h * s) / 2; apply();
     }
     function setScale(s, centre, at) {
@@ -1693,7 +1946,8 @@
     function resized() {
       var p = portSize();
       if (!p.w || !p.h || (p.w === lastW && p.h === lastH && laidOut)) { return; }
-      if (!laidOut || !touched) { opening(); } else { apply(); }
+      // While a flow plays here, the view keeps its zoom and place whatever changes size around it.
+      if (!laidOut || (!touched && !wrapEl.classList.contains('smv-flowing'))) { opening(); } else { apply(); }
     }
 
     /* the map: docked in the top right corner of the view when the drawing is bigger than the view, only as tall as
@@ -1817,13 +2071,57 @@
       for (var i = 0; i < all.length; i++) { if (all[i].getAttribute('data-state') === id) { return all[i]; } }
       return null;
     }
-    function stepCentre(step) {  // in the drawing's own units
-      if (!svg || !step) { return null; }
-      var t = step.n ? svg.querySelector('g.edge[data-n="' + (+step.n) + '"]') || svg.querySelector('g.edge[data-ns~="' + (+step.n) + '"]') : null;
+    // The step's parts: its line and its words, or its stage for the problem step (or a step that is only a stage).
+    function stepParts(step) {
+      if (!svg || !step) { return []; }
+      var n = step.n ? +step.n : 0, out = [];
+      var end = step.end && step.state ? nodeFor(step.state) : null;
+      if (end) { return [end]; }  // the closing step is about the stage the flow finishes in, not the path into it
+      if (n && !step.problem) {
+        svg.querySelectorAll('g.edge[data-n="' + n + '"],g.edge[data-ns~="' + n + '"],g.smv-label[data-ns~="' + n + '"]').forEach(function (x) { out.push(x); });
+      }
       var nd = step.state ? nodeFor(step.state) : null;
-      if (!t || step.problem) { t = nd || t; }  // the problem step centres on its stage
-      if (!t || !t.getBBox) { return null; }
-      try { var b = t.getBBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; } catch (err) { return null; }
+      if (!out.length && nd) { out.push(nd); }
+      if (!out.length && n) { svg.querySelectorAll('g.edge[data-ns~="' + n + '"]').forEach(function (x) { out.push(x); }); }
+      return out;
+    }
+    // Where the step is, in the drawing's own units (whatever the view's zoom), and the point its line starts from.
+    function stepBox(step) {
+      var parts = stepParts(step), box = null, start = null;
+      parts.forEach(function (x) {
+        var b = null;
+        try { b = x.getBBox && x.getBBox(); } catch (err) { b = null; }
+        if (!b || (!b.width && !b.height)) { return; }
+        // a word block is moved into place by its own translate, which its box leaves out
+        var m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(x.getAttribute('transform') || ''), dx = m ? +m[1] : 0, dy = m ? +m[2] : 0;
+        var r = { x: b.x + dx, y: b.y + dy, x2: b.x + dx + b.width, y2: b.y + dy + b.height };
+        box = box ? { x: Math.min(box.x, r.x), y: Math.min(box.y, r.y), x2: Math.max(box.x2, r.x2), y2: Math.max(box.y2, r.y2) } : r;
+        var ln = !start && x.classList.contains('edge') && x.querySelector('path:not(.hit)');
+        if (ln && ln.getPointAtLength) { try { var q = ln.getPointAtLength(0); start = { x: q.x, y: q.y }; } catch (err) { /* the box will do */ } }
+      });
+      return box ? { x: box.x, y: box.y, w: box.x2 - box.x, h: box.y2 - box.y, start: start } : null;
+    }
+    function stepCentre(step) {  // in the drawing's own units
+      var b = stepBox(step);
+      return b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : null;
+    }
+    // The part of the view nothing covers: the step bar, an explanation open in the view, a phone's open toolbar.
+    function freeRoom() {
+      var p = portSize(), vr = view.getBoundingClientRect(), room = { l: 0, t: 0, r: p.w, b: p.h };
+      var over = [flowBar, wrapEl.querySelector('.ctx.ctx-in-view'), wrapEl.classList.contains('smv-bar-open') ? bar : null];
+      over.forEach(function (o) {
+        if (!o || o.hidden || !o.getBoundingClientRect) { return; }
+        var r = o.getBoundingClientRect(), l = r.left - vr.left, t = r.top - vr.top, rr = r.right - vr.left, bb = r.bottom - vr.top;
+        if (!r.width || !r.height || rr <= room.l || l >= room.r || bb <= room.t || t >= room.b) { return; }
+        // give up whichever side loses the least of the view
+        var cuts = [['r', (room.r - Math.max(room.l, l)) * (room.b - room.t), Math.max(room.l, l)],
+                    ['l', (Math.min(room.r, rr) - room.l) * (room.b - room.t), Math.min(room.r, rr)],
+                    ['b', (room.b - Math.max(room.t, t)) * (room.r - room.l), Math.max(room.t, t)],
+                    ['t', (Math.min(room.b, bb) - room.t) * (room.r - room.l), Math.min(room.b, bb)]];
+        cuts.sort(function (a, b) { return a[1] - b[1]; });
+        room[cuts[0][0]] = cuts[0][2];
+      });
+      return room;
     }
     function markMini(c, problem) { stepMark = c ? { x: c.x, y: c.y, problem: !!problem } : null; drawMiniMark(); }
     function drawMiniMark() {
@@ -1836,10 +2134,14 @@
       el('circle', { cx: stepMark.x, cy: stepMark.y, r: r, fill: 'none', stroke: col, 'stroke-width': r / 3 }, gm);
       el('circle', { cx: stepMark.x, cy: stepMark.y, r: r / 3, fill: col }, gm);
     }
-    function glide(c, instant) {  // move the view so the step is in the middle; smoothly, unless motion is to be kept down
+    // A flow keeps the reader's view: it never zooms, and moves only when the step is not wholly in view, by the
+    // least that brings it in; smoothly, unless motion is to be kept down.
+    function glide(box, instant) {
       var p = portSize();
-      if (!p.w || !p.h || (lay.w * scale <= p.w + 4 && lay.h * scale <= p.h + 4)) { return; }  // all in view: nothing needs to move
-      var x1 = p.w / 2 - c.x * scale, y1 = p.h / 2 - c.y * scale, my = ++glideId;
+      if (!p.w || !p.h || !box) { return; }
+      var to = panInto(box, box.start, freeRoom(), scale, tx, ty);
+      if (Math.abs(to.tx - tx) < 0.5 && Math.abs(to.ty - ty) < 0.5) { return; }  // already in view: nothing moves
+      var x1 = to.tx, y1 = to.ty, my = ++glideId;
       touched = true;
       if (instant) { tx = x1; ty = y1; apply(); return; }
       var x0 = tx, y0 = ty, t0 = null, D = 450;
@@ -1854,11 +2156,12 @@
     }
     this.toStep = function (step, instant) {
       curStep = step;
-      var c = stepCentre(step);
-      markMini(c, step.problem);
-      if (c) { glide(c, instant); }
+      var box = stepBox(step);
+      markMini(box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : null, step.problem);
+      if (box) { glide(box, instant); }
     };
     this.takeFlowBar = function (b) {
+      if (laidOut) { touched = true; }  // from here the reader's view is kept: nothing refits it while the flow plays
       if (b.parentNode !== wrapEl || b.nextSibling !== status) { wrapEl.insertBefore(b, status); }
       wrapEl.classList.add('smv-flowing');
       this.flowSized();
@@ -2076,7 +2379,7 @@
     fb.next = control('Next', 'Next step', 'next', function () { flowStep(1); });
     fb.stop = control('Stop', 'Stop the flow', 'close', stopFlow);
     fb.cap = document.createElement('button'); fb.cap.type = 'button'; fb.cap.className = 'smv-flow-cap';
-    fb.cap.title = 'Explain this step';
+    fb.cap.setAttribute('data-tip', 'Explain this step');
     fb.count = document.createElement('span'); fb.count.className = 'smv-flow-count';
     fb.text = document.createElement('span'); fb.text.className = 'smv-flow-text';
     fb.cap.appendChild(fb.count); fb.cap.appendChild(fb.text);
@@ -2209,7 +2512,8 @@
   function installGlobals() {
     if (globalsOn) { return; }
     globalsOn = true;
-    document.addEventListener('fullscreenchange', function () { instances.forEach(function (i) { i.fullChanged(); }); });
+    installTips();
+    document.addEventListener('fullscreenchange', function () { tipHide(); instances.forEach(function (i) { i.fullChanged(); }); });
     window.addEventListener('beforeprint', function () { instances.forEach(function (i) { i.forPrint(true); }); });
     window.addEventListener('afterprint', function () { instances.forEach(function (i) { i.forPrint(false); }); });
     document.addEventListener('keydown', flowKeys);
@@ -2250,6 +2554,7 @@
                  exitFull: function () { instances.forEach(function (i) { i.exitFull(); }); },
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; },
-                 layout: layout, draw: draw, rowGeom: rowGeom };
+                 layout: layout, draw: draw, rowGeom: rowGeom, openingLeft: openingLeft, panInto: panInto, KEEP: KEEP,
+                 fitScale: fitScale, openingDir: openingDir, TIP_MS: TIP_MS };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
 })();

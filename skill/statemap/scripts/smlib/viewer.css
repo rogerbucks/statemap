@@ -53,6 +53,8 @@
 .smv-svg.smv-hover .edge:not(.smv-near),.smv-svg.smv-hover .node:not(.smv-near),.smv-svg.smv-hover .smv-label:not(.smv-near),.smv-svg.smv-hover .smv-bbox:not(.smv-near),.smv-svg.smv-hover .smv-link:not(.smv-near),.smv-svg.smv-hover .smv-any:not(.smv-near){opacity:.28}
 .smv-svg .node.smv-hit circle.hl-ring{stroke:#1A56DB;stroke-width:3}
 .smv-svg .node:focus-visible circle.hl-ring,.smv-svg .edge:focus-visible path:last-of-type{stroke:#1A56DB;stroke-width:3}
+/* A stage found, focused or followed: its own outline turns blue and thicker as well as the ring outside it */
+.smv-svg .node.smv-hit circle.body,.smv-svg .node:focus-visible circle.body{stroke:#1A56DB;stroke-width:3.5}
 .smv-svg .edge-row:focus-visible>rect,.smv-svg .smv-go:focus-visible rect{stroke:#1A56DB;stroke-width:2.5}
 .smv-svg g:focus{outline:none}
 .smv.smv-full,.smv:fullscreen{position:fixed;inset:0;z-index:50;border-radius:0;display:flex;flex-direction:column}
@@ -76,7 +78,12 @@
  .smv-flow.playing .smv-flow-text,.smv-flow.playing [data-fb=back],.smv-flow.playing [data-fb=next],.smv-flow.playing [data-fb=stop]{display:none}
  .smv-flow.playing .smv-btn{min-height:30px;min-width:30px;padding:2px}.smv-flow.playing .smv-flow-cap{min-height:30px;padding:2px 6px;font-size:12.5px}
 }
+/* The quick tooltip: one for the page, beside the control it names, never over it */
+.smv-tip{position:fixed;z-index:2147483000;max-width:min(260px,calc(100vw - 8px));padding:4px 8px;border-radius:4px;background:#202124;color:#FFFFFF;font:12px/1.35 system-ui,sans-serif;white-space:normal;overflow-wrap:anywhere;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,.2);animation:smv-tip-in .12s ease-out}
+@keyframes smv-tip-in{from{opacity:0}to{opacity:1}}
+@media (forced-colors:active){.smv-tip{border:1px solid CanvasText}}
+@media print{.smv-tip{display:none!important}}
 @media (forced-colors:active){.smv-flow-fill{background:Highlight;forced-color-adjust:none}}
-@media (prefers-reduced-motion:reduce){.smv-svg .edge,.smv-svg .node,.smv-svg .smv-label,.smv-svg .smv-bbox,.smv-svg .smv-link,.smv-flow-fill{transition:none}}
+@media (prefers-reduced-motion:reduce){.smv-tip{animation:none}.smv-svg .edge,.smv-svg .node,.smv-svg .smv-label,.smv-svg .smv-bbox,.smv-svg .smv-link,.smv-flow-fill{transition:none}}
 @media print{.smv-bar,.smv-menu,.smv-mini,.smv-mini-tab,.smv-fab,.smv-status,.smv-flow{display:none!important}.smv-port{height:auto!important;overflow:visible}
 .smv-svg{width:auto!important;max-width:100%!important;height:auto!important;max-height:none!important}}

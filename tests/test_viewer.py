@@ -224,22 +224,24 @@ class Layout(unittest.TestCase):
     def test_a_busy_machine_keeps_words_circles_and_lines_clear(self):
         self.check_clean(self.BUSY)
 
-    def test_text_runs_along_its_line_level_or_turned(self):
+    def test_words_wrap_narrow_and_short_enough_whichever_way_the_drawing_runs(self):
         for mode, lay in self.lay(self.ADMIN).items():
-            for lab in lay["labels"]:  # along the line: the long side of the words runs the way the flow runs
-                if mode.startswith("LR"):
-                    self.assertEqual((lab["w"], lab["h"]), (lab["lu"], lab["lv"]), mode)
-                else:
-                    self.assertEqual((lab["w"], lab["h"]), (lab["lv"], lab["lu"]), mode)
-            if mode.endswith("full"):
-                self.assertTrue(all(lab["lv"] <= 3 * 15 + 8 for lab in lay["labels"]), "words on more than three lines")
+            if mode.endswith("full"):  # three lines left to right; top to bottom narrower, so up to six
+                most = 3 if mode.startswith("LR") else 6
+                self.assertTrue(all(lab["lv"] <= most * 15 + 8 for lab in lay["labels"]), f"{mode}: words on too many lines")
+        lays = self.lay(self.ADMIN)
+        lr = {lab["n"]: lab["lu"] for lab in lays["LR/full"]["labels"] if isinstance(lab["n"], int)}
+        tb = {lab["n"]: lab["lu"] for lab in lays["TB/full"]["labels"] if isinstance(lab["n"], int)}
+        self.assertTrue(tb and all(tb[n] <= lr[n] for n in tb), "top to bottom, words wrap no wider than left to right")
+        self.assertTrue(any(tb[n] < lr[n] for n in tb), "top to bottom, words between the lines wrap narrower, for a phone")
         g = graph(["a", "b", "c"], [("a", "b", "the customer pays for the whole order"), ("b", "c", "the bank says yes"),
                                     ("c", "a", "after the nightly job has read every order, matched each payment against the bank's "
                                                "statement and written a summary of the differences, it starts over")])
         for mode, lay in self.check_clean(g).items():  # never cut: long wording wraps and widens a little
             if mode.endswith("full"):
+                most = 3 if mode.startswith("LR") else 6
                 self.assertTrue(all(lab["lu"] <= 406 for lab in lay["labels"]), "words far wider than their wrapping length")
-                self.assertTrue(all(lab["lv"] <= 3 * 15 + 8 for lab in lay["labels"]), "words on more than three lines")
+                self.assertTrue(all(lab["lv"] <= most * 15 + 8 for lab in lay["labels"]), f"{mode}: words on too many lines")
 
     def test_long_names_wrap_inside_a_circle_instead_of_stretching_it(self):
         g = graph(["a_stage_with_a_really_quite_remarkably_long_name_that_goes_on_and_on", "b"],
@@ -306,9 +308,22 @@ class Layout(unittest.TestCase):
                   [("b", "b", f"{self.RING} number {i}") for i in range(5)])
         for mode, lay in self.check_clean(g).items():
             rings = [ln for ln in lay["lines"] if ln["f"] == ln["t"]]
-            self.assertEqual(len(rings), 2 if mode.endswith("full") else 1, mode)  # at most two small arcs
+            # at most two small arcs: top to bottom, five long wordings would swell the circle, so they share two as well
+            self.assertEqual(len(rings), 2 if mode.endswith("full") else 1, mode)
             self.assertEqual(sorted(n for r in rings for n in r["ns"]), [5, 6, 7, 8, 9], mode)
             self.assertEqual(crossings(rings), 0, mode)
+
+    def test_top_to_bottom_each_path_back_into_a_stage_has_an_arc_of_its_own(self):
+        g = graph(["a", "b", "c"], [("a", "b", "go"), ("b", "c", "then on")] +
+                  [("b", "b", f"try again, attempt {i}") for i in range(4)])
+        for mode, lay in self.check_clean(g).items():  # every number level with its own arc, nothing overlapping
+            rings = [ln for ln in lay["lines"] if ln["f"] == ln["t"]]
+            want = 1 if mode.endswith("numbers") else 2 if mode.startswith("LR") else 4
+            self.assertEqual(len(rings), want, mode)
+        lay = self.lay(g)["TB/full"]
+        circle = [s for s in lay["shapes"] if s["id"] == "b"][0]
+        self.assertTrue(any(lab["x"] + lab["w"] < circle["x"] for lab in lay["labels"] if str(lab["n"]).startswith("ring")),
+                        "past what the right side holds, arcs go on the left too, so the circle need not swell")
 
     def test_a_lone_stage_with_a_long_self_path_fits_its_canvas(self):
         self.check_clean(graph(["only"], [("only", "only", self.RING)]))
@@ -388,6 +403,56 @@ class RealDrawings(unittest.TestCase):
                 with self.subTest(drawing=name, mode=mode):
                     self.assertEqual(vg.problems(geo), [])
 
+    def test_no_text_is_turned_top_to_bottom_or_anywhere(self):
+        for src in (VIEWER, VIEWER.with_name("viewer.css")):  # neither the drawing nor its styles turn anything
+            self.assertNotRegex(src.read_text(), r"rotate|writing-mode|matrix\(|skew", f"{src.name} turns something")
+        for name, modes in self.lays.items():
+            for mode, geo in modes.items():  # and nothing in the drawn picture is turned
+                self.assertEqual(geo["turned"], [], f"{name} {mode}")
+                for w in geo["words"]:  # each block is as wide as its words run and as tall as its lines stack
+                    if w["ink"]:
+                        self.assertLessEqual(w["ink"]["h"], w["h"] + 0.5, f"{name} {mode}: {w['id']}")
+                        self.assertLessEqual(w["ink"]["w"], w["w"] + 0.5, f"{name} {mode}: {w['id']}")
+
+    def test_top_to_bottom_every_word_block_is_level_and_beside_its_own_upright_line(self):
+        for name, modes in self.lays.items():
+            for mode in ("TB/full", "TB/numbers"):
+                geo = modes[mode]
+                lines = {ln["id"]: ln for ln in geo["lines"]}
+                for w in geo["words"]:
+                    ln = lines.get(w["owner"])
+                    if not ln:  # the words of a marker for paths from any stage: checked beside their ring
+                        continue
+                    rows = {}  # each row of numbers: one per path, or several side by side when only numbers show
+                    for b in w["badges"]:
+                        rows.setdefault(round(b["y"]), []).append(b)
+                    if ln["f"] == ln["t"]:  # an arc back into the stage: every row's number just past its tip
+                        if ln.get("shared"):  # several paths' words stacked beside one shared arc: the nearest row
+                            rows = {0: w["badges"]}
+                        for row in rows.values():
+                            near = min(vg.seg_rect(p, q, b) for b in row for p, q in vg.drawn_pieces(ln))
+                            self.assertLessEqual(near, vg.OWN_REACH, f"{name} {mode}: {w['id']}")
+                        continue
+                    if ln["gap"]:  # a sub-process's level line, with its words in a gap
+                        continue
+                    # beside an upright stretch of its own line that runs the whole height of the block, on its left or
+                    # its right, with the number at the end next to the line and the words running away from it
+                    pieces = [(p, q) for p, q in vg.drawn_pieces(ln) if vg.upright(p, q)
+                              and min(p[1], q[1]) <= w["y"] + 0.5 and max(p[1], q[1]) >= w["y"] + w["h"] - 0.5]
+                    left = [p for p, q in pieces if 0 <= w["x"] - p[0] <= 6]
+                    right = [p for p, q in pieces if 0 <= p[0] - (w["x"] + w["w"]) <= 6]
+                    self.assertTrue(left or right, f"{name} {mode}: {w['id']} have no stretch of their own line beside them")
+                    for row in rows.values():
+                        gap = min(b["x"] - left[0][0] if left else right[0][0] - (b["x"] + b["w"]) for b in row)
+                        self.assertLessEqual(gap, vg.OWN_REACH, f"{name} {mode}: {w['id']}")
+
+    def test_top_to_bottom_nothing_overlaps_in_any_real_drawing(self):
+        clash = ("apart", " from ", "runs into", "side by side", "run outside", "leave the canvas", "leaves the canvas")
+        for name, modes in self.lays.items():
+            for mode in ("TB/full", "TB/numbers"):
+                found = [p for p in vg.problems(modes[mode]) if any(c in p for c in clash)]
+                self.assertEqual(found, [], f"{name} {mode}")  # " from " also catches words over 12px from their own line
+
     def test_the_reported_crossings_are_the_drawn_ones(self):
         for name, modes in self.lays.items():
             for mode, geo in modes.items():
@@ -422,7 +487,8 @@ class RealDrawings(unittest.TestCase):
                     if ln["f"] == ln["t"]:
                         arcs.setdefault(ln["f"], []).append(ln)
                 for sid, lns in arcs.items():
-                    self.assertLessEqual(len(lns), 2, f"{name} {mode}: more than two arcs on {sid}")
+                    if mode.startswith("LR"):  # top to bottom, every path has an arc of its own
+                        self.assertLessEqual(len(lns), 2, f"{name} {mode}: more than two arcs on {sid}")
                     if mode.endswith("numbers"):  # numbers only: one small arc, its badges in a row beside it
                         self.assertEqual(len(lns), 1, f"{name} {mode}")
                     for ln in lns:
@@ -563,7 +629,7 @@ class Component(unittest.TestCase):
 
     def test_every_control_is_an_icon_with_a_name_and_a_tooltip(self):
         ctl = self.js[self.js.index("function control("):self.js.index("function settle(")]
-        for needle in ("b.title = words", "b.setAttribute('aria-label', words)", "b.appendChild(icon(name))", "'smv-lbl'"):
+        for needle in ("b.setAttribute('data-tip', words)", "b.setAttribute('aria-label', words)", "b.appendChild(icon(name))", "'smv-lbl'"):
             self.assertIn(needle, ctl)
         self.assertIn("'aria-hidden': 'true', focusable: 'false'", self.js, "an icon is decoration: the button carries the name")
         self.assertIn("drawn for this file", self.js, "the icons' origin and licence are noted")
@@ -642,10 +708,10 @@ class Component(unittest.TestCase):
         self.assertIn("wrapEl.insertBefore(b, status)", self.js, "along its bottom edge")
         self.assertIn("flow.cfg.explain(flow.i, fb.cap, flow.inst ? flow.inst.wrap : null)", self.js)
         self.assertIn("behavior: reduced() ? 'auto' : 'smooth'", self.js)
-        glide = self.js[self.js.index("function glide(c, instant)"):self.js.index("this.toStep")]
+        glide = self.js[self.js.index("function glide(box, instant)"):self.js.index("this.toStep")]
         self.assertIn("requestAnimationFrame(frame)", glide)
         self.assertIn("if (instant) {", glide)
-        self.assertIn("markMini(c, step.problem)", self.js, "the map marks the current step")
+        self.assertIn("markMini(box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : null, step.problem)", self.js, "the map marks the current step")
         self.assertIn("'smv-mini-step'", self.js)
 
     def test_a_phone_folds_the_controls_into_one_button_and_gives_the_drawing_most_of_the_screen(self):
@@ -675,7 +741,7 @@ class Component(unittest.TestCase):
         self.assertIn("new ResizeObserver(function () { if (flow && flow.inst) { flow.inst.flowSized(); } }).observe(flowBar)", self.js)
 
     def test_on_a_phone_the_step_bar_and_the_drawing_fit_the_screen_together(self):
-        size = self.js[self.js.index("function sizePort()"):self.js.index("function opening()")]
+        size = self.js[self.js.index("function portHeight(l, w)"):self.js.index("function opening()")]
         self.assertIn("window.innerHeight * 0.82 - under", size)
         self.assertIn("flowBar.offsetHeight + status.offsetHeight", size)
         phone = "@media (max-width:639.98px),(pointer:coarse){"
@@ -733,7 +799,7 @@ class Component(unittest.TestCase):
         self.assertIn("g.node,g.edge,g.edge-row", self.js)
 
     def test_a_drawing_with_no_size_is_not_fitted(self):
-        self.assertRegex(self.js, r"function fit\(\) \{\s+if \(!shown\(\)\) \{ return; \}")
+        self.assertRegex(self.js, r"function fit\(most\) \{[^\n]*\n\s+if \(!shown\(\)\) \{ return; \}")
         self.assertRegex(self.js, r"function opening\(\) \{[^\n]*\n\s+if \(!shown\(\)\) \{ return; \}")
 
     def test_a_refused_full_screen_falls_back_and_an_explanation_opens_inside_it(self):
@@ -862,7 +928,8 @@ function state() {
     if (c.tagName !== 'BUTTON') { return; }
     if (c.getAttribute('data-fb') === 'play') { play = c; }
     var ico = c.children.filter(function (x) { return x.tagName === 'SVG'; })[0];
-    buttons.push({ label: c.getAttribute('aria-label'), title: c.title || null, icon: !!ico && ico.getAttribute('aria-hidden') === 'true',
+    buttons.push({ label: c.getAttribute('aria-label'), title: c.title || c.getAttribute('title'), tip: c.getAttribute('data-tip'),
+                   icon: !!ico && ico.getAttribute('aria-hidden') === 'true',
                    disabled: c.getAttribute('aria-disabled') });
   });
   return { shown: shown.slice(), playing: bar.classList.contains('playing'), play: play.getAttribute('aria-label'),
@@ -935,7 +1002,9 @@ class FlowInNode(unittest.TestCase):
         buttons = [b for b in r["start"]["buttons"] if b["icon"]]
         self.assertEqual(len(buttons), 4)  # back, play or pause, next, stop
         for b in buttons:
-            self.assertTrue(b["label"] and b["title"], b)
+            self.assertTrue(b["label"] and b["tip"], b)
+            self.assertIsNone(b["title"], "no native title: the quick tooltip alone, or two would show")
+            self.assertEqual(b["tip"], b["label"], "the tooltip says what is heard")
         caption = [b for b in r["start"]["buttons"] if not b["icon"]]
         self.assertEqual(len(caption), 1)
         self.assertIn("Press for an explanation of this step", caption[0]["label"])
@@ -1179,6 +1248,251 @@ class Hosts(unittest.TestCase):
         render, ctx = self.ctx(a)
         blob = json.dumps(render.viewer_data(a, ctx))
         self.assertNotIn("\\u0001", blob)
+
+
+
+def contrast(a, b):
+    def lum(h):
+        c = [int(h.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+class StageColours(unittest.TestCase):
+    """Stages are pale circles with a dark outline and dark names; the stage being followed or focused stands out."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.js = VIEWER.read_text()
+        cls.css = (VIEWER.parent / "viewer.css").read_text()
+        cls.page = (VIEWER.parent / "render.py").read_text()
+
+    def test_a_stage_is_pale_with_a_dark_outline_and_dark_words(self):
+        self.assertIn("state: '#E6ECF7', stateLine: '#2B3A67', stateText: '#1B2547'", self.js)
+        self.assertNotIn("state: '#5F6368'", self.js, "no flat grey circles")
+        self.assertIn("stroke: edge, 'stroke-width': quiet ? 1 : 2", self.js, "a 2px outline")
+        self.assertIn("'end-ring', cx: b.cx, cy: b.cy, r: rr.toFixed(1), fill: 'none', stroke: edge", self.js,
+                      "an end's second ring is drawn in the outline's colour, not the pale fill")
+
+    def test_the_stage_colours_pass_aa_on_the_drawings_ground(self):
+        ground = "#FAFAF9"
+        self.assertGreaterEqual(contrast("#1B2547", "#E6ECF7"), 4.5, "a stage's name on its fill")
+        self.assertGreaterEqual(contrast("#2B3A67", ground), 3, "a stage's outline on the ground")
+        self.assertGreaterEqual(contrast("#5F6368", "#E8EAED"), 4.5, "a stage off the path, its name on its fill")
+        for sev in ("#B3261E", "#C2410C", "#9A5B00", "#5F6368", "#6E7378"):
+            self.assertGreaterEqual(contrast("#FFFFFF", sev), 4.5, f"white words on a problem stage {sev}")
+        self.assertGreaterEqual(contrast("#1A56DB", ground), 3, "the focus outline on the ground")
+
+    def test_a_found_focused_or_followed_stage_has_a_blue_thicker_outline(self):
+        self.assertIn(".smv-svg .node.smv-hit circle.body,.smv-svg .node:focus-visible circle.body{stroke:#1A56DB;stroke-width:3.5}", self.css)
+        self.assertIn("svg.sm .node.hl-done circle.body,svg.sm .node.hl-now circle.body{stroke:HLCOL!important;stroke-width:3.5!important}", self.page)
+        self.assertIn("svg.sm .node.hl-problem circle.body{stroke:PROBLEMCOL!important", self.page)
+
+    def test_the_plain_fallback_draws_its_stages_the_same_way(self):
+        style = json.loads((ROOT / "skill/statemap/style/statemap.style.json").read_text())
+        for kind in ("initial", "normal"):
+            k = style["state_kinds"][kind]
+            self.assertEqual((k["fill"], k["stroke"], k["text"]), ("#E6ECF7", "#2B3A67", "#1B2547"), kind)
+        for kind in ("wait", "terminal"):
+            self.assertEqual(style["state_kinds"][kind]["stroke"], "#2B3A67", kind)
+        self.assertIn('stroke-dasharray="6 4"', self.page)
+
+    def test_the_closing_flow_step_shows_the_stage_it_finishes_in(self):
+        parts = self.js[self.js.index("function stepParts(step)"):self.js.index("function stepBox(step)")]
+        self.assertIn("step.end && step.state ? nodeFor(step.state)", parts)
+        self.assertLess(parts.index("if (end) { return [end]; }"), parts.index("if (n && !step.problem)"),
+                        "the end stage wins over the path into it")
+
+    def test_no_two_stage_kinds_look_the_same(self):
+        """Each kind of stage has its own look, and not by colour alone: the outline differs as well."""
+        style = json.loads((ROOT / "skill/statemap/style/statemap.style.json").read_text())
+        kinds = style["state_kinds"]
+        looks = [(k["fill"], k["stroke"], k.get("outline", "solid"), k.get("stroke_width", 2)) for k in kinds.values()]
+        self.assertEqual(len(set(looks)), len(looks), looks)
+        same_colour = {}
+        for k in kinds.values():
+            same_colour.setdefault((k["fill"], k["stroke"]), []).append(k.get("outline", "solid"))
+        for colours, outlines in same_colour.items():
+            self.assertEqual(len(set(outlines)), len(outlines), f"kinds sharing {colours} must differ by outline")
+        self.assertIn('"dashed": " (a dashed outline)"', self.page, "the legend says the outline in words too")
+        self.assertIn("out[k] = merge(out[k], v)", self.page, "an older sidecar still gets each kind's outline")
+
+
+PAN_HARNESS = r"""
+global.window = { matchMedia: function () { return { matches: false, addEventListener: function () {} }; }, addEventListener: function () {} };
+global.document = { readyState: 'complete', addEventListener: function () {}, querySelectorAll: function () { return []; } };
+require(process.argv[process.argv.length - 1]);
+var S = window.SMV, room = { l: 0, t: 0, r: 800, b: 500 }, out = {};
+// in view, well clear of the edges: nothing moves
+out.inView = S.panInto({ x: 100, y: 100, w: 200, h: 80 }, null, room, 1.5, -20, -30);
+// off to the right: brought in by the least move, KEEP px clear of the edge
+out.right = S.panInto({ x: 900, y: 100, w: 100, h: 50 }, null, room, 1, 0, 0);
+// above the view: moved down only
+out.above = S.panInto({ x: 100, y: -300, w: 100, h: 50 }, null, room, 1, 0, 0);
+// near the edge but inside the margin: a small move
+out.edge = S.panInto({ x: 770, y: 100, w: 20, h: 20 }, null, room, 1, 0, 0);
+// wider than the view, its start already in view: kept; its start off view: its starting side brought in
+out.wideIn = S.panInto({ x: 0, y: 100, w: 2000, h: 20 }, { x: 300, y: 110 }, room, 1, 0, 0);
+out.wideOut = S.panInto({ x: 1000, y: 100, w: 2000, h: 20 }, { x: 1000, y: 110 }, room, 1, 0, 0);
+// a covered part of the view (an explanation on the right) counts as out of view
+out.covered = S.panInto({ x: 600, y: 100, w: 100, h: 50 }, null, { l: 0, t: 0, r: 420, b: 500 }, 1, 0, 0);
+out.fit = [S.fitScale({ w: 100, h: 100 }, { w: 800, h: 600 }), S.fitScale({ w: 1600, h: 300 }, { w: 800, h: 600 })];
+out.dir = [S.openingDir(0.9, 0.95, false), S.openingDir(0.9, 0.8, true), S.openingDir(1, 1, false), S.openingDir(1, 1, true),
+           S.openingDir(0.5, 0.56, false)];
+out.KEEP = S.KEEP; out.TIP_MS = S.TIP_MS;
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(NODE, "needs node to run the viewer's view rules")
+class ViewRules(unittest.TestCase):
+    """A flow keeps the reader's zoom and moves only as far as it must; a drawing opens the way round it shows larger."""
+
+    @classmethod
+    def setUpClass(cls):
+        done = subprocess.run([NODE, "-e", PAN_HARNESS, str(VIEWER)], capture_output=True, text=True, timeout=60)
+        if done.returncode:
+            raise AssertionError(done.stderr)
+        cls.r = json.loads(done.stdout)
+        cls.js = VIEWER.read_text()
+
+    def test_a_step_already_in_view_leaves_the_view_where_it_is(self):
+        self.assertEqual(self.r["inView"], {"tx": -20, "ty": -30})
+
+    def test_a_step_out_of_view_moves_the_view_by_the_least_that_brings_it_in(self):
+        self.assertEqual(self.r["KEEP"], 40)
+        self.assertEqual(self.r["right"], {"tx": -(1000 - 760), "ty": 0}, "its right edge 40px inside the view")
+        self.assertEqual(self.r["above"], {"tx": 0, "ty": 340}, "down only, its top 40px inside")
+        self.assertEqual(self.r["edge"], {"tx": -30, "ty": 0})
+        self.assertEqual(self.r["covered"]["ty"], 0)
+        self.assertEqual(self.r["covered"]["tx"], -(700 - 380), "clear of what covers the view")
+
+    def test_a_step_larger_than_the_view_brings_in_where_it_starts(self):
+        self.assertEqual(self.r["wideIn"]["tx"], 0, "its start is in view: nothing moves")
+        self.assertEqual(self.r["wideOut"]["tx"], 40 - 1000, "its starting side, 40px inside")
+
+    def test_a_flow_never_changes_the_zoom(self):
+        flow = self.js[self.js.index("function glide(box, instant)"):self.js.index("this.takeFlowBar")]
+        for bad in ("scale =", "setScale(", "fit(", "opening(", "build(", "sizePort("):
+            self.assertNotIn(bad, flow, f"a flow's step must not call {bad}")
+        self.assertIn("panInto(box, box.start, freeRoom(), scale, tx, ty)", flow)
+        self.assertIn("if (instant) { tx = x1; ty = y1; apply(); return; }", flow, "at once when motion is kept down")
+        resized = self.js[self.js.index("function resized()"):self.js.index("/* the map:")]
+        self.assertIn("!wrapEl.classList.contains('smv-flowing')", resized, "a size change while a flow plays keeps the zoom")
+        self.assertIn("if (laidOut) { touched = true; }", self.js[self.js.index("this.takeFlowBar"):self.js.index("this.flowSized")])
+        page = (VIEWER.parent / "render.py").read_text()
+        draw = page[page.index("function draw(i,animate){"):page.index("function explainStep(")]
+        for bad in ("fit", "setScale", "scale", "SMV.start"):
+            self.assertNotIn(bad, draw, "marking a step never refits its drawing")
+        room = self.js[self.js.index("function freeRoom()"):self.js.index("function markMini(")]
+        for part in ("flowBar", ".ctx.ctx-in-view", "smv-bar-open"):
+            self.assertIn(part, room, "the step bar, an explanation in the view and a phone's toolbar are not room to show a step")
+
+    def test_a_drawing_opens_the_way_round_it_shows_larger_never_past_actual_size(self):
+        self.assertEqual(self.r["fit"], [1, 0.5], "a small drawing opens at actual size, never enlarged")
+        self.assertEqual(self.r["dir"], ["TB", "LR", "LR", "TB", "TB"])
+        self.assertNotIn("1.15", self.js, "no bias towards left to right")
+        self.assertIn("if (f >= READABLE) { fit(1); return; }", self.js)
+        self.assertIn("opts.dir = pickDir(lr, tb);", self.js)
+        port = self.js[self.js.index("function portFor(l)"):self.js.index("function pickDir(")]
+        self.assertIn("miniState() !== 'min'", port, "the map's rail counts only if it will show")
+        self.assertIn("portHeight(l, w)", port, "the height the view will really have")
+
+
+TIP_HARNESS = FLOW_HARNESS[:FLOW_HARNESS.index("require(process.argv")] + r"""
+El.prototype.closest = function (sel) {
+  var a = /^\[([\w-]+)\]$/.exec(sel);
+  for (var x = this; x && x.getAttribute; x = x.parentNode) { if (a && x.getAttribute(a[1]) !== null) { return x; } }
+  return null;
+};
+El.prototype.getBoundingClientRect = function () { return this.rect || { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; };
+El.prototype.matches = function () { return !!this.keyed; };
+El.prototype.offsetWidth = 60; El.prototype.offsetHeight = 22;  // the tooltip's own size
+document.documentElement = { clientWidth: 400, clientHeight: 300 };
+document.fullscreenElement = null;
+var winListeners = {};
+window.addEventListener = function (t, fn) { (winListeners[t] = winListeners[t] || []).push(fn); };
+require(process.argv[process.argv.length - 2]);
+function fire(t, e) { (document.listeners[t] || []).forEach(function (fn) { fn(e); }); }
+// the page-wide handlers go in with the first drawing or flow
+window.SMV.flow({ steps: [{ n: 1, caption: 'x' }], hostFor: function () { return null; }, show: function () {}, clear: function () {} });
+window.SMV.stopFlow();
+var b = new El('button'); b.setAttribute('data-tip', 'Zoom in'); b.setAttribute('aria-label', 'Zoom in');
+b.rect = { left: 380, top: 270, right: 396, bottom: 290, width: 16, height: 20 };
+var icon = new El('svg'); b.appendChild(icon); document.body.appendChild(b);
+function tip() { return document.querySelector('.smv-tip'); }
+var out = {};
+fire('pointerover', { target: icon, pointerType: 'mouse' });
+advance(window.SMV.TIP_MS - 1); out.early = !!tip() && !tip().hidden;
+advance(1); var t = tip(); out.shown = !!t && !t.hidden; out.text = t && t.textContent;
+out.role = t && t.getAttribute('role'); out.hiddenFromReaders = t && t.getAttribute('aria-hidden');
+out.describedby = b.getAttribute('aria-describedby');
+out.top = parseFloat(t.style.top); out.left = parseFloat(t.style.left);
+fire('keydown', { key: 'Escape', target: b }); out.escape = t.hidden;
+fire('pointerover', { target: b, pointerType: 'touch' }); advance(1000); out.touch = t.hidden;
+var full = new El('div'); document.body.appendChild(full); document.fullscreenElement = full;
+b.keyed = true; fire('focusin', { target: b }); out.focusAtOnce = !t.hidden; out.inFull = t.parentNode === full;
+document.activeElement = b;
+fire('click', { target: icon, detail: 0 }); out.keyPressHides = t.hidden; advance(1); out.keyPressBack = !t.hidden;
+fire('click', { target: icon, detail: 1 }); advance(1); out.mousePressGone = t.hidden;
+fire('focusout', { target: b }); out.blur = t.hidden;
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(NODE, "needs node to run the tooltip")
+class QuickTooltip(unittest.TestCase):
+    """One quick tooltip for the page, in place of the browser's slow title."""
+
+    @classmethod
+    def setUpClass(cls):
+        done = subprocess.run([NODE, "-e", TIP_HARNESS, str(VIEWER), "normal"], capture_output=True, text=True, timeout=60)
+        if done.returncode:
+            raise AssertionError(done.stderr)
+        cls.r = json.loads(done.stdout)
+        cls.js = VIEWER.read_text()
+        cls.css = (VIEWER.parent / "viewer.css").read_text()
+
+    def test_no_control_has_a_native_title(self):
+        self.assertNotRegex(self.js, r"\.title = |setAttribute\('title'", "a title would show a second, slow tooltip")
+        self.assertIn("fb.cap.setAttribute('data-tip', 'Explain this step')", self.js)
+
+    def test_it_shows_after_a_short_rest_and_names_the_control_once(self):
+        self.assertIn("var TIP_MS = 250", self.js)
+        self.assertFalse(self.r["early"])
+        self.assertTrue(self.r["shown"])
+        self.assertEqual(self.r["text"], "Zoom in")
+        self.assertEqual(self.r["role"], "tooltip")
+        self.assertEqual(self.r["hiddenFromReaders"], "true", "the aria-label is the name: it is not heard twice")
+        self.assertIsNone(self.r["describedby"])
+
+    def test_it_sits_clear_of_the_control_and_inside_the_screen(self):
+        self.assertLess(self.r["top"], 270, "near the foot of the screen it goes above the control")
+        self.assertGreaterEqual(self.r["left"], 4)
+
+    def test_escape_touch_focus_and_full_screen(self):
+        self.assertTrue(self.r["escape"], "Escape hides it")
+        self.assertTrue(self.r["touch"], "never for a finger")
+        self.assertTrue(self.r["focusAtOnce"], "at once for the keyboard")
+        self.assertTrue(self.r["inFull"], "inside the full-screen element, or it would not show")
+        self.assertTrue(self.r["blur"])
+
+    def test_a_keyboard_press_keeps_the_tooltip_and_its_name_up_to_date(self):
+        self.assertTrue(self.r["keyPressHides"], "hidden while the press is handled")
+        self.assertTrue(self.r["keyPressBack"], "back once it is handled, the keyboard still on the control")
+        self.assertTrue(self.r["mousePressGone"], "a pointer press leaves it hidden")
+        rename = self.js[self.js.index("function setControl("):self.js.index("/* ---------- the quick tooltip")]
+        self.assertIn("if (tipOn === b) { tipShow(b); }", rename, "renamed while showing: the tooltip follows")
+        self.assertIn("document.fullscreenElement || document.body", self.js)
+
+    def test_it_looks_like_the_viewer_and_keeps_still_for_less_motion(self):
+        tip = re.search(r"\.smv-tip\{[^}]*\}", self.css).group(0)
+        for part in ("background:#202124", "color:#FFFFFF", "font:12px", "border-radius:4px", "pointer-events:none", "position:fixed"):
+            self.assertIn(part, tip)
+        self.assertIn("@media (prefers-reduced-motion:reduce){.smv-tip{animation:none}", self.css)
+        self.assertGreaterEqual(contrast("#FFFFFF", "#202124"), 4.5)
 
 
 if __name__ == "__main__":
