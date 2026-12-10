@@ -345,7 +345,7 @@ class RenderedReport(unittest.TestCase):
         self.assertTrue(cards)
         for c in cards:
             if " ruled" not in c.split(">", 1)[0]:
-                walk = re.search(r'<details class="walk"><summary>How it happens, step by step</summary>.*?</details>', c, re.S)
+                walk = re.search(r'<div class="walk-in"><h5>How it happens</h5>.*?</ol>', c, re.S)  # open in the card, not folded away
                 self.assertTrue(walk and "<li" in walk.group(0), "a finding with no step-by-step list")
         data = j.loads(re.search(r'<script type="application/json" id="sm-data">(.*?)</script>', self.raw, re.S).group(1))
         self.assertEqual(set(data), {"machines", "findings", "terms"})

@@ -15,7 +15,7 @@ from helpers import ROOT, gold_out, machine, model, run
 from smlib import plain, render
 from smlib.checks import CHECKS, LIFECYCLE
 
-QUESTIONS = ["Why it matters", "If it is not fixed", "What to do", "How sure we are"]
+QUESTIONS = ["Why it matters", "If it is not fixed", "Where in the code", "What to do", "How sure we are"]
 JARGON = re.compile(r"(?i)\b(transitions?|guards?|idempoten\w*|invariants?|predicates?|taint\w*|sinks?|fsm|state machines?|escalat\w+|"
                     r"nondetermin\w*|heuristics?|orphan\w*|semantics|enum|boolean)\b")
 
