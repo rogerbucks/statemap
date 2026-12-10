@@ -155,6 +155,40 @@
           }
         }
       }
+    },
+    "terms": {
+      "type": "array",
+      "maxItems": 8,
+      "description": "Optional. The code's own words in this finding that a non-programmer would not know (function names, variables, fields, technical words such as index or hash), each explained in plain English and then as it is used in THIS code.",
+      "items": {
+        "type": "object",
+        "required": [
+          "term",
+          "meaning",
+          "here"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "term": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "The word or name exactly as the finding writes it, such as a function name or a field."
+          },
+          "meaning": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "description": "What the word means in general, in plain English for someone who is not a programmer. One or two short sentences."
+          },
+          "here": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 360,
+            "description": "What it is and does in THIS code, and what a specific value such as 3 means here. One to three short sentences."
+          }
+        }
+      }
     }
   }
 }

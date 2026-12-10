@@ -13,6 +13,7 @@ from typing import Any
 
 from . import logic
 from .jsonschema_lite import validate as schema_validate
+from .terms import term_key
 from .util import SCHEMA_DIR, read_json, read_json_checked
 
 _SCHEMAS: dict[str, dict] = {}
@@ -243,8 +244,36 @@ def check_verdict(v: Any, finding_ids: set[str] | None = None) -> list[str]:
         errors.append(f"finding {v['finding']} is not in the current model (stale verdict)")
     if not errors and v["verdict"] == "confirmed" and not v.get("evidence"):
         errors.append("a confirmed verdict needs evidence lines")
+    if not errors:
+        errors.extend(_terms_errors(v.get("terms")))
     if secret_hits(v):
         errors.append("verdict contains what looks like a secret value")
+    return errors
+
+
+MAX_TERMS = 8
+
+
+def _terms_errors(terms: Any) -> list[str]:
+    """The checker's notes on the code's own words: at most MAX_TERMS, each term once, explained, never a secret."""
+    if not terms:
+        return []
+    errors: list[str] = []
+    if len(terms) > MAX_TERMS:
+        errors.append(f"terms: at most {MAX_TERMS} words, got {len(terms)}: keep the ones a non-programmer would trip on")
+    seen: set[str] = set()
+    for i, t in enumerate(terms):
+        key = term_key(t["term"])
+        if key in seen:
+            errors.append(f"terms[{i}]: {t['term']!r} is explained twice")
+        seen.add(key)
+        for field in ("term", "meaning", "here"):
+            if not t[field].strip():
+                errors.append(f"terms[{i}].{field}: is blank")
+        if len(key.split()) > 4:
+            errors.append(f"terms[{i}].term: must be one word or name, not a phrase")
+        if "\n" in t["term"]:
+            errors.append(f"terms[{i}].term: must be one word or name on one line")
     return errors
 
 

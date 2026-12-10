@@ -85,6 +85,25 @@ does not match what the code does, add it to the verdict's optional `label_notes
 This only notes it against the machine in the report. It never changes your ruling and is never a reason to
 reject the finding.
 
+The report lets a reader click any word they may not know. statemap's own words (stage, path, finding and so
+on) are explained by the tool. **You explain the code's own words**: add the optional `terms` list to the verdict,
+one entry for each word or name in your `plain`, `impact`, `reason` or the finding that someone who is not a
+programmer would not know: a function, variable or field name, or a technical word such as index, hash, token,
+cache or null. At most 8; skip the ones every reader knows. Each entry has three parts:
+
+```json
+"terms": [{"term": "fragment_index",
+           "meaning": "A number that says which item in a list you mean, counting from 0, like the seat number in a row.",
+           "here": "It is the position of the file piece that belongs to this function. 3 means the fourth piece, so with only three pieces stored the lookup finds nothing and the job stops."}]
+```
+
+- `term`: the word exactly as it is written in the finding or your text, one word or name, no quotes.
+- `meaning`: what it means **in general**, in plain English a 12-year-old could follow, one or two short sentences.
+- `here`: what it is and does **in this code**, and what any specific value in the finding (such as `3`) means
+  here. Say why it matters to this finding. One to three short sentences, no file names or line numbers.
+- Do not explain statemap's own words (stage, path, finding, verdict...): the tool already does.
+- Never put a secret value in a term. Leave `terms` out when nothing needs explaining.
+
 When all verdicts are written, run:
 
 ```
