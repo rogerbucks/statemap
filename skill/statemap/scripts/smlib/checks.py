@@ -1166,7 +1166,7 @@ VERIFIED = ("confirmed", "rejected", "uncertain", "reopened", "needs_decision") 
 
 VERDICT_KEYS = ("status", "verdict_reason", "verifier", "verdict_evidence", "verdict_records", "verdict_hashes", "verdict_severity", "fix",
                 "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity", "verdict_plain", "verdict_impact",
-                "verdict_label_notes")
+                "verdict_label_notes", "verdict_terms")
 
 
 def _keep_fix_count(f: dict[str, Any], old: dict[str, Any]) -> None:
@@ -1300,7 +1300,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             # The finding is still there after a fix: reopen it.
             f.update({k: old[k] for k in ("verdict_reason", "verifier", "verdict_evidence", "verdict_records", "fix",
                                           "fix_rejections", "fix_rounds_extra", "fix_rounds", "found_severity",
-                                          "verdict_plain", "verdict_impact", "verdict_label_notes") if k in old})
+                                          "verdict_plain", "verdict_impact", "verdict_label_notes", "verdict_terms") if k in old})
             # The fix itself changed the code: judge later changes against the code as it is now.
             now = model.get("file_hashes") or {}
             f["verdict_hashes"] = {p: now[p] for p in (old.get("verdict_hashes") or {}) if p in now}

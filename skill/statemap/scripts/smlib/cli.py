@@ -33,6 +33,7 @@ from .shard import (
     verify_batches,
     wave_shards,
 )
+from .terms import term_key
 from .util import (
     DEFAULT_CONFIG,
     SEVERITY_ORDER,
@@ -456,6 +457,13 @@ def cmd_verdicts(args, out: Path) -> int:
         f.pop("verdict_label_notes", None)
         if notes:
             f["verdict_label_notes"] = notes
+        terms: dict[str, dict[str, Any]] = {}  # the checkers' notes on the code's own words: one entry per word, the first checker's wording
+        for v in vs:
+            for t in v.get("terms", []):
+                terms.setdefault(term_key(t["term"]), {k: t[k].strip() for k in ("term", "meaning", "here")})
+        f.pop("verdict_terms", None)
+        if terms:
+            f["verdict_terms"] = list(terms.values())
         evs = [e for v in vs for e in v.get("evidence", [])]
         if evs:
             f["verdict_evidence"] = evs

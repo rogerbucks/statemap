@@ -425,7 +425,9 @@ own capability.
   paths to tell apart is shown as that list, not as a tangle. The wording lives in
   `scripts/smlib/plain.py` (a template per check, tested); verifiers add a one-line `plain`
   and `impact` to each verdict, and extractors a `summary` per machine, and the report uses
-  them when present. `tests/test_plain.py` enforces all of this.
+  them when present. `tests/test_plain.py` enforces all of this. Every word can also be expanded: statemap's
+  own words come from `glossary/statemap.glossary.json`, and verifiers explain the code's own words in an
+  optional `terms` list on the verdict (stored as `verdict_terms`); `smlib/terms.py` says which appear in a finding.
 - The report's **Opportunities** section: the diverge lane's ideas, apart from the
   findings (counts at Overview, cards at Working, stale and promoted ones at Full).
 - `<name>.tasks.md`: confirmed and uncertain findings as a checklist, most severe first,
