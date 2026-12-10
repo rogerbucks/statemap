@@ -29,6 +29,7 @@ from .shard import (
     dispatch_plan,
     print_shards,
     run_shard,
+    unchecked_below,
     verify_batches,
     wave_shards,
 )
@@ -262,9 +263,12 @@ def cmd_analyse(args, out: Path) -> int:
     sev = Counter(f["severity"] for f in model["findings"] if f["status"] in ("candidate", "confirmed", "uncertain"))
     print(f"{len(model['findings'])} findings (" + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) + "); open by severity: "
           + ", ".join(f"{sev[s]} {s}" for s in SEVERITY_ORDER if sev[s]))
-    batches = verify_batches(model)
+    batches = verify_batches(model, verify_min=cfg["verify_min"])
     if batches:
         print(f"{len(batches)} verify batch(es): `statemap brief verify 1` .. `{len(batches)}`")
+    skipped = unchecked_below(model, cfg["verify_min"])
+    if skipped:
+        print(f"{skipped} finding(s) less severe than {cfg['verify_min']} left unchecked (config verify_min; info checks all)")
     return 0
 
 
@@ -817,7 +821,7 @@ def cmd_status(args, out: Path) -> int:
         model = read_json(src)
         st = Counter(f.get("status", "candidate") for f in model.get("findings", []))
         print(f"model: {len(model['machines'])} machines · findings: " + (", ".join(f"{v} {k}" for k, v in sorted(st.items())) or "none"))
-        print(f"verify batches left: {len(verify_batches(model))}")
+        print(f"verify batches left: {len(verify_batches(model, verify_min=cfg['verify_min']))}")
         gaps = Counter(g["status"] for g in model.get("gaps", []))
         if gaps:
             print("gaps reported by verifiers: " + ", ".join(f"{v} {k}" for k, v in sorted(gaps.items())))

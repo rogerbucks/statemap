@@ -426,14 +426,27 @@ def needs_second_opinion(f: dict[str, Any]) -> bool:
     return sev == "critical" or (f["category"] == "security" and sev == "high")
 
 
-def verify_batches(model: dict[str, Any], second: bool = False) -> list[list[dict[str, Any]]]:
+def worth_verifying(f: dict[str, Any], verify_min: str) -> bool:
+    """As severe as verify_min or worse, by the more severe of what the check said and what a verifier ruled."""
+    sev = min(f.get("found_severity") or f["severity"], f["severity"], key=sev_rank)
+    return sev_rank(sev) <= sev_rank(verify_min)
+
+
+def unchecked_below(model: dict[str, Any], verify_min: str) -> int:
+    """Candidates left unchecked because they are less severe than verify_min."""
+    return sum(1 for f in model.get("findings", []) if f.get("status", "candidate") == "candidate"
+               and not worth_verifying(f, verify_min))
+
+
+def verify_batches(model: dict[str, Any], second: bool = False, verify_min: str = "info") -> list[list[dict[str, Any]]]:
     if second:
         # A second opinion is owed whether or not the first verdict has been applied yet.
         pending = [f for f in model.get("findings", []) if needs_second_opinion(f)
                    and f.get("status", "candidate") in ("candidate", "confirmed", "uncertain", "rejected")
                    and not any(k.endswith(".2") for k in (f.get("verdict_records") or {}))]
     else:
-        pending = [f for f in model.get("findings", []) if f.get("status", "candidate") == "candidate"]
+        pending = [f for f in model.get("findings", []) if f.get("status", "candidate") == "candidate"
+                   and worth_verifying(f, verify_min)]
     pending.sort(key=lambda f: (sev_rank(f["severity"]), f["id"]))
     return [pending[i:i + VERIFY_BATCH] for i in range(0, len(pending), VERIFY_BATCH)]
 
@@ -462,7 +475,7 @@ that evidence first, and confirm only when you cannot find it.
 
 def brief_verify(out: Path, cfg: dict[str, Any], batch: int, second: bool = False) -> Path:
     model = _load_model(out, cfg)
-    batches = verify_batches(model, second)
+    batches = verify_batches(model, second, cfg.get("verify_min", "info"))
     if not batches:
         raise StatemapError("no candidate findings left to verify" + (" that need a second opinion" if second else ""))
     _check_batch(batch, batches)
@@ -868,7 +881,7 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
             lines.append("security: " + ", ".join(
                 f"{c}={comps.get(c, {}).get('security_model', m['security'])}" + (" (stale)" if st == "stale" else "") for c, st in todo_sec)
                 + f"  ({S} brief security <component>)")
-        v1, v2 = verify_batches(model), verify_batches(model, second=True)
+        v1, v2 = verify_batches(model, verify_min=cfg.get("verify_min", "info")), verify_batches(model, second=True)
         if v1:
             lines.append(f"verify: {len(v1)} batch(es) on {m['verify']}  ({S} brief verify <n>)")
         if v2:

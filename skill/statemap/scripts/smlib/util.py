@@ -33,6 +33,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "documents": "off",
     "chunk_lines": 600,
     "ignore": [],
+    # skip: leave out test-data folders (fixtures, testdata...): their bugs are often planted on purpose, and
+    # reviewing them costs time and buries the real findings. include: review them like any other code.
+    "test_data": "skip",
+    # Only findings this severe or worse go to verifiers; less severe ones stay unchecked candidates.
+    # info checks everything.
+    "verify_min": "medium",
     # How many scan snapshots (history/*.json) to keep for `statemap diff`.
     "history_keep": 20,
     "components": {},
@@ -237,6 +243,7 @@ _CONFIG_TYPES: dict[str, tuple[type, ...]] = {
     "repo": (str,), "name": (str,), "privilege_order": (list,), "link_template": (str,),
     "shard_tokens": (int,), "max_parallel": (int,), "large_file_lines": (int,), "chunk_lines": (int,),
     "documents": (str,), "history_keep": (int,), "ignore": (list,), "components": (dict,), "models": (dict,),
+    "test_data": (str,), "verify_min": (str,),
 }
 
 
@@ -252,6 +259,10 @@ def config_errors(cfg: dict[str, Any]) -> list[str]:
     for key in ("shard_tokens", "max_parallel", "large_file_lines", "chunk_lines", "history_keep"):
         if isinstance(cfg.get(key), int) and cfg[key] < 1:
             errors.append(f"{key} must be at least 1")
+    if cfg.get("test_data") not in (None, "skip", "include"):
+        errors.append(f"test_data must be skip or include, not {cfg['test_data']!r}")
+    if isinstance(cfg.get("verify_min"), str) and cfg["verify_min"] not in SEVERITY_ORDER:
+        errors.append(f"verify_min must be one of {', '.join(SEVERITY_ORDER)}, not {cfg['verify_min']!r}")
     for key in ("privilege_order", "ignore"):
         if isinstance(cfg.get(key), list) and not all(isinstance(x, str) for x in cfg[key]):
             errors.append(f"{key} must be a list of strings")

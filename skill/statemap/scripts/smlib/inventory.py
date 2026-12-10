@@ -51,6 +51,9 @@ IGNORED_DIRS = {
     ".gradle", "site-packages", ".terraform", ".cache",
 }
 
+# Test data: sample apps, recorded inputs and snapshots that tests read. Their defects are often planted on purpose.
+TEST_DATA_DIRS = {"fixtures", "__fixtures__", "testdata", "test_data", "test-data", "__snapshots__"}
+
 IGNORED_FILES = {
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "Cargo.lock",
     "go.sum", "Gemfile.lock", "uv.lock", "composer.lock", "Pipfile.lock",
@@ -343,11 +346,13 @@ def _list_files(repo: Path) -> list[str]:
     return sorted(found)
 
 
-def _ignored(rel: str, extra: list[str]) -> str | None:
+def _ignored(rel: str, extra: list[str], skip_test_data: bool = False) -> str | None:
     parts = rel.split("/")
     for part in parts[:-1]:
         if part in IGNORED_DIRS:
             return f"ignored folder {part}"
+        if skip_test_data and part in TEST_DATA_DIRS:
+            return f"test data folder {part} (set test_data to include to review it)"
     name = parts[-1]
     if name in IGNORED_FILES:
         return "lockfile"
@@ -521,6 +526,7 @@ def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> d
     # Ignore patterns come only from the review's own config. A file in the repo under review
     # cannot hide code from the review.
     extra = list(cfg.get("ignore", []))
+    skip_tests = cfg.get("test_data", "skip") == "skip"
     if (repo / ".statemapignore").exists():
         warn(".statemapignore in the repo is not used: copy any patterns you trust into config.json `ignore`")
     out_rel = None
@@ -536,7 +542,7 @@ def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> d
     symbols: list[dict[str, Any]] = []
     listed = _list_files(repo)
     known = dict(LANGUAGES, **(DOC_LANGUAGES if docs_mode != "off" else {}))
-    root = common_root([r for r in listed if known.get(Path(r).suffix.lower()) and not _ignored(r, extra)])
+    root = common_root([r for r in listed if known.get(Path(r).suffix.lower()) and not _ignored(r, extra, skip_tests)])
     frag_names: dict[str, str] = {}
     raw_imports: dict[str, list[tuple[int, int, str, str, str]]] = {}
     for rel in listed:
@@ -571,7 +577,7 @@ def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> d
                          reason=f"its fragment name {fname} is the same as {frag_names[fname.casefold()]}'s on this disk")
             files.append(entry)
             continue
-        reason = _ignored(rel, extra)
+        reason = _ignored(rel, extra, skip_tests)
         if reason:
             entry.update(status="ignored", reason=reason)
             files.append(entry)
