@@ -1,3 +1,6 @@
 #!/bin/sh
 # Refuse the push unless the local gate passes.
+# Git hands a hook its own variables (GIT_DIR and others, set in a worktree). Clear them, so the tests'
+# throwaway repos are not pointed at this one; the gate itself is unchanged.
+unset $(git rev-parse --local-env-vars)
 exec make check

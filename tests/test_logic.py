@@ -108,6 +108,15 @@ class Operators(unittest.TestCase):
         self.assertEqual(logic.solve(big)[0], logic.UNKNOWN)
         self.assertEqual(logic.solve({"all": [t("x", "==", 1), t("x", "==", 2), t("d", "<", "b")]})[0], logic.UNSAT)  # a proved clash still wins
 
+    def test_null_is_a_value_a_variable_can_have(self):
+        # live run 4: null was mistaken for "nothing fits", so every `x == null` guard was called impossible
+        self.assertEqual(logic.solve(t("x", "==", None)), (logic.SAT, {"x": None}))
+        self.assertEqual(logic.solve(t("x", "in", [None, 1]))[0], logic.SAT)
+        self.assertEqual(logic.solve({"all": [t("x", "==", None), t("x", "!=", None)]})[0], logic.UNSAT)
+        self.assertEqual(logic.solve({"all": [t("x", "in", [None]), t("x", "!=", None)]})[0], logic.UNSAT)
+        self.assertTrue(satisfiable([t("x", "==", None)]))
+        self.assertEqual(logic.example_text({"x": None}), "x = null")
+
 
 class Overlap(unittest.TestCase):
     def moves(self, ga, gb):

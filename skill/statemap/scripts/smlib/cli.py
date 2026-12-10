@@ -43,9 +43,11 @@ from .util import (
     out_dir,
     out_lock,
     read_json,
+    read_json_checked,
     sev_rank,
     warn,
     write_json,
+    write_text,
 )
 from .validate import check_fix, check_opportunities, check_review, check_simplify, check_verdict, validate_paths
 
@@ -59,10 +61,14 @@ def cmd_init(args, out: Path) -> int:
         raise StatemapError(f"{cfg_path} exists; pass --force to overwrite it")
     if cfg_path.exists():
         # --force re-points an existing review (for example at a fix worktree) and keeps its settings.
-        cfg = read_json(cfg_path)
+        cfg = read_json_checked(cfg_path, "fix or delete it, then run init again")
+        if not isinstance(cfg, dict):
+            raise StatemapError(f"{cfg_path.name} is not a settings object; fix or delete it, then run init again")
         cfg["repo"] = str(repo)
         if args.name:
             cfg["name"] = args.name
+        elif not isinstance(cfg.get("name"), str) or not cfg["name"].strip():
+            cfg["name"] = repo.name  # a missing or broken name falls back as a new review's would
     else:
         cfg = copy.deepcopy(DEFAULT_CONFIG)
         cfg.update(repo=str(repo), name=args.name or repo.name)
@@ -698,7 +704,7 @@ def cmd_tasks(args, out: Path) -> int:
                   "fixes, so they are not listed here: see the report's Opportunities section. A person promotes one "
                   "with `statemap opportunity promote <id>` to make it work._"]
     path = paths["tasks"]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_text(path, "\n".join(lines) + "\n")
     print(path)
     return 0
 
@@ -1083,6 +1089,11 @@ def main(argv: list[str] | None = None) -> int:
     out = out_dir(args.out)
     handler = globals()[f"cmd_{args.cmd}"]
     try:
+        if args.cmd == "init" and not out.exists() and Path(args.repo).expanduser().is_dir():
+            try:  # made before the lock, so two first `init`s into one new folder meet at the same lock
+                out.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise StatemapError(f"cannot make {out}: {exc}") from exc
         with out_lock(out):
             return handler(args, out)
     except StatemapError as exc:

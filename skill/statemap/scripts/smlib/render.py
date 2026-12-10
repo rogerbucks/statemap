@@ -17,7 +17,7 @@ from typing import Any
 
 from . import delta, plain
 from .checks import statuses
-from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn
+from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn, write_text
 
 SEVERITIES = SEVERITY_ORDER
 OPEN = set(statuses("shown"))  # the lifecycle table in checks.py decides what is still on show
@@ -1446,5 +1446,5 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         f'<ul class="toc">{toc}</ul></div></nav>'
         f'<main id="main" tabindex="-1">{body}</main><script type="application/json" id="sm-data">{interaction_data(ctx)}</script><script>{JS}</script></body></html>\n'
     )
-    paths["report"].write_text(page, encoding="utf-8")
+    write_text(paths["report"], page)
     return paths["report"]

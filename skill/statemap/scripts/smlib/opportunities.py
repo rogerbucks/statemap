@@ -68,14 +68,25 @@ def load(out: Path) -> tuple[list[dict[str, Any]], list[str]]:
     return opps, bad
 
 
-def promoted(out: Path) -> list[dict[str, Any]]:
+def promoted(out: Path, strict: bool = False) -> list[dict[str, Any]]:
+    """The promoted opportunities. Reading for the report, a bad file is a warning; before a write
+    (strict), it is an error, so a rewrite never drops the promotions already recorded."""
     path = out / PROMOTED_FILE
     if not path.exists():
         return []
     try:
-        return read_json(path).get("promoted", [])
-    except (OSError, ValueError):
-        warn(f"{PROMOTED_FILE} is not JSON; promoted opportunities were not loaded")
+        doc = read_json(path)
+        if strict and not (isinstance(doc, dict) and "promoted" in doc):
+            raise ValueError("no 'promoted' list")
+        rows = doc.get("promoted", [])
+        if not isinstance(rows, list) or not all(isinstance(r, dict) and "id" in r for r in rows):
+            raise ValueError("'promoted' is not a list of records with ids")
+        return rows
+    except (OSError, ValueError, AttributeError) as exc:
+        if strict:
+            raise StatemapError(f"{PROMOTED_FILE} is unreadable ({exc}); fix or restore it before promoting, "
+                                "so the promotions it holds are not lost") from exc
+        warn(f"{PROMOTED_FILE} is unreadable; promoted opportunities were not loaded")
         return []
 
 
@@ -95,7 +106,7 @@ def promote(out: Path, oid: str, note: str = "") -> dict[str, Any]:
     match = next((o for o in opps if o["id"] == oid), None)
     if match is None:
         raise StatemapError(f"no opportunity {oid!r}: `statemap opportunity list` shows the ids")
-    rows = promoted(out)
+    rows = promoted(out, strict=True)
     if any(r["id"] == oid for r in rows):
         raise StatemapError(f"{oid} is already promoted")
     keep = {k: v for k, v in match.items() if k != "covers"}

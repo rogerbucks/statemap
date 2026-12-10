@@ -49,7 +49,7 @@ from .checks import (
     states_of,
 )
 from .model import build_events, event_key, lift_architecture
-from .util import SCHEMA_DIR, SEVERITY_ORDER, StatemapError, bundle_paths, now_iso, read_json, sev_rank, warn, write_json
+from .util import SCHEMA_DIR, SEVERITY_ORDER, StatemapError, bundle_paths, now_iso, read_json, sev_rank, warn, write_json, write_text
 
 PLANNED_DIR = "planned"
 CONFIDENCE = ("high", "medium", "low")
@@ -998,7 +998,7 @@ def _brief(out: Path, cfg: dict[str, Any], template: str, name: str, values: dic
     model = _model(out, cfg)
     inv = read_json(out / "inventory.json") if (out / "inventory.json").exists() else None
     dig = out / "mission-digest.md"
-    dig.write_text(mission.digest(model, inv), encoding="utf-8")
+    write_text(dig, mission.digest(model, inv))
     target = plan_dir(out) / f"{values['PLAN_ID']}.json"
     values = dict(values, REPO=str(cfg["repo"]), DIGEST=str(dig), SCHEMA=str(SCHEMA_DIR / "planned.schema.json"),
                   TARGET=str(target), VALIDATE=_cmd(out) + f" validate --planned {_q(target)}",
