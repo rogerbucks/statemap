@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .checks import FIX_ROUND_CAP, statuses
+from .checks import FIX_ROUND_CAP, statuses, worth_verifying
 from .inventory import extractable, fragment_state
 from .util import (
     REFERENCES_DIR,
@@ -424,12 +424,6 @@ def needs_second_opinion(f: dict[str, Any]) -> bool:
     # The more severe of what the check said and what a verifier ruled: lowering must not skip it, raising must not either.
     sev = min(f.get("found_severity") or f["severity"], f["severity"], key=sev_rank)
     return sev == "critical" or (f["category"] == "security" and sev == "high")
-
-
-def worth_verifying(f: dict[str, Any], verify_min: str) -> bool:
-    """As severe as verify_min or worse, by the more severe of what the check said and what a verifier ruled."""
-    sev = min(f.get("found_severity") or f["severity"], f["severity"], key=sev_rank)
-    return sev_rank(sev) <= sev_rank(verify_min)
 
 
 def unchecked_below(model: dict[str, Any], verify_min: str) -> int:

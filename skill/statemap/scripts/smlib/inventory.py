@@ -346,12 +346,40 @@ def _list_files(repo: Path) -> list[str]:
     return sorted(found)
 
 
-def _ignored(rel: str, extra: list[str], skip_test_data: bool = False) -> str | None:
+TEST_ROOTS = {"tests", "test", "spec", "specs", "__tests__", "testing"}
+
+
+def _is_test_root(part: str) -> bool:
+    return part in TEST_ROOTS or part.endswith(("_test", "_tests"))
+
+
+def _test_data_part(parts: list[str], go_dirs: set[str]) -> str | None:
+    """The folder that makes this path test data, or None.
+
+    The repo under review is untrusted, so a folder name alone must not hide code: a test-data
+    folder counts only under a test root. The exception is Go's testdata, which the Go tool
+    never builds, so it counts anywhere below a go.mod.
+    """
+    under_test = False
+    for i, part in enumerate(parts[:-1]):
+        if part in TEST_DATA_DIRS and under_test:
+            return part
+        before = "/".join(parts[:i])
+        if part == "testdata" and any(d == "" or before == d or before.startswith(d + "/") for d in go_dirs):
+            return part
+        if _is_test_root(part):
+            under_test = True
+    return None
+
+
+def _ignored(rel: str, extra: list[str], skip_test_data: bool = False, go_dirs: set[str] | None = None) -> str | None:
     parts = rel.split("/")
     for part in parts[:-1]:
         if part in IGNORED_DIRS:
             return f"ignored folder {part}"
-        if skip_test_data and part in TEST_DATA_DIRS:
+    if skip_test_data:
+        part = _test_data_part(parts, go_dirs or set())
+        if part:
             return f"test data folder {part} (set test_data to include to review it)"
     name = parts[-1]
     if name in IGNORED_FILES:
@@ -541,8 +569,9 @@ def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> d
     files: list[dict[str, Any]] = []
     symbols: list[dict[str, Any]] = []
     listed = _list_files(repo)
+    go_dirs = {r.rpartition("/")[0] for r in listed if r.rsplit("/", 1)[-1] == "go.mod"}
     known = dict(LANGUAGES, **(DOC_LANGUAGES if docs_mode != "off" else {}))
-    root = common_root([r for r in listed if known.get(Path(r).suffix.lower()) and not _ignored(r, extra, skip_tests)])
+    root = common_root([r for r in listed if known.get(Path(r).suffix.lower()) and not _ignored(r, extra, skip_tests, go_dirs)])
     frag_names: dict[str, str] = {}
     raw_imports: dict[str, list[tuple[int, int, str, str, str]]] = {}
     for rel in listed:
@@ -577,7 +606,7 @@ def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> d
                          reason=f"its fragment name {fname} is the same as {frag_names[fname.casefold()]}'s on this disk")
             files.append(entry)
             continue
-        reason = _ignored(rel, extra, skip_tests)
+        reason = _ignored(rel, extra, skip_tests, go_dirs)
         if reason:
             entry.update(status="ignored", reason=reason)
             files.append(entry)
@@ -634,6 +663,7 @@ def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> d
 
     current = {f["path"] for f in files}
     deleted = sorted(p for p in previous if p not in current)
+    skipped_test_data = sum(1 for f in files if str(f.get("reason", "")).startswith("test data folder"))
     inv = {
         "schema": "statemap.inventory/1",
         "generated": now_iso(),
@@ -641,12 +671,17 @@ def run_inventory(out: Path, cfg: dict[str, Any], since: str | None = None) -> d
         "root": root,
         "files": files,
         "deleted": deleted,
+        "test_data_skipped": skipped_test_data,
     }
     if scope:
         inv["scope"] = scope
     write_json(inv_path, inv)
     write_json(out / "symbols.json", {"schema": "statemap.symbols/1", "symbols": symbols,
                                       "imports": import_aliases(raw_imports)})
+    if skipped_test_data:
+        print(f"{skipped_test_data} file(s) skipped as test data (config test_data=include reviews them)")
+    # Fragments of files now left out by config (ignored or generated) stay on disk, so reverting the setting
+    # reuses them; load_fragments skips them meanwhile. Only deleted files lose their fragment.
     for rel in deleted:
         frag = out / "fragments" / fragment_name(rel)
         if frag.exists():

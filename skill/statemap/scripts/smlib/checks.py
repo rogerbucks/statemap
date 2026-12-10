@@ -1176,6 +1176,12 @@ def _keep_fix_count(f: dict[str, Any], old: dict[str, Any]) -> None:
             f[k] = old[k]
 
 
+def _keep_severity(f: dict[str, Any], old: dict[str, Any]) -> None:
+    """A finding sent back to candidate remembers the most severe rating it has had, so a verifier's raised
+    severity still counts when deciding who checks it again."""
+    f["found_severity"] = min(old.get("found_severity") or old["severity"], old["severity"], f["severity"], key=sev_rank)
+
+
 def _code_changed(model: dict[str, Any], old: dict[str, Any]) -> bool:
     hashes = model.get("file_hashes") or {}
     return any(hashes.get(p) != sha for p, sha in (old.get("verdict_hashes") or {}).items())
@@ -1184,13 +1190,31 @@ def _code_changed(model: dict[str, Any], old: dict[str, Any]) -> bool:
 GAP_LINE_SLACK = 10
 
 
-def match_gaps(model: dict[str, Any]) -> None:
+def worth_verifying(f: dict[str, Any], verify_min: str) -> bool:
+    """Sent to verifiers: as severe as verify_min or worse (by the more severe of what the check said and what a
+    verifier ruled), or already holding a verdict that is not a rejection, so a recheck is never skipped."""
+    if (f.get("previous_verdict") or {}).get("status") not in (None, "rejected"):
+        return True
+    sev = min(f.get("found_severity") or f["severity"], f["severity"], key=sev_rank)
+    return sev_rank(sev) <= sev_rank(verify_min)
+
+
+def _covers_gaps(f: dict[str, Any], verify_min: str) -> bool:
+    """Any finding that is not rejected covers a gap, except a candidate that will never go to verifiers."""
+    st = f.get("status", "candidate")
+    if st == "rejected":
+        return False
+    return st != "candidate" or worth_verifying(f, verify_min)
+
+
+def match_gaps(model: dict[str, Any], verify_min: str = "medium") -> None:
     """Mark a verifier-reported gap covered once a live finding points at the same code.
 
     Same file, a line within a few lines, and the same check when the gap names one. The
-    gap stays open until then, so a miss cannot drop out of sight.
+    gap stays open until then, so a miss cannot drop out of sight. A candidate that will never
+    be verified (below verify_min) does not count.
     """
-    live = [f for f in model.get("findings", []) if f.get("status") != "rejected"]
+    live = [f for f in model.get("findings", []) if _covers_gaps(f, verify_min)]
     for g in model.get("gaps", []):
         if g.get("status") == "dismissed":
             continue
@@ -1230,7 +1254,7 @@ def _source_withdrawn(model: dict[str, Any], f: Finding) -> bool:
 
 
 def analyse(model: dict[str, Any], only: set[str] | None = None,
-            baseline: dict[str, str] | None = None) -> dict[str, int]:
+            baseline: dict[str, str] | None = None, verify_min: str = "medium") -> dict[str, int]:
     """Re-derive findings, carrying verdicts over by finding id. Returns counts.
 
     With `only`, findings from checks that did not run are kept exactly as they were. A
@@ -1256,13 +1280,14 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             continue
         if old.get("status", "candidate") == "candidate":
             # Still waiting for its verdict: keep why it is waiting.
-            for k in ("recheck", "previous_verdict"):
+            for k in ("recheck", "previous_verdict", "found_severity"):
                 if k in old:
                     f[k] = old[k]
             continue
         if f["id"] in reasons:
             f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
                                      "note": "a machine this finding depends on changed; verify again"}
+            _keep_severity(f, old)
             _keep_fix_count(f, old)
             f["recheck"] = {"reason": reasons[f["id"]]}
             continue
@@ -1285,6 +1310,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
             if old.get("status") in VERIFIED and _code_changed(model, old):
                 f["previous_verdict"] = {"status": old["status"], "reason": old.get("verdict_reason", ""),
                                          "note": "the code changed since this verdict; verify again"}
+                _keep_severity(f, old)
                 _keep_fix_count(f, old)
                 continue
             for k in VERDICT_KEYS:
@@ -1310,7 +1336,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
     model["findings"] = fresh
     mission.adjust_findings(model)
     fresh = model["findings"]
-    match_gaps(model)
+    match_gaps(model, verify_min)
     mission.trace(model)
     counts: dict[str, int] = defaultdict(int)
     for f in fresh:

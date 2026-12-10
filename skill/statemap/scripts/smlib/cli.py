@@ -251,7 +251,7 @@ def cmd_analyse(args, out: Path) -> int:
     model = _load(out, cfg)
     only = set(args.only.split(",")) if args.only else None
     snap = delta.latest_snapshot(out)
-    counts = analyse(model, only, baseline=snap.get("files") if snap else None)
+    counts = analyse(model, only, baseline=snap.get("files") if snap else None, verify_min=cfg["verify_min"])
     rechecks = [f for f in model["findings"] if f.get("recheck")]
     if rechecks:
         print(f"{len(rechecks)} finding(s) sent back to verification because a machine they depend on changed:")
@@ -466,7 +466,7 @@ def cmd_verdicts(args, out: Path) -> int:
             f["verdict_severity"] = min(sevs, key=sev_rank)
             f["severity"] = f["verdict_severity"]
         f["verdict_hashes"] = {p: hashes[p] for p in sorted(_finding_files(f)) if p in hashes}
-    match_gaps(model)
+    match_gaps(model, cfg["verify_min"])
     _save_then_archive(out, cfg, model, done)
     print(f"applied verdicts to {len(new)} finding(s), {disagreements} disagreement(s) marked uncertain, "
           f"{skipped} skipped (finding in the fix loop), refused {refused}")
@@ -620,7 +620,7 @@ def cmd_gap(args, out: Path) -> int:
         g.pop("dismissed_reason", None)
         g.pop("dismissed_at", None)
         g["status"] = "open"
-    match_gaps(model)
+    match_gaps(model, cfg["verify_min"])
     _save(out, cfg, model)
     print(f"{g['id']} is {g['status']}")
     return 0
