@@ -1,16 +1,52 @@
-.smv{border:1px solid #DADCE0;border-radius:10px;background:#FAFAF9;overflow:hidden;color:#202124}
-.smv-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid #E3E5E8;background:#FFFFFF}
-.smv-btn{font:inherit;font-size:13px;line-height:1;padding:7px 10px;min-height:30px;border:1px solid #DADCE0;border-radius:6px;background:#FFFFFF;color:#202124;cursor:pointer}
-.smv-btn:hover{background:#F1F3F4}.smv-btn:focus-visible,.smv-find:focus-visible,.smv-port:focus-visible{outline:2px solid #1A56DB;outline-offset:1px}
+.smv{position:relative;border:1px solid #DADCE0;border-radius:10px;background:#FAFAF9;color:#202124}
+.smv [hidden]{display:none!important}
+.smv>:first-child{border-top-left-radius:10px;border-top-right-radius:10px}.smv>:last-child{border-bottom-left-radius:10px;border-bottom-right-radius:10px}
+.smv-bar{display:flex;flex-wrap:nowrap;gap:4px;align-items:center;padding:5px 6px;border-bottom:1px solid #E3E5E8;background:#FFFFFF;overflow:hidden}
+.smv-btn{font:inherit;font-size:13px;line-height:1.2;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex:none;min-width:32px;min-height:32px;padding:6px 7px;border:1px solid #DADCE0;border-radius:6px;background:#FFFFFF;color:#202124;cursor:pointer;white-space:nowrap}
+.smv-btn:hover{background:#F1F3F4}
+.smv-btn:focus-visible,.smv-find:focus-visible,.smv-port:focus-visible,.smv-mini-grip:focus-visible,.smv-flow-cap:focus-visible{outline:2px solid #1A56DB;outline-offset:1px}
 .smv-btn.on{background:#1A56DB;border-color:#1A56DB;color:#FFFFFF}
-.smv-find{font:inherit;font-size:13px;padding:6px 9px;min-height:30px;border:1px solid #DADCE0;border-radius:6px;width:150px;background:#FFFFFF;color:#202124}
+.smv-btn[aria-disabled=true]{opacity:.45;cursor:default}
+.smv-ico{display:block;flex:none}
+/* Words beside the icons: on request (Show labels), in the More menu, and always when the device asks for more contrast or forced colours */
+.smv-lbl{display:none}
+.smv.smv-labels .smv-lbl,.smv-menu .smv-lbl,.smv-flow-float.smv-labels .smv-lbl{display:inline}
+@media (prefers-contrast:more),(forced-colors:active){.smv .smv-lbl,.smv-flow-float .smv-lbl{display:inline}.smv .smv-btn,.smv-flow-float .smv-btn{border-color:currentColor}}
+.smv-more{margin-left:auto}
+.smv-findw{display:inline-flex;gap:4px;align-items:center;flex:none}
+.smv-find{font:inherit;font-size:13px;padding:6px 9px;min-height:32px;border:1px solid #DADCE0;border-radius:6px;width:150px;background:#FFFFFF;color:#202124}
+.smv-menu{position:absolute;z-index:8;display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:6px;min-width:210px;max-width:calc(100% - 8px);max-height:min(70vh,440px);overflow:auto;background:#FFFFFF;border:1px solid #DADCE0;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.16)}
+.smv-menu .smv-btn{justify-content:flex-start;width:100%}
+.smv-menu .smv-findw{display:flex;flex-wrap:wrap}.smv-menu .smv-find{width:100%}
+.smv-switch{border-top-color:#E3E5E8}
+.smv-switch::after{content:"Off";margin-left:auto;padding-left:12px;font-size:12px;color:#5F6368}
+.smv-switch[aria-checked=true]::after{content:"On";color:#1A56DB;font-weight:600}
 .smv-port{position:relative;overflow:hidden;cursor:grab;touch-action:pan-x pan-y;background:#FAFAF9}
 .smv-port.dragging{cursor:grabbing}
 .smv-port svg.smv-svg{display:block}
 .smv-status{font-size:12.5px;color:#5F6368;padding:0 10px;min-height:0}
 .smv-status:not(:empty){padding:5px 10px;border-top:1px solid #E3E5E8;background:#FFFFFF}
-.smv-mini{position:absolute;right:8px;bottom:8px;background:#FFFFFF;border:1px solid #DADCE0;border-radius:6px;padding:3px;box-shadow:0 1px 4px rgba(0,0,0,.12);cursor:pointer;line-height:0}
-.smv-mini[hidden]{display:none}
+.smv-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+/* The map, docked beside the drawing on its right: a grip on its left edge to resize it, minimise to a tab, enlarge */
+.smv-stage{display:flex;align-items:stretch;min-width:0}.smv-stage>.smv-port{flex:1;min-width:0}
+.smv-mini{position:relative;flex:none;display:flex;flex-direction:column;min-width:120px;background:#FFFFFF;border-left:1px solid #DADCE0;cursor:default}
+.smv-mini-head{display:flex;align-items:center;gap:4px;padding:3px 4px 3px 14px;font-size:12px;color:#5F6368}
+.smv-mini-title{margin-right:auto;font-weight:600}
+.smv-btn-s{min-width:26px;min-height:26px;padding:3px}
+.smv-mini-body{padding:0 6px 6px 14px;line-height:0;touch-action:none;cursor:crosshair}
+.smv-mini-grip{position:absolute;left:0;top:0;bottom:0;width:10px;cursor:ew-resize;touch-action:none}
+.smv-mini-grip::before{content:"";position:absolute;left:3px;top:50%;height:28px;margin-top:-14px;border-left:3px dotted #9AA0A6}
+.smv-mini-tab{position:absolute;top:6px;right:6px;z-index:3}
+.smv-fab{display:none}
+/* The flow: a step bar along the bottom edge of the drawing */
+.smv-flow{background:#FFFFFF;border-top:1px solid #E3E5E8}
+.smv-flow-prog{height:4px;background:#E8EAED}
+.smv-flow-fill{height:100%;width:0;background:#1A56DB;transition:width .3s}
+.smv-flow-row{display:flex;align-items:center;gap:4px;padding:5px 6px}
+.smv-flow-cap{flex:1;min-width:0;text-align:left;font:inherit;font-size:13.5px;line-height:1.35;padding:5px 8px;min-height:32px;border:1px solid transparent;border-radius:6px;background:none;color:#202124;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.smv-flow-cap:hover{border-color:#DADCE0}.smv-flow-cap:hover .smv-flow-text{text-decoration:underline}
+.smv-flow-count{font-weight:600}
+.smv-flow-float{position:fixed;left:12px;right:12px;bottom:12px;z-index:55;border:1px solid #DADCE0;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .smv-svg .edge,.smv-svg .node,.smv-svg .smv-label{cursor:pointer;transition:opacity .15s}.smv-svg .smv-bbox,.smv-svg .smv-link{transition:opacity .15s}
 .smv-svg .smv-go{cursor:pointer}.smv-svg .smv-go:hover rect{fill:#202124}
 .smv-svg.smv-hover .edge:not(.smv-near),.smv-svg.smv-hover .node:not(.smv-near),.smv-svg.smv-hover .smv-label:not(.smv-near),.smv-svg.smv-hover .smv-bbox:not(.smv-near),.smv-svg.smv-hover .smv-link:not(.smv-near){opacity:.28}
@@ -19,9 +55,27 @@
 .smv-svg .edge-row:focus-visible>rect,.smv-svg .smv-go:focus-visible rect{stroke:#1A56DB;stroke-width:2.5}
 .smv-svg g:focus{outline:none}
 .smv.smv-full,.smv:fullscreen{position:fixed;inset:0;z-index:50;border-radius:0;display:flex;flex-direction:column}
-.smv.smv-full .smv-port,.smv:fullscreen .smv-port{flex:1;height:auto!important;touch-action:none}
-@media (prefers-reduced-motion:reduce){.smv-svg .edge,.smv-svg .node,.smv-svg .smv-label,.smv-svg .smv-bbox,.smv-svg .smv-link{transition:none}}
-@media print{.smv-bar,.smv-mini,.smv-status{display:none}.smv-port{height:auto!important;overflow:visible}
+.smv.smv-full>*,.smv:fullscreen>*{border-radius:0}
+.smv.smv-full .smv-stage,.smv:fullscreen .smv-stage{flex:1;min-height:0}
+.smv.smv-full .smv-port,.smv:fullscreen .smv-port{height:auto!important;touch-action:none}
+/* An explanation opened from the flow, or in full screen, sits inside the drawing's view */
+.smv .ctx.ctx-in-view{position:absolute;z-index:60;top:48px;right:8px;bottom:8px;left:auto;width:min(380px,calc(100% - 16px));max-height:none;overflow:auto}
+.smv:has(>.ctx.ctx-in-view:not([hidden])) .smv-port{min-height:340px}
+/* Above the step bar, however many lines its caption takes: the viewer measures the bar into --smv-flow-h */
+.smv.smv-flowing .ctx.ctx-in-view{bottom:calc(var(--smv-flow-h,76px) + 8px)}
+/* Phones (a narrow screen or a finger for a pointer): one round button opens the controls; the drawing takes most of the screen */
+@media (max-width:639.98px),(pointer:coarse){
+ .smv .smv-fab{display:inline-flex;position:absolute;right:10px;bottom:10px;z-index:6;min-width:44px;min-height:44px;border-radius:22px;box-shadow:0 2px 8px rgba(0,0,0,.22)}
+ .smv-bar{display:none;position:absolute;top:6px;left:6px;right:6px;z-index:7;border:1px solid #DADCE0;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,.16)}
+ .smv.smv-bar-open .smv-bar{display:flex}
+ .smv-btn{min-width:40px;min-height:40px}.smv-btn-s{min-width:32px;min-height:32px}
+ .smv-flow-row{flex-wrap:wrap}.smv-flow-cap{flex:1 1 100%;order:1;max-height:calc(4.05em + 12px);overflow-y:auto}.smv-flow-row [data-fb=stop]{margin-left:auto}
+ /* the buttons come first; a long caption scrolls within about three lines, and pressing it opens the whole explanation */
+ .smv-flow.playing .smv-flow-row{flex-wrap:nowrap;padding:1px 6px}.smv-flow.playing .smv-flow-cap{flex:1 1 auto;order:0}
+ .smv-flow.playing .smv-flow-text,.smv-flow.playing [data-fb=back],.smv-flow.playing [data-fb=next],.smv-flow.playing [data-fb=stop]{display:none}
+ .smv-flow.playing .smv-btn{min-height:30px;min-width:30px;padding:2px}.smv-flow.playing .smv-flow-cap{min-height:30px;padding:2px 6px;font-size:12.5px}
+}
+@media (forced-colors:active){.smv-flow-fill{background:Highlight;forced-color-adjust:none}}
+@media (prefers-reduced-motion:reduce){.smv-svg .edge,.smv-svg .node,.smv-svg .smv-label,.smv-svg .smv-bbox,.smv-svg .smv-link,.smv-flow-fill{transition:none}}
+@media print{.smv-bar,.smv-menu,.smv-mini,.smv-mini-tab,.smv-fab,.smv-status,.smv-flow{display:none!important}.smv-port{height:auto!important;overflow:visible}
 .smv-svg{width:auto!important;max-width:100%!important;height:auto!important;max-height:none!important}}
-
-.smv .ctx.ctx-in-full{position:absolute;z-index:60;top:52px;right:12px;bottom:12px;left:auto;width:min(380px,calc(100% - 24px));max-height:none}

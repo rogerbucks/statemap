@@ -2,8 +2,10 @@
    A layered drawing made for state machines. Stages are filled circles with their names inside; each path is its
    own line with its words written along it, in a gap the line leaves for them; dark boxes stand for parts whose
    inside is not drawn here (an outside system, a sub-process drawn elsewhere, code the review did not read).
-   Nothing is drawn over a circle, a box or another path's words. Controls for small and large machines: fit, zoom,
-   pan, 1:1, direction, words or numbers only, find a stage, focus on a stage, full screen, minimap, download.
+   Nothing is drawn over a circle, a box or another path's words. Controls for small and large machines, each an icon
+   with its name (words beside it on request): fit, zoom, pan, 1:1, direction, words or numbers only, find a stage,
+   focus on a stage, show the flow step by step, full screen, copy as a picture, and a map docked to the side.
+   On a phone the controls fold into one button. Choices (labels shown, the map's size) stay in this browser only.
    No outside code; the page reads without it (each drawing keeps a plain fallback underneath).
    Colour means something or it is grey: problems red to amber, the path being followed blue, everything else neutral. */
 (function () {
@@ -130,20 +132,69 @@
   // Ids come from the code under review, so tables keyed by them must not inherit anything ("constructor", "__proto__").
   function dict() { return Object.create(null); }
   // Items are circles, boxes and points along long paths. Ranks run along the main axis (u); order within a rank across it (v).
+  // Lines that cross at right angles, away from their ends: the number the drawing reports.
+  function crossCount(lines) {
+    var segs = [];
+    lines.forEach(function (pts, li) {
+      for (var i = 0; i + 1 < pts.length; i++) { segs.push({ li: li, p: pts[i], q: pts[i + 1], lev: Math.abs(pts[i][1] - pts[i + 1][1]) < 0.6 }); }
+    });
+    var n = 0;
+    for (var a = 0; a < segs.length; a++) {
+      for (var b = a + 1; b < segs.length; b++) {
+        var x = segs[a], y = segs[b];
+        if (x.li === y.li || x.lev === y.lev) { continue; }
+        var h = x.lev ? x : y, v = x.lev ? y : x, cx = v.p[0], cy = h.p[1];
+        if (Math.min(h.p[0], h.q[0]) + 1 < cx && cx < Math.max(h.p[0], h.q[0]) - 1 &&
+            Math.min(v.p[1], v.q[1]) + 1 < cy && cy < Math.max(v.p[1], v.q[1]) - 1) { n++; }
+      }
+    }
+    return n;
+  }
+  // One box per outside part. A box is drawn as a copy beside each stage it touches only where that crosses fewer
+  // lines, or saves a long dotted run (a copy has to save more than COPY_COST px of dotted line to be worth drawing).
+  var COPY_COST = 900;
+  function score(l) { return l.crossings * 1e6 + l.copies * COPY_COST + l.dotted; }
   function layout(g, opts) {
+    var split = dict(), best = layoutOnce(g, opts, split, true), carry = true, nb = (g.boxes || []).length;
+    if (best.crossings) {  // long paths carried straight usually read best; not when that crosses more lines
+      var loose = layoutOnce(g, opts, split, false);
+      if (loose.crossings < best.crossings) { best = loose; carry = false; }
+    }
+    function trySplit(trial) {
+      var l = layoutOnce(g, opts, trial, carry);
+      if (score(l) < score(best)) { best = l; split = trial; }
+    }
+    if (nb && nb <= 4) {  // few boxes: every choice of which to copy
+      for (var mask = 1; mask < (1 << nb); mask++) {
+        var trial = dict();
+        for (var i = 0; i < nb; i++) { if (mask & (1 << i)) { trial[i] = true; } }
+        trySplit(trial);
+      }
+    } else {
+      (g.boxes || []).forEach(function (bx, i) {
+        if (!best.crossings && !best.dotted) { return; }
+        var trial = dict();
+        Object.keys(split).forEach(function (k) { trial[k] = true; });
+        trial[i] = true;
+        trySplit(trial);
+      });
+    }
+    return best;
+  }
+  function layoutOnce(g, opts, split, carry) {
     var LR = opts.dir !== 'TB', numbersOnly = opts.labels === 'numbers';
-    var SIDE = LR ? -1 : 1;  // the side a path back into the same stage goes round: above left to right, right top to bottom
+    var SIDE = LR ? -1 : 1;  // the side paths back into the same stage go round: above left to right, right top to bottom
     var items = dict(), order = [];
     function add(it) { items[it.id] = it; order.push(it); return it; }
-    var startIds = g.start.filter(function (s) { return g.states.some(function (x) { return x.id === s; }); });
-    if (startIds.length) { add({ id: '\u0000start', kind: 'startdot', w: 10, h: 10, R: 5, ringH: 0 }); }
     g.states.forEach(function (s) {
       var fit = circleFit(s.name || ''), nRings = (s.end ? 1 : 0) + (s.sev ? 1 : 0);
       var R = fit.r + RING_GAP * nRings + (nRings ? 1.5 : 0);
       add({ id: s.id, kind: 'state', sk: s.kind || 'normal', end: !!s.end, sev: s.sev, name: s.name, lines: fit.lines,
             r: fit.r, R: R, w: 2 * R, h: 2 * R, rings: [] });
     });
-    if (!order.length) { return { boxes: [], edges: [], w: 32, h: 32, crossings: 0, dir: LR ? 'LR' : 'TB' }; }
+    if (!order.length) { return { boxes: [], edges: [], w: 32, h: 32, crossings: 0, dir: LR ? 'LR' : 'TB', dotted: 0, copies: 0 }; }
+    var startIds = [];
+    (g.start || []).forEach(function (s) { if (items[s] && items[s].kind === 'state' && startIds.indexOf(s) < 0) { startIds.push(s); } });
     var edges = [];
     function worst(list) {
       return list.reduce(function (m, e) { return e.sev && (!m || SEV_RANK[e.sev] < SEV_RANK[m]) ? e.sev : m; }, null);
@@ -172,15 +223,18 @@
         if (e0.f === e0.t) { items[e0.f].rings.push({ e: merged([e0]), lab: lab }); return; }
         edges.push({ e: merged([e0]), lab: lab, f: e0.f, t: e0.t });
       });
-      order.forEach(function (it) {  // past three paths back into one stage, the rest share the third ring
-        if (!it.rings || it.rings.length <= 3) { return; }
-        var rest = it.rings.slice(2), all = [];
-        rest.forEach(function (x) { all = all.concat(x.e.list); });
-        it.rings = it.rings.slice(0, 2).concat([{ e: merged(all), lab: sized(stackLabels(rest.map(function (x) { return x.lab; })), LR) }]);
+      order.forEach(function (it) {  // past two paths back into one stage, they share two arcs, half on each side
+        if (!it.rings || it.rings.length <= 2) { return; }
+        var half = Math.ceil(it.rings.length / 2);
+        it.rings = [it.rings.slice(0, half), it.rings.slice(half)].map(function (part) {
+          var all = [];
+          part.forEach(function (x) { all = all.concat(x.e.list); });
+          return { e: merged(all), lab: sized(stackLabels(part.map(function (x) { return x.lab; })), LR) };
+        });
       });
     }
-    startIds.forEach(function (s) { edges.push({ e: { n: 0, start: true, ns: [] }, lab: null, f: '\u0000start', t: s }); });
-    // Dark boxes hang off the stages their paths leave: a line in for what starts a path, out for what a path sends.
+    // Dark boxes: one per outside part, with a line to each stage its paths leave: in for what starts a path, out for
+    // what a path sends. Each line meets the box at a port of its own.
     var byN = dict();
     g.edges.forEach(function (e) { byN[e.n] = e; });
     (g.boxes || []).forEach(function (bx, i) {
@@ -196,7 +250,9 @@
         return keys.map(function (k) { return { state: k, ns: out[k] }; });
       }
       if (bx.kind === 'sub') {
-        if (items[bx.state] && items[bx.state].kind === 'state') { links.push({ f: bx.state, t: bid, words: 'expanded by', anchor: bx.state }); }
+        (bx.states || [bx.state]).forEach(function (st) {  // every stage this one sub-process works out
+          if (items[st] && items[st].kind === 'state') { links.push({ f: st, t: bid, words: 'expanded by', anchor: st }); }
+        });
       } else {
         byState(bx['in']).forEach(function (x) {
           links.push({ f: bid, t: x.state, anchor: x.state, words: (x.ns.length > 1 ? 'starts paths ' : 'starts path ') + listN(x.ns) });
@@ -206,22 +262,31 @@
           links.push({ f: x.state, t: bid, anchor: x.state, words: (x.ns.length > 1 ? 'paths ' : 'path ') + listN(x.ns) + ' ' + verb });
         });
       }
-      // A box drawn once per stage it touches, beside that stage, rather than once with lines across the whole drawing.
+      if (!links.length) { return; }
+      // Drawn once, unless one copy beside each stage it touches is what keeps its lines from crossing others.
       var copies = dict(), keys = [];
-      links.forEach(function (l) { if (!copies[l.anchor]) { copies[l.anchor] = []; keys.push(l.anchor); } copies[l.anchor].push(l); });
-      keys.forEach(function (anchor, k) {
-        var cid = bid + '_' + k, tag = i + '.' + k;
-        add(bboxItem(bx, cid, tag));
-        copies[anchor].forEach(function (l) {
-          edges.push({ e: { n: 0, link: true, ns: [], words: l.words }, box: tag, anchor: l.anchor,
-                       lab: numbersOnly ? null : sized(linkLabel(l.words), LR), f: l.f === bid ? cid : l.f, t: l.t === bid ? cid : l.t });
+      links.forEach(function (l) {
+        var at = split && split[i] ? l.anchor : '';
+        if (!copies[at]) { copies[at] = []; keys.push(at); }
+        copies[at].push(l);
+      });
+      keys.forEach(function (at, k) {
+        var cid = k ? bid + '_' + k : bid;
+        add(bboxItem(bx, cid, String(i)));
+        copies[at].forEach(function (l) {
+          edges.push({ e: { n: 0, link: true, ns: [], words: l.words }, box: String(i), anchor: l.anchor,
+                       lab: numbersOnly ? null : sized(linkLabel(l.words), LR),
+                       f: l.f === bid ? cid : l.f, t: l.t === bid ? cid : l.t });
         });
       });
     });
+    edges.forEach(function (ed) { ed.fromBox = items[ed.f].kind === 'bbox'; ed.toBox = items[ed.t].kind === 'bbox'; });
 
     // 1. Break cycles: depth-first from the start; a path back to a stage on the current route is drawn reversed.
+    // Lines to dark boxes play no part in where the stages go: the boxes are placed after, beside what they touch.
+    function boxLine(ed) { return ed.fromBox || ed.toBox; }
     var outs = dict(); order.forEach(function (it) { outs[it.id] = []; });
-    edges.forEach(function (ed) { outs[ed.f].push(ed); });
+    edges.forEach(function (ed) { if (!boxLine(ed)) { outs[ed.f].push(ed); } });
     var state = dict();
     function dfs(root) {
       var stack = [[root, 0]]; state[root] = 1;
@@ -232,18 +297,20 @@
         if (state[ed.t] === 1) { ed.rev = true; } else if (!state[ed.t]) { state[ed.t] = 1; stack.push([ed.t, 0]); }
       }
     }
-    order.forEach(function (it) { if (it.kind === 'startdot') { dfs(it.id); } });
     startIds.forEach(function (s) { if (!state[s]) { dfs(s); } });
+    order.forEach(function (it) { if (!state[it.id] && it.kind === 'state') { dfs(it.id); } });
     order.forEach(function (it) { if (!state[it.id]) { dfs(it.id); } });
 
-    // 2. Layers: longest path from the sources, so every path runs forward one layer or more.
-    var layer = dict(), indeg = dict();
-    order.forEach(function (it) { indeg[it.id] = 0; });
-    edges.forEach(function (ed) { indeg[ed.rev ? ed.f : ed.t]++; });
+    // 2. Layers by flow: longest path from the sources, so every path runs forward one layer or more.
+    var layer = dict(), indeg = dict(), fwd = dict(), back = dict();
+    order.forEach(function (it) { indeg[it.id] = 0; fwd[it.id] = []; back[it.id] = []; });
+    edges.forEach(function (ed) {
+      if (boxLine(ed)) { return; }
+      var a = ed.rev ? ed.t : ed.f, b = ed.rev ? ed.f : ed.t;
+      indeg[b]++; fwd[a].push(b); back[b].push(a);
+    });
     var queue = order.filter(function (it) { return !indeg[it.id]; }).map(function (it) { return it.id; });
     queue.forEach(function (id) { layer[id] = 0; });
-    var fwd = dict(); order.forEach(function (it) { fwd[it.id] = []; });
-    edges.forEach(function (ed) { fwd[ed.rev ? ed.t : ed.f].push(ed.rev ? ed.f : ed.t); });
     while (queue.length) {
       var id = queue.shift();
       fwd[id].forEach(function (nx) {
@@ -251,14 +318,59 @@
         if (--indeg[nx] === 0) { queue.push(nx); }
       });
     }
-    // Pull a stage (or box) with no way in next to the one it leads to, rather than leaving it far back at the start.
+    order.forEach(function (it) { if (layer[it.id] === undefined) { layer[it.id] = 0; } });
+    // Anything with no way in sits just before what it leads to, not far back at the start.
+    for (var pull = 0; pull < 4; pull++) {
+      order.forEach(function (it) {
+        if (back[it.id].length || !fwd[it.id].length) { return; }
+        layer[it.id] = Math.min.apply(null, fwd[it.id].map(function (x) { return layer[x]; })) - 1;
+      });
+    }
+    // A stage with no paths at all: an end goes with the last stages, any other beside the start.
+    var linked = order.filter(function (it) { return back[it.id].length || fwd[it.id].length; });
+    var lastL = linked.reduce(function (m, it) { return Math.max(m, layer[it.id]); }, 0);
+    var firstL = linked.reduce(function (m, it) { return Math.min(m, layer[it.id]); }, 0);
+    var startL = startIds.length && (back[startIds[0]].length || fwd[startIds[0]].length) ? layer[startIds[0]] : firstL;
     order.forEach(function (it) {
-      var ins = edges.filter(function (ed) { return (ed.rev ? ed.f : ed.t) === it.id; });
-      var outsF = fwd[it.id];
-      if (!ins.length && outsF.length && it.kind !== 'startdot') {
-        layer[it.id] = Math.max(0, Math.min.apply(null, outsF.map(function (x) { return layer[x]; })) - 1);
-      }
+      if (it.kind === 'bbox' || back[it.id].length || fwd[it.id].length) { return; }
+      layer[it.id] = it.end ? lastL : startL;
     });
+    // Dark boxes. A sub-process hangs just beneath a stage it works out (the one in the middle of its stages), on a
+    // short straight line of its own. Any other box goes in the column nearest the middle of the stages it touches,
+    // before them for what starts a path and after them for what a path sends, so its dotted lines stay short.
+    var hungOn = dict();
+    order.forEach(function (it) {
+      if (it.kind !== 'bbox') { return; }
+      var mine = edges.filter(function (ed) { return ed.f === it.id || ed.t === it.id; });
+      if (!mine.length) { layer[it.id] = startL; return; }
+      function other(ed) { return ed.f === it.id ? ed.t : ed.f; }
+      var Ls = mine.map(function (ed) { return layer[other(ed)]; }), sorted = Ls.slice().sort(function (a, b) { return a - b; });
+      var med = sorted[(sorted.length - 1) >> 1];
+      if (it.box.kind === 'sub') {
+        var free = mine.filter(function (ed) { return !hungOn[other(ed)]; })
+          .sort(function (x, y) { return Math.abs(layer[other(x)] - med) - Math.abs(layer[other(y)] - med); })[0];
+        if (free) {
+          var st = items[other(free)];
+          hungOn[st.id] = it; it.hangOn = st; free.hung = true; layer[it.id] = layer[st.id];
+          it.hangGap = Math.max(28, free.lab ? free.lab.lu + 20 : 0);
+          free.lab = free.lab ? sized(linkLabel(free.e.words), !LR) : null;
+          if (free.lab) { free.lab.turn = true; }
+          if (LR) { it.rw = Math.max(it.rw, 2 * (it.kindW + 14)); it.w = it.rw; }  // the line comes down clear of the kind word
+          mine.forEach(function (ed) { if (!ed.hung) { ed.rev = layer[ed.f] > layer[ed.t]; } });
+          return;
+        }
+      }
+      var starts = mine.some(function (ed) { return ed.f === it.id; }), best = null;
+      for (var h = sorted[0] - 1; h <= sorted[sorted.length - 1] + 1; h++) {
+        if (Ls.indexOf(h) >= 0) { continue; }
+        var cost = Ls.reduce(function (c, L) { return c + Math.abs(h - L); }, 0);
+        if (!best || cost < best.cost || (cost === best.cost && !starts)) { best = { h: h, cost: cost }; }
+      }
+      layer[it.id] = best.h;
+      mine.forEach(function (ed) { ed.rev = layer[ed.f] > layer[ed.t]; });
+    });
+    var minL = Math.min.apply(null, order.map(function (it) { return layer[it.id]; }));
+    order.forEach(function (it) { layer[it.id] -= minL; });
 
     // 3. Ranks: stages on even ranks, words on the odd rank after their path leaves, so words never meet a circle.
     var ranks = [];
@@ -266,6 +378,7 @@
     order.forEach(function (it) { put(it, 2 * layer[it.id]); });
     var chains = [];
     edges.forEach(function (ed) {
+      if (ed.hung) { return; }
       var a = ed.rev ? ed.t : ed.f, b = ed.rev ? ed.f : ed.t, ra = items[a].rank, rb = items[b].rank;
       var chain = [items[a]];
       for (var r = ra + 1; r < rb; r++) {
@@ -315,33 +428,80 @@
         ranks[r].forEach(function (it, i) { it.pos = i; });
       });
     }
+    function transpose() {  // swap neighbours while that removes crossings
+      var improved = true, guard = 0;
+      while (improved && guard++ < 20) {
+        improved = false;
+        for (var r = 0; r < ranks.length; r++) {
+          for (var i = 0; i + 1 < ranks[r].length; i++) {
+            var a = ranks[r][i], b = ranks[r][i + 1];
+            var before = (r > 0 ? crossings(r - 1) : 0) + crossings(r);
+            ranks[r][i] = b; ranks[r][i + 1] = a; a.pos = i + 1; b.pos = i;
+            var after = (r > 0 ? crossings(r - 1) : 0) + crossings(r);
+            if (after < before) { improved = true; } else { ranks[r][i] = a; ranks[r][i + 1] = b; a.pos = i; b.pos = i + 1; }
+          }
+        }
+      }
+    }
     var best = total(), bestOrder = ranks.map(function (rk) { return rk.slice(); });
-    for (var it = 0; it < 16 && best > 0; it++) {
+    for (var it = 0; it < 24 && best > 0; it++) {
       sweep(it % 2 === 0);
+      if (it % 4 === 3) { transpose(); }
       var c = total();
       if (c < best) { best = c; bestOrder = ranks.map(function (rk) { return rk.slice(); }); }
     }
     ranks = bestOrder; setPos();
-    var improved = true, guard = 0;
-    while (improved && guard++ < 20 && best > 0) {
-      improved = false;
-      for (var r = 0; r < ranks.length; r++) {
-        for (var i = 0; i + 1 < ranks[r].length; i++) {
-          var a = ranks[r][i], b = ranks[r][i + 1];
-          var before = (r > 0 ? crossings(r - 1) : 0) + crossings(r);
-          ranks[r][i] = b; ranks[r][i + 1] = a; a.pos = i + 1; b.pos = i;
-          var after = (r > 0 ? crossings(r - 1) : 0) + crossings(r);
-          if (after < before) { improved = true; best -= before - after; }
-          else { ranks[r][i] = a; ranks[r][i + 1] = b; a.pos = i; b.pos = i + 1; }
+    if (best > 0) { transpose(); best = total(); }
+    // In a small drawing a crossing left may need two moves at once: move each item to each place in its rank, let
+    // the sweeps settle the rest, and keep whatever crosses less.
+    if (best > 0 && chains.length <= 16 && g.states.length <= 6) {
+      for (var rr = 0; rr < ranks.length && best > 0; rr++) {
+        for (var ii = 0; ii < ranks[rr].length && best > 0; ii++) {
+          for (var to = 0; to < ranks[rr].length && best > 0; to++) {
+            if (to === ii) { continue; }
+            var keep = ranks.map(function (rk) { return rk.slice(); }), one = ranks[rr].splice(ii, 1)[0];
+            ranks[rr].splice(to, 0, one); setPos();
+            var c2 = total(), tried = ranks.map(function (rk) { return rk.slice(); }), cBest = c2;
+            for (var k2 = 0; k2 < 3 && cBest > 0; k2++) {
+              if (k2 < 2) { sweep(k2 === 1); } else { transpose(); }
+              var c3 = total();
+              if (c3 < cBest) { cBest = c3; tried = ranks.map(function (rk) { return rk.slice(); }); }
+            }
+            if (cBest < best) { best = cBest; ranks = tried; setPos(); } else { ranks = keep; setPos(); }
+          }
         }
       }
     }
+    // A long path may cross least going round everything: try each one along the near edge, then the far edge.
+    chains.forEach(function (ch) {
+      var mids = ch.slice(1, -1);
+      if (best === 0 || mids.length < 2) { return; }
+      [0, 1].forEach(function (edge) {
+        if (best === 0) { return; }
+        var saved = ranks.map(function (rk) { return rk.slice(); });
+        mids.forEach(function (d) {
+          var rk = ranks[d.rank]; rk.splice(rk.indexOf(d), 1);
+          if (edge) { rk.push(d); } else { rk.unshift(d); }
+        });
+        setPos();
+        var c = total();
+        if (c < best) { best = c; } else { ranks = saved; setPos(); }
+      });
+    });
 
+    // A hung box sits next to its stage, on the side away from the arcs, with nothing between them.
+    order.forEach(function (it) {
+      if (!it.hangOn) { return; }
+      var rk = ranks[it.rank];
+      rk.splice(rk.indexOf(it), 1);
+      rk.splice(rk.indexOf(it.hangOn) + (SIDE < 0 ? 1 : 0), 0, it);
+    });
+    setPos();
     // Where lines may meet a shape, across the flow, measured from its drawn centre.
     function portRange(itm, side) {
       if (itm.kind === 'state') {
         var near = (itm.rings.length ? 0.35 : 0.7) * itm.R, far = 0.7 * itm.R;
-        return SIDE < 0 ? [-near, far] : [-far, near];  // the side a ring goes round keeps clear of other lines
+        return SIDE < 0 ? [-near, far] : [-far, near];  // the side the arcs are on keeps clear of other lines
       }
       if (itm.kind === 'bbox') {
         if (LR) { return [-itm.rh / 2 + 6, itm.rh / 2 - 6]; }
@@ -351,35 +511,38 @@
     }
     // How far along the flow from its centre a line at `dv` across meets the shape's edge.
     function edgeU(itm, dv) {
-      if (itm.kind === 'state' || itm.kind === 'startdot') { return Math.sqrt(Math.max(0, itm.R * itm.R - dv * dv)); }
+      if (itm.kind === 'state') { return Math.sqrt(Math.max(0, itm.R * itm.R - dv * dv)); }
       if (itm.kind === 'bbox') { return LR ? itm.rw / 2 : itm.rh / 2; }
       return 0;
     }
-    // A path back into the same stage goes round on one side as a squared hook, its words on the far straight stretch.
-    // Hooks nest: each starts lower on the circle and reaches further out, so none crosses another.
+    // Paths back into the same stage: at most two small arcs on top of the circle, each one word-row high, side by
+    // side. The first arc's words sit beside its top on the far side, the second's on the near side, so the words of
+    // one never sit inside the other, and each block stands on the level of its own arc's top.
+    var RA = 7, RISE = 14, WGAP = 8;
     function ringGeom(itm) {
-      itm.ringH = 0; itm.ringU = 0;
-      var R = itm.R, n = itm.rings.length, lowest = 0.35 * R + 4, prev = null;
+      itm.ringH = 0; itm.ringLo = 0; itm.ringHi = 0;
+      var R = itm.R, n = itm.rings.length;
+      if (!n) { return; }
+      var T = R + RISE;
       itm.rings.forEach(function (rg, k) {
-        var foot = n === 1 ? 0.8 * R : (R - 3) - k * ((R - 3) - lowest) / (n - 1);
-        var d = Math.sqrt(Math.max(0, R * R - foot * foot)), sh = foot + 6;
-        var W = Math.max(rg.lab.lu / 2 + 10, prev ? prev.W + 10 : 0);
-        if (W < d) { W = d; } else if (W < d + 6) { W = d + 6; }
-        var T = Math.max(sh + rg.lab.lv / 2 + 5, R + rg.lab.lv / 2 + 5, prev ? prev.T + prev.lv / 2 + rg.lab.lv / 2 + 6 : 0);
-        rg.geo = { foot: foot, d: d, sh: sh, W: W, T: T, lv: rg.lab.lv };
-        prev = rg.geo;
+        var dir = k ? -1 : 1, x = n > 1 ? dir * (RA + 4) : 0, lv = rg.lab.lv, lu = rg.lab.lu;
+        var near = x + dir * (RA + WGAP);  // the words' edge nearest the arc
+        rg.geo = { x: x, T: T, lv: lv, lu: lu, cu: near + dir * lu / 2, cl: T - 9 + lv / 2 };
+        if (dir > 0) { itm.ringHi = Math.max(itm.ringHi, near + lu); } else { itm.ringLo = Math.max(itm.ringLo, -near + lu); }
+        itm.ringH = Math.max(itm.ringH, T - 9 + lv + 2 - R);
       });
-      if (prev) { itm.ringH = prev.T + prev.lv / 2 + 2 - R; itm.ringU = 2 * prev.W; }
+      itm.ringLo = Math.max(itm.ringLo, RA + 2 + (n > 1 ? RA + 4 : 0));
     }
     // Shapes with many lines grow, so every line gets its own place to meet them.
     order.forEach(function (itm) {
       if (itm.kind !== 'state' && itm.kind !== 'bbox') { return; }
-      var nOut = 0, nIn = 0;
+      var nOut = 0, nIn = startIds.indexOf(itm.id) >= 0 ? 1 : 0;
       chains.forEach(function (ch) { if (ch[0] === itm) { nOut++; } if (ch[ch.length - 1] === itm) { nIn++; } });
       var n = Math.max(nOut, nIn);
       if (itm.kind === 'state') {
-        var reach = itm.rings.length ? 1.05 : 1.4, need = PORT * (n - 1) + 4;
-        if (n > 1 && reach * itm.R < need) { var grow = need / reach - itm.R; itm.r += grow; itm.R += grow; }
+        var reach = itm.rings.length ? 1.05 : 1.4, need = PORT * (n - 1) + 16, grow = 0;
+        if (n > 1 && reach * itm.R < need) { grow = need / reach - itm.R; }
+        if (grow > 0) { itm.r += grow; itm.R += grow; }
         itm.w = itm.h = 2 * itm.R;
         ringGeom(itm);
       } else if (LR) {
@@ -394,6 +557,8 @@
     function sv(it) { return (LR ? it.h : it.w) + (it.ringH || 0); }
     function real(x) { return x.kind !== 'dummy' && x.kind !== 'label'; }
     function gapBetween(a, b) {
+      if (a.hangOn === b) { return a.hangGap; }
+      if (b.hangOn === a) { return b.hangGap; }
       if (real(a) && real(b)) { return 28; }
       if (a.kind === 'dummy' && b.kind === 'dummy') { return 12; }
       return 18;
@@ -416,6 +581,10 @@
       var k = 0;
       blocks.forEach(function (bl) { for (var j = 0; j < bl.n; j++, k++) { rk[k].v = bl.val + off[k]; } });
     }
+    function hangV(it) {  // where a hung box sits: as close to its stage as the gap allows
+      var s = it.hangOn;
+      return s.v + (SIDE < 0 ? 1 : -1) * (sv(s) / 2 + it.hangGap + sv(it) / 2);
+    }
     function median(xs) {
       xs = xs.slice().sort(function (a, b) { return a - b; });
       var m = xs.length >> 1;
@@ -429,6 +598,7 @@
         var rk = ranks[r]; if (!rk.length) { return; }
         var want = [], weight = [];
         rk.forEach(function (itm) {
+          if (itm.hangOn) { want.push(hangV(itm)); weight.push(0.01); return; }
           var ns = pass < 10 ? ((pass % 2 ? down : up)[key(itm)] || []) : ((up[key(itm)] || []).concat(down[key(itm)] || []));
           if (!ns.length) { ns = (up[key(itm)] || []).concat(down[key(itm)] || []); }
           want.push(ns.length ? median(ns.map(function (o) { return o.v; })) : itm.v);
@@ -437,22 +607,61 @@
         place(rk, want, weight);
       });
     }
+    // Last, in the order of the flow: a long path carries straight on from where it was, so a bundle of lines turns
+    // once, near where it ends, rather than a little at every step.
+    ranks.forEach(function (rk) {
+      if (!rk.length || !carry) { return; }
+      var want = [], weight = [];
+      rk.forEach(function (itm) {
+        if (itm.hangOn) { want.push(hangV(itm)); weight.push(0.01); return; }
+        var ups = up[key(itm)] || [], ns = ups.concat(down[key(itm)] || []);
+        if (!real(itm) && ups.length) {  // after a shape: level with the port it will likely leave from
+          var from = ups[0], sibs = real(from) ? (down[key(from)] || []).slice().sort(function (a, b) { return a.v - b.v; }) : [itm];
+          var k = sibs.indexOf(itm);
+          want.push(real(from) ? boxV(from) + (k - (sibs.length - 1) / 2) * PORT : from.v); weight.push(4); return;
+        }
+        want.push(ns.length ? median(ns.map(function (o) { return o.v; })) : itm.v); weight.push(1);
+      });
+      place(rk, want, weight);
+    });
 
-    // 6. Ports: where each line leaves and meets a shape, spread across it in the order of the other end.
-    function boxV(it) { return it.v - SIDE * (it.ringH || 0) / 2; }  // centre of the drawn shape, beside its rings
-    var segsByGap = [];
-    chains.forEach(function (ch) {
+    order.forEach(function (it) {  // last, each hung box moves up to its stage where nothing is in the way
+      if (it.hangOn && pointFree(it, hangV(it))) { it.v = hangV(it); }
+    });
+
+    // 6. Ports: where each line leaves and meets a shape, spread across it in the order of the other end. The start
+    // arrow takes a port of its own on the way in.
+    function boxV(it) { return it.v - SIDE * (it.ringH || 0) / 2; }  // centre of the drawn shape, beside its arcs
+    var segsByGap = [], segOf = dict();
+    chains.forEach(function (ch, ci) {
       for (var i = 0; i + 1 < ch.length; i++) {
         var s = { a: ch[i], b: ch[i + 1], chain: ch, i: i };
         (segsByGap[ch[i].rank] = segsByGap[ch[i].rank] || []).push(s);
+        segOf[ci + ':' + i] = s;
       }
     });
-    function spread(itm, side, list, set) {
-      var rg = portRange(itm, side), c = boxV(itm);
+    // Each port goes level with the other end of its line where the shape allows, else as near as it can, PORT apart
+    // and in the order of the other ends; with no room for that, the ports spread evenly over the side.
+    function fitPorts(itm, list, side, keyV, want) {
+      var rg = portRange(itm, side), c = boxV(itm), lo = c + rg[0], hi = c + rg[1], n = list.length;
+      if (!n) { return; }
+      if (n === 1 || (n - 1) * PORT > hi - lo) {
+        list.forEach(function (s, k) {
+          s[keyV] = n > 1 ? lo + (hi - lo) * k / (n - 1) : Math.max(lo, Math.min(hi, want(s)));
+        });
+        return;
+      }
+      var blocks = [];
       list.forEach(function (s, k) {
-        var dv = list.length > 1 ? rg[0] + (rg[1] - rg[0]) * k / (list.length - 1) : (rg[0] <= 0 && rg[1] >= 0 ? 0 : (rg[0] + rg[1]) / 2);
-        set(s, c + dv);
+        var w = Math.max(lo + k * PORT, Math.min(hi - (n - 1 - k) * PORT, want(s)));
+        blocks.push({ val: w - k * PORT, n: 1 });
+        while (blocks.length > 1 && blocks[blocks.length - 2].val > blocks[blocks.length - 1].val) {
+          var q = blocks.pop(), p = blocks.pop();
+          blocks.push({ val: (p.val * p.n + q.val * q.n) / (p.n + q.n), n: p.n + q.n });
+        }
       });
+      var k = 0;
+      blocks.forEach(function (bl) { for (var j = 0; j < bl.n; j++, k++) { list[k][keyV] = bl.val + k * PORT; } });
     }
     order.forEach(function (itm) {
       if (!real(itm)) { return; }
@@ -460,22 +669,142 @@
       segsByGap.forEach(function (list) {
         (list || []).forEach(function (s) { if (s.a === itm) { outS.push(s); } if (s.b === itm) { inS.push(s); } });
       });
+      if (startIds.indexOf(itm.id) >= 0) { inS.push({ start: true, a: { v: boxV(itm) }, b: itm }); }
       outS.sort(function (x, y) { return x.b.v - y.b.v; });
       inS.sort(function (x, y) { return x.a.v - y.a.v; });
-      spread(itm, 1, outS, function (s, v) { s.va = v; });
-      spread(itm, -1, inS, function (s, v) { s.vb = v; });
+      itm.outPorts = outS; itm.inPorts = inS;
     });
+    function farV(s, end) {  // where the other end of a segment is: its port once known, else its centre
+      var o = s[end], k = end === 'b' ? 'vb' : 'va';
+      return !real(o) ? o.v : s[k] !== undefined ? s[k] : o.start === undefined && o.kind ? boxV(o) : o.v;
+    }
+    function fitAll() {
+      order.forEach(function (itm) {
+        if (!real(itm)) { return; }
+        fitPorts(itm, itm.outPorts, 1, 'va', function (s) { return farV(s, 'b'); });
+        fitPorts(itm, itm.inPorts, -1, 'vb', function (s) { return s.start ? boxV(itm) : farV(s, 'a'); });
+      });
+    }
+    for (var round = 0; round < 3; round++) { fitAll(); }
     segsByGap.forEach(function (list) {
       (list || []).forEach(function (s) {
         if (s.va === undefined) { s.va = s.a.v; }
         if (s.vb === undefined) { s.vb = s.b.v; }
       });
     });
+    // Straighten: a line a few px off level moves its points or a port onto the level, so no line has a small jog.
+    var SNAP = 24, JOG = 14;
+    function portFree(itm, list, s, keyV, v, side) {  // a port may move if it stays on the shape, in order, with room
+      var rg = portRange(itm, side), c = boxV(itm), i = list.indexOf(s);
+      if (i < 0 || v < c + rg[0] - 0.01 || v > c + rg[1] + 0.01) { return false; }
+      if (i > 0 && v - list[i - 1][keyV] < PORT - 0.5) { return false; }
+      if (i + 1 < list.length && list[i + 1][keyV] - v < PORT - 0.5) { return false; }
+      return true;
+    }
+    // Or it may move and push its neighbours along, if they stay on the shape and their own lines keep clear steps.
+    function portPush(itm, list, s, keyV, v, side) {
+      if (portFree(itm, list, s, keyV, v, side)) { s[keyV] = v; return true; }
+      var rg = portRange(itm, side), c = boxV(itm), i = list.indexOf(s), want = list.map(function (x) { return x[keyV]; }), k;
+      if (i < 0 || v < c + rg[0] - 0.01 || v > c + rg[1] + 0.01) { return false; }
+      want[i] = v;
+      for (k = i + 1; k < list.length; k++) { want[k] = Math.max(want[k], want[k - 1] + PORT); }
+      for (k = i - 1; k >= 0; k--) { want[k] = Math.min(want[k], want[k + 1] - PORT); }
+      if (want[0] < c + rg[0] - 0.01 || want[list.length - 1] > c + rg[1] + 0.01) { return false; }
+      for (k = 0; k < list.length; k++) {
+        if (k === i || Math.abs(want[k] - list[k][keyV]) < 0.01) { continue; }
+        var x = list[k], other = keyV === 'va' ? x.vb : x.va;
+        if (x.start || !okStep(Math.abs(other - want[k]))) { return false; }
+      }
+      list.forEach(function (x, k2) { x[keyV] = want[k2]; });
+      return true;
+    }
+    // A point of a long path or a word block may move if its neighbours keep room enough: lines at least 8px apart,
+    // and 10px clear of a shape or words.
+    var loose = false;  // last resort for a step no move could clear: lines 7px apart rather than 8
+    function tight(a, b) { return a.kind === 'dummy' && b.kind === 'dummy' ? (loose ? 7 : 8) : real(a) && real(b) ? gapBetween(a, b) : 10; }
+    function pointFree(b, v) {
+      var rk = ranks[b.rank], i = rk.indexOf(b), p = rk[i - 1], q = rk[i + 1];
+      if (p && v - p.v < sv(p) / 2 + tight(p, b) + sv(b) / 2 - 0.01) { return false; }
+      if (q && q.v - v < sv(q) / 2 + tight(b, q) + sv(b) / 2 - 0.01) { return false; }
+      return true;
+    }
+    function okStep(d) { return d <= 0.5 || d >= JOG; }
+    function straighten(ch, ci) {
+      var at = null;
+      for (var i = 0; i + 1 < ch.length; i++) {
+        var s = segOf[ci + ':' + i], a = ch[i], b = ch[i + 1];
+        if (at !== null) { s.va = at; }
+        var off = Math.abs(s.va - s.vb);
+        if (off > 0.5 && off <= SNAP) {
+          if (!real(b) && pointFree(b, s.va)) { b.v = s.va; s.vb = s.va; }
+          else if (real(b) && portPush(b, b.inPorts, s, 'vb', s.va, -1)) { s.vb = s.va; }
+          else if (i === 0 && real(a) && portPush(a, a.outPorts, s, 'va', s.vb, 1)) { s.va = s.vb; }
+        }
+        if (Math.abs(s.va - s.vb) <= 0.5) { s.vb = s.va; }
+        at = s.vb;
+      }
+    }
+    // A jog still left: the straight run of points before it (or after it) moves onto the other level, if they all
+    // have room and the turn at the run's far end stays a clear one; failing that, the run moves out to make the jog
+    // a clear step of its own.
+    function moveRun(ch, ci, i, back, target) {
+      var s = segOf[ci + ':' + i], level = back ? s.va : s.vb, k, j, from, to, edge, last = ch.length - 2;
+      if (back) {
+        for (k = i; k > 0 && !real(ch[k]) && Math.abs(ch[k].v - level) <= 0.5; k--) { /* walk back along the run */ }
+        from = k + 1; to = i; edge = segOf[ci + ':' + k];  // the segment that turns onto the run
+      } else {
+        for (k = i + 1; k < ch.length - 1 && !real(ch[k]) && Math.abs(ch[k].v - level) <= 0.5; k++) { /* and forward */ }
+        from = i + 1; to = k - 1; edge = segOf[ci + ':' + to];  // the segment that turns off it
+      }
+      if (from > to || !okStep(Math.abs((back ? s.vb : s.va) - target))) { return false; }
+      for (j = from; j <= to; j++) { if (!pointFree(ch[j], target)) { return false; } }
+      var far = back ? edge.va : edge.vb, movePort = !okStep(Math.abs(far - target));
+      if (movePort) {
+        if (back ? !(k === 0 && real(ch[0]) && portPush(ch[0], ch[0].outPorts, edge, 'va', target, 1))
+                 : !(to + 1 === last + 1 && real(ch[to + 1]) && portPush(ch[to + 1], ch[to + 1].inPorts, edge, 'vb', target, -1))) { return false; }
+        if (back) { edge.va = target; } else { edge.vb = target; }
+      }
+      for (j = from; j <= to; j++) { ch[j].v = target; }
+      for (j = from; j < to; j++) { segOf[ci + ':' + j].va = segOf[ci + ':' + j].vb = target; }
+      if (back) { edge.vb = target; s.va = target; if (Math.abs(edge.va - target) <= 0.5) { edge.vb = edge.va; } }
+      else { edge.va = target; s.vb = target; if (Math.abs(edge.vb - target) <= 0.5) { edge.va = edge.vb; } }
+      return true;
+    }
+    function unjog(ch, ci) {
+      for (var i = 0; i + 1 < ch.length; i++) {
+        var s = segOf[ci + ':' + i], d = s.vb - s.va;
+        if (okStep(Math.abs(d))) { continue; }
+        var dir = d > 0 ? 1 : -1;
+        if (moveRun(ch, ci, i, true, s.vb) || moveRun(ch, ci, i, false, s.va)) { continue; }
+        for (var wide = JOG, done = false; !done && wide <= 3 * JOG; wide += JOG / 2) {
+          done = moveRun(ch, ci, i, true, s.vb - dir * wide) || moveRun(ch, ci, i, false, s.va + dir * wide) ||
+                 moveRun(ch, ci, i, true, s.vb + dir * wide) || moveRun(ch, ci, i, false, s.va - dir * wide);
+        }
+        if (done) { continue; }
+        // or a port at either end steps out to make the turn a clear one
+        var b = ch[i + 1], a = ch[i];
+        if (real(b) && i + 2 === ch.length && portPush(b, b.inPorts, s, 'vb', s.va + dir * JOG, -1)) { continue; }
+        if (real(a) && i === 0) { portPush(a, a.outPorts, s, 'va', s.vb - dir * JOG, 1); }
+      }
+    }
+    // Twice over: the second time the ports level up with the points the first time moved.
+    for (var twice = 0; twice < 2; twice++) {
+      if (twice) { fitAll(); }
+      for (var sweepS = 0; sweepS < 3; sweepS++) { chains.forEach(straighten); }
+      for (var sweepU = 0; sweepU < 4; sweepU++) { chains.forEach(unjog); }  // one line's move can free its neighbour's
+    }
 
-    // 7. Lanes: a path that changes level turns in the gap between ranks, each on its own lane, ordered so lanes do not cross.
-    var TRACK = 10, gapSize = [];
+    loose = true; chains.forEach(unjog); loose = false;
+    order.forEach(function (itm) { (itm.inPorts || []).forEach(function (s) { if (s.start) { itm.startV = s.vb; } }); });
+
+    // 7. Lanes: a path that changes level turns in the gap between ranks, each on its own lane, ordered so lanes do not
+    // cross. The gap before a starting stage keeps room for the start dot.
+    var TRACK = 10, DOT_ROOM = 34, gapSize = [], dotBefore = [];
+    startIds.forEach(function (sid) { dotBefore[items[sid].rank] = true; });
+    function assignLanes() {
+    var clashes = [];
     segsByGap.forEach(function (list, r) {
-      var bends = (list || []).filter(function (s) { return Math.abs(s.va - s.vb) > 1; });
+      var bends = (list || []).filter(function (s) { return Math.abs(s.va - s.vb) > 0.5; });
       var downs = bends.filter(function (s) { return s.vb > s.va; }).sort(function (x, y) { return x.va - y.va || x.vb - y.vb; });
       var ups = bends.filter(function (s) { return s.vb < s.va; }).sort(function (x, y) { return y.va - x.va || y.vb - x.vb; });
       var n = downs.length + ups.length;
@@ -483,39 +812,96 @@
       // crosses another's turn. Up-going lanes sit on the near half, down-going on the far half.
       ups.forEach(function (s, k) { s.track = ups.length - 1 - k; });
       downs.forEach(function (s, k) { s.track = ups.length + downs.length - 1 - k; });
+      // Then neighbouring lanes swap where that crosses fewer lines, and never leave one line arriving on a level
+      // before another has left it (the two would run on top of each other).
+      var lanes = bends.slice().sort(function (x, y) { return x.track - y.track; });
+      function between(v, p, q) { return v > Math.min(p, q) + 1 && v < Math.max(p, q) - 1; }
+      function cost(x, y) {  // x on the nearer lane, y on the farther
+        var c = 0;
+        if (between(y.va, x.va, x.vb)) { c++; }  // y's first leg runs on past x's turn
+        if (between(x.vb, y.va, y.vb)) { c++; }  // x's last leg runs back across y's turn
+        if (Math.abs(x.vb - y.va) < 6) { c += 100; }  // x arrives on the level y is still on
+        return c;
+      }
+      function costOf(list) {
+        var c = 0;
+        for (var x = 0; x < list.length; x++) { for (var y = x + 1; y < list.length; y++) { c += cost(list[x], list[y]); } }
+        return c;
+      }
+      var laneCost = costOf(lanes);
+      for (var passL = 0, changed = true; changed && laneCost > 0 && passL < 8; passL++) {  // move one lane at a time to its best place
+        changed = false;
+        for (var li = 0; li < lanes.length; li++) {
+          var one = lanes[li], rest = lanes.slice(0, li).concat(lanes.slice(li + 1)), bestAt = li, bestC = laneCost;
+          for (var at = 0; at <= rest.length; at++) {
+            var c = costOf(rest.slice(0, at).concat([one], rest.slice(at)));
+            if (c < bestC) { bestC = c; bestAt = at; }
+          }
+          if (bestC < laneCost) { lanes = rest.slice(0, bestAt).concat([one], rest.slice(bestAt)); laneCost = bestC; changed = true; }
+        }
+      }
+      lanes.forEach(function (s, k) { s.track = k; });
+      if (laneCost >= 100) {
+        lanes.forEach(function (x, k) { lanes.slice(k + 1).forEach(function (y) { if (Math.abs(x.vb - y.va) < 6) { clashes.push([x, y]); } }); });
+      }
       gapSize[r] = Math.max(r % 2 ? 26 : 30, 24 + TRACK * n);
       bends.forEach(function (s) { s.nTracks = n; });
     });
-    var uPos = [], u = 0;
+    return clashes;
+    }
+    // Two lines that swap levels in one gap can leave no order that keeps them apart: one of them then moves a
+    // little further off before the lanes are drawn again.
+    for (var tries = 0; tries < 3; tries++) {
+      var clashes = assignLanes();
+      if (!clashes.length) { break; }
+      clashes.forEach(function (xy) {
+        // Either order of the two lanes will do: p arriving on a level q has left, kept 6px or more apart.
+        function part(p, q, gapV, sg) {
+          var pc = p.chain, qc = q.chain, pb = pc[p.i + 1], qa = qc[q.i], t1 = q.va + sg * gapV, t2 = p.vb + sg * gapV;
+          return moveRun(pc, chains.indexOf(pc), p.i, false, t1) || moveRun(qc, chains.indexOf(qc), q.i, true, t2) ||
+            (real(pb) && p.i + 2 === pc.length && okStep(Math.abs(p.va - t1)) && portPush(pb, pb.inPorts, p, 'vb', t1, -1)) ||
+            (real(qa) && q.i === 0 && okStep(Math.abs(q.vb - t2)) && portPush(qa, qa.outPorts, q, 'va', t2, 1));
+        }
+        var x = xy[0], y = xy[1];
+        [8, 6.5].some(function (gapV) {
+          return [1, -1].some(function (sg) { return part(x, y, gapV, sg) || part(y, x, gapV, sg); });
+        });
+      });
+      chains.forEach(unjog);  // a move may leave a small step elsewhere on the line: clear it before the lanes again
+    }
+    for (var r4 = 0; r4 < ranks.length; r4++) {
+      if (gapSize[r4] === undefined) { gapSize[r4] = r4 % 2 ? 26 : 30; }
+      if (dotBefore[r4 + 1]) { gapSize[r4] += DOT_ROOM; }
+    }
+    function extLo(it) { return Math.max(su(it) / 2, it.ringLo || 0); }
+    function extHi(it) { return Math.max(su(it) / 2, it.ringHi || 0); }
+    var uPos = [], u = dotBefore[0] ? DOT_ROOM : 0;
     for (var r3 = 0; r3 < ranks.length; r3++) {
-      var thick = ranks[r3].reduce(function (m, itm) { return Math.max(m, su(itm), itm.ringU || 0); }, 0);
-      uPos[r3] = { start: u, size: thick };
-      u += thick + (gapSize[r3] || 30);
+      var lo = 0, hi = 0;
+      ranks[r3].forEach(function (itm) { lo = Math.max(lo, extLo(itm)); hi = Math.max(hi, extHi(itm)); });
+      uPos[r3] = { start: u, size: lo + hi, lo: lo };
+      ranks[r3].forEach(function (itm) { itm.u = u + lo; });
+      u += lo + hi + gapSize[r3];
     }
     var minV = Infinity, maxV = -Infinity;
     ranks.forEach(function (rk) { rk.forEach(function (itm) { minV = Math.min(minV, itm.v - sv(itm) / 2); maxV = Math.max(maxV, itm.v + sv(itm) / 2); }); });
     var M = 16;
     function P(uu, vv) { return LR ? [uu + M, vv - minV + M] : [vv - minV + M, uu + M]; }
-    ranks.forEach(function (rk, r) {
-      rk.forEach(function (itm) { itm.u = uPos[r].start + uPos[r].size / 2; });
-    });
     // Points of each line, along u then v; a line through words keeps the gap they sit in.
-    chains.forEach(function (ch) {
-      var pts = [], gap = null, at = null;
+    chains.forEach(function (ch, ci) {
+      var pts = [], gap = null;
       for (var i = 0; i + 1 < ch.length; i++) {
-        var a = ch[i], b = ch[i + 1];
-        var s = segsByGap[a.rank].filter(function (x) { return x.a === a && x.b === b; })[0];
-        // Only a segment given a lane in step 7 turns; one carried a hair off its port stays straight, still on the shape.
-        var va = at === null ? s.va : at, bend = s.nTracks !== undefined && Math.abs(va - s.vb) > 1, vb = bend ? s.vb : va;
+        var a = ch[i], b = ch[i + 1], s = segOf[ci + ':' + i];
+        var va = s.va, bend = Math.abs(va - s.vb) > 0.5, vb = bend ? s.vb : va;
         var ua = a.kind === 'dummy' ? a.u : a.kind === 'label' ? a.u + su(a) / 2 : a.u + edgeU(a, va - boxV(a));
         var ub = b.kind === 'dummy' ? b.u : b.kind === 'label' ? b.u - su(b) / 2 : b.u - edgeU(b, vb - boxV(b));
         if (!pts.length) { pts.push(P(ua, va)); }
         if (bend) {
-          var g0 = uPos[a.rank].start + uPos[a.rank].size, gs = gapSize[a.rank];
+          var g0 = uPos[a.rank].start + uPos[a.rank].size, gs = gapSize[a.rank] - (dotBefore[a.rank + 1] ? DOT_ROOM : 0);
           var lane = g0 + (gs - TRACK * (s.nTracks - 1)) / 2 + TRACK * s.track;
           pts.push(P(lane, va)); pts.push(P(lane, vb));
         }
-        pts.push(P(ub, vb)); at = vb;
+        pts.push(P(ub, vb));
         if (b.kind === 'label') { pts.push(P(b.u + su(b) / 2, vb)); gap = [pts[pts.length - 2], pts[pts.length - 1]]; }
       }
       var owner = edges.filter(function (e) { return e.chain === ch; })[0];
@@ -524,25 +910,48 @@
       var lbl = ch.filter(function (x) { return x.kind === 'label'; })[0];
       if (lbl) { var c = P(lbl.u, lbl.v); owner.labelAt = { x: c[0], y: c[1] }; }
     });
+    // A hung box's line: straight across from the circle to the box, its words in a gap along it.
+    edges.forEach(function (ed) {
+      if (!ed.hung) { return; }
+      var s = items[ed.f], b = items[ed.t], d = SIDE < 0 ? 1 : -1;
+      var v1 = boxV(s) + d * s.R, v2 = boxV(b) - d * (LR ? b.rh / 2 : b.rw / 2);
+      ed.pts = [P(s.u, v1), P(s.u, v2)]; ed.gap = null;
+      if (ed.lab) {
+        var vm = (v1 + v2) / 2, hl = ed.lab.lu / 2, cm = P(s.u, vm);
+        ed.gap = [P(s.u, vm - d * hl), P(s.u, vm + d * hl)]; ed.labelAt = { x: cm[0], y: cm[1] };
+      }
+    });
     var boxes = order.map(function (itm) {
-      var c = P(itm.u, boxV(itm)), cu = itm.u, cv = boxV(itm);
-      (itm.rings || []).forEach(function (rg) {  // the hook of a path back into this stage, and where its words sit
-        var q = rg.geo, lu = rg.lab.lu;
+      var c = P(itm.u, boxV(itm)), cu = itm.u, cv = boxV(itm), R = itm.R;
+      function fl(x) { return Math.sqrt(Math.max(0, R * R - x * x)); }
+      (itm.rings || []).forEach(function (rg) {  // the arc of a path back into this stage, and where its words sit
+        var q = rg.geo;
         function Q(du, level) { return P(cu + du, cv + SIDE * level); }
-        var pts = [Q(q.d, q.foot)];
-        if (q.W > q.d) { pts.push(Q(q.d, q.sh), Q(q.W, q.sh)); }
-        pts.push(Q(q.W, q.T), Q(-q.W, q.T));
-        if (q.W > q.d) { pts.push(Q(-q.W, q.sh), Q(-q.d, q.sh)); }
-        pts.push(Q(-q.d, q.foot));
-        rg.pts = pts; rg.gap = [Q(lu / 2, q.T), Q(-lu / 2, q.T)];
-        var at = Q(0, q.T); rg.at = { x: at[0], y: at[1] };
+        rg.pts = [Q(q.x - RA, fl(q.x - RA)), Q(q.x - RA, q.T), Q(q.x + RA, q.T), Q(q.x + RA, fl(q.x + RA))];
+        rg.gap = null;
+        var at = Q(q.cu, q.cl); rg.at = { x: at[0], y: at[1] };
       });
       return { it: itm, x: c[0] - itm.w / 2, y: c[1] - itm.h / 2, cx: c[0], cy: c[1] };
     });
-    edges.forEach(function (ed) { ed.fromBox = items[ed.f].kind === 'bbox'; ed.toBox = items[ed.t].kind === 'bbox'; });
-    var size = P(u - (gapSize[ranks.length - 1] || 30), maxV);
-    var W = LR ? size[0] + M : (maxV - minV) + 2 * M, H = LR ? (maxV - minV) + 2 * M : size[1] + M;
-    return { boxes: boxes, edges: edges, w: Math.ceil(W), h: Math.ceil(H), crossings: best, dir: LR ? 'LR' : 'TB' };
+    // The start dot sits just before its stage, its short arrow on a port of its own.
+    startIds.forEach(function (sid, k) {
+      var it = items[sid], v = it.startV === undefined ? boxV(it) : it.startV, ue = it.u - edgeU(it, v - boxV(it)), du = ue - 26;
+      var dot = { id: '\u0000start' + (k ? k : ''), kind: 'startdot', w: 10, h: 10, R: 5, ringH: 0 }, c = P(du, v);
+      boxes.push({ it: dot, x: c[0] - 5, y: c[1] - 5, cx: c[0], cy: c[1] });
+      edges.push({ e: { n: 0, start: true, ns: [] }, lab: null, f: dot.id, t: sid, pts: [P(du + 5, v), P(ue, v)], gap: null });
+    });
+    var W = LR ? u - gapSize[ranks.length - 1] + 2 * M : (maxV - minV) + 2 * M;
+    var H = LR ? (maxV - minV) + 2 * M : u - gapSize[ranks.length - 1] + 2 * M;
+    var drawn = edges.map(function (ed) { return ed.pts; });
+    order.forEach(function (itm) { (itm.rings || []).forEach(function (rg) { drawn.push(rg.pts); }); });
+    var dotted = 0, kinds = dict(), nBox = 0;
+    edges.forEach(function (ed) {
+      if (!ed.e.link) { return; }
+      for (var i = 0; i + 1 < ed.pts.length; i++) { dotted += Math.abs(ed.pts[i][0] - ed.pts[i + 1][0]) + Math.abs(ed.pts[i][1] - ed.pts[i + 1][1]); }
+    });
+    order.forEach(function (itm) { if (itm.kind === 'bbox') { nBox++; kinds[itm.idx] = true; } });
+    return { boxes: boxes, edges: edges, w: Math.ceil(W), h: Math.ceil(H), crossings: crossCount(drawn), dir: LR ? 'LR' : 'TB',
+             dotted: Math.round(dotted), copies: nBox - Object.keys(kinds).length };
   }
 
   /* ---------- drawing ---------- */
@@ -630,8 +1039,8 @@
                    'stroke-dasharray': dashed ? '5 4' : null, 'marker-end': arrow(st.colour), 'stroke-linejoin': 'round' }, grp);
     }
     // Words sit along their line: level left to right; turned to read upwards top to bottom.
-    function labelGroup(layer, lab, at, attrs) {
-      var tr = LR ? 'translate(' + (at.x - lab.lu / 2).toFixed(1) + ' ' + (at.y - lab.lv / 2).toFixed(1) + ')'
+    function labelGroup(layer, lab, at, attrs) {  // words on a line that runs across the flow are turned the other way
+      var tr = (LR ? !lab.turn : !!lab.turn) ? 'translate(' + (at.x - lab.lu / 2).toFixed(1) + ' ' + (at.y - lab.lv / 2).toFixed(1) + ')'
                   : 'translate(' + at.x.toFixed(1) + ' ' + at.y.toFixed(1) + ') rotate(-90) translate(' + (-lab.lu / 2).toFixed(1) + ' ' + (-lab.lv / 2).toFixed(1) + ')';
       return el('g', Object.assign({ transform: tr }, attrs), layer);
     }
@@ -744,12 +1153,104 @@
   /* ---------- the component ---------- */
   var instances = [], seq = 0, globalsOn = false;
   var XML_BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;  // cannot appear in a saved SVG picture
-  function button(bar, label, title, fn) {
+  var STEP_MS = 2600;  // how long each step of a flow stays before the next one, while it plays
+  var MINI_MIN = 100, MINI_MAX = 520;  // the map's width, in px, when docked
+  function mq(q) { return window.matchMedia ? window.matchMedia(q) : null; }
+  var reducedMq = mq('(prefers-reduced-motion: reduce)');
+  var phoneMq = mq('(max-width: 639.98px), (pointer: coarse)');
+  var labelsMq = mq('(prefers-contrast: more), (forced-colors: active)');
+  function reduced() { return !!(reducedMq && reducedMq.matches); }
+  function phone() { return !!(phoneMq && phoneMq.matches); }
+
+  /* ---------- icons ----------
+     Plain line drawings on a 24px grid, drawn for this file (no outside icon set), under the same licence as the
+     rest of statemap. Each is a list of paths: a string is a line, {d, fill} a filled shape, {d, w} a thicker line. */
+  var RING = function (cx, cy, r) { return 'M' + cx + ' ' + (cy - r) + 'a' + r + ' ' + r + ' 0 1 0 0 ' + 2 * r + 'a' + r + ' ' + r + ' 0 1 0 0 -' + 2 * r + 'z'; };
+  var ICONS = {
+    fit: ['M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5', 'M9 9h6v6H9z'],
+    zoomIn: [RING(10.5, 10.5, 6.5), 'M15.5 15.5L20 20', 'M7.5 10.5h6M10.5 7.5v6'],
+    zoomOut: [RING(10.5, 10.5, 6.5), 'M15.5 15.5L20 20', 'M7.5 10.5h6'],
+    find: [RING(10.5, 10.5, 6.5), 'M15.5 15.5L20 20'],
+    actual: ['M5 9.5L7 8v9M15 9.5L17 8v9', { d: 'M11.5 10.5v.01M11.5 15.5v.01', w: 3 }],
+    toTB: ['M12 4v15M7 14l5 5 5-5'],
+    toLR: ['M4 12h15M14 7l5 5-5 5'],
+    numbers: ['M10 4L8 20M16 4l-2 16M5 9h15M4 15h15'],
+    words: ['M4 6h16M4 10.5h16M4 15h11M4 19.5h7'],
+    focus: [RING(12, 12, 7), RING(12, 12, 1.5), 'M12 2v3M12 19v3M2 12h3M19 12h3'],
+    play: [{ d: 'M8 5.5v13l10.5-6.5z', fill: 1 }],
+    pause: [{ d: 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z', fill: 1 }],
+    prev: ['M6 5.5v13', { d: 'M18.5 5.5v13L9 12z', fill: 1 }],
+    next: ['M18 5.5v13', { d: 'M5.5 5.5v13L15 12z', fill: 1 }],
+    full: ['M14 4h6v6M20 4l-6.5 6.5M10 20H4v-6M4 20l6.5-6.5'],
+    unfull: ['M20 10h-6V4M14 10l6.5-6.5M4 14h6v6M10 14l-6.5 6.5'],
+    copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
+    map: ['M3 6.5L9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z', 'M9 4v13.5M15 6.5V20'],
+    more: [{ d: 'M5 12h.01M12 12h.01M19 12h.01', w: 3.5 }],
+    labels: ['M4 7V5h11v2M9.5 5v14M7 19h5', 'M15 12h6M18 12v7'],
+    close: ['M6 6l12 12M18 6L6 18'],
+    minimise: ['M5 18h14'],
+    maximise: ['M5 5h14v14H5z'],
+    restore: ['M8 8h11v11H8z', 'M5 16V5h11'],
+    tools: ['M4 7h9M17 7h3M4 17h3M11 17h9', RING(15, 7, 2), RING(9, 17, 2)]
+  };
+  function icon(name) {
+    var s = el('svg', { viewBox: '0 0 24 24', width: 18, height: 18, 'aria-hidden': 'true', focusable: 'false', 'class': 'smv-ico' });
+    (ICONS[name] || []).forEach(function (p) {
+      var o = typeof p === 'string' ? { d: p } : p;
+      el('path', { d: o.d, fill: o.fill ? 'currentColor' : 'none', stroke: o.fill ? 'none' : 'currentColor', 'stroke-width': o.w || 2,
+                   'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, s);
+    });
+    return s;
+  }
+  // A control: an icon, with its name as aria-label and tooltip, and short words beside it when labels are shown.
+  // `words` is the full name and starts with the short `label`, so what is seen is also what is heard.
+  function control(label, words, name, fn) {
     var b = document.createElement('button');
-    b.type = 'button'; b.className = 'smv-btn'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
-    b.addEventListener('click', fn); bar.appendChild(b); return b;
+    b.type = 'button'; b.className = 'smv-btn';
+    b.appendChild(icon(name)); b.setAttribute('data-icon', name);
+    var t = document.createElement('span'); t.className = 'smv-lbl'; b.appendChild(t);
+    setControl(b, label, words, name);
+    if (fn) { b.addEventListener('click', fn); }
+    return b;
+  }
+  function setControl(b, label, words, name) {
+    b.title = words; b.setAttribute('aria-label', words);
+    b.querySelector('.smv-lbl').textContent = label;
+    if (name && b.getAttribute('data-icon') !== name) {
+      b.replaceChild(icon(name), b.querySelector('.smv-ico')); b.setAttribute('data-icon', name);
+    }
   }
   function settle(p) { if (p && p.then) { p.then(null, function () {}); } }  // a refused promise is not an error to show
+
+  /* ---------- what the reader chose, kept in this browser only ---------- */
+  var PREF_KEY = 'statemap-viewer', prefs = null;
+  function getPrefs() {
+    if (prefs) { return prefs; }
+    prefs = { labels: false, mini: 'open', miniW: 180 };
+    try {  // storage may be off, full or hold something else under this name: then the defaults stand
+      var s = JSON.parse(window.localStorage.getItem(PREF_KEY) || 'null');
+      if (s && typeof s === 'object') {
+        if (typeof s.labels === 'boolean') { prefs.labels = s.labels; }
+        if (s.mini === 'open' || s.mini === 'min' || s.mini === 'max') { prefs.mini = s.mini; prefs.miniChosen = true; }
+        if (typeof s.miniW === 'number' && isFinite(s.miniW)) { prefs.miniW = Math.max(MINI_MIN, Math.min(MINI_MAX, s.miniW)); }
+      }
+    } catch (err) { /* the defaults stand */ }
+    return prefs;
+  }
+  function setPrefs(change) {
+    var p = getPrefs();
+    Object.keys(change).forEach(function (k) { p[k] = change[k]; });
+    if (change.mini) { p.miniChosen = true; }
+    try { window.localStorage.setItem(PREF_KEY, JSON.stringify({ labels: p.labels, mini: p.mini, miniW: p.miniW })); } catch (err) { /* not kept, but still used on this page */ }
+    instances.forEach(function (i) { i.prefsChanged(); });
+    if (flowBar) { flowBar.classList.toggle('smv-labels', p.labels); }  // the step bar too, when it floats outside every drawing
+  }
+  // On a phone the map starts folded to its tab, until the reader opens it: the screen is too narrow to share.
+  function miniState() { var p = getPrefs(); return phone() && !p.miniChosen ? 'min' : p.mini; }
+  function hook(name) {  // what the page offers the drawings (the flow to play for one, say)
+    var h = window.SMV_HOOKS;
+    return h && typeof h[name] === 'function' ? h[name] : null;
+  }
 
   function Viewer(host) {
     var g = JSON.parse(host.getAttribute('data-g'), function (k, v) { return typeof v === 'string' ? v.replace(XML_BAD, '') : v; });
@@ -764,79 +1265,218 @@
     var laidOut = false, touched = false, printing = false, lastW = 0, lastH = 0;
     var wrapEl = document.createElement('div'); wrapEl.className = 'smv';
     var bar = document.createElement('div'); bar.className = 'smv-bar'; bar.setAttribute('role', 'toolbar');
+    bar.id = opts.uid + '-bar';
     bar.setAttribute('aria-label', 'Controls for the drawing of ' + g.title);
+    var menu = document.createElement('div'); menu.className = 'smv-menu'; menu.hidden = true; menu.id = opts.uid + '-more';
+    menu.setAttribute('role', 'group'); menu.setAttribute('aria-label', 'More controls for the drawing of ' + g.title);
     var view = document.createElement('div'); view.className = 'smv-port'; view.tabIndex = 0;
     view.setAttribute('aria-label', 'Drawing of ' + g.title + '. Drag to move, plus and minus to zoom, 0 to fit.');
-    var mini = document.createElement('div'); mini.className = 'smv-mini'; mini.hidden = true;
     var status = document.createElement('div'); status.className = 'smv-status';
-    wrapEl.appendChild(bar); wrapEl.appendChild(view); view.appendChild(mini); wrapEl.appendChild(status);
+    status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+    var stage = document.createElement('div'); stage.className = 'smv-stage';  // the drawing, with the map docked beside it
+    stage.appendChild(view);
+    wrapEl.appendChild(bar); wrapEl.appendChild(menu); wrapEl.appendChild(stage); wrapEl.appendChild(status);
 
-    button(bar, 'Fit', 'Fit the whole drawing in view', function () { fit(); });
-    button(bar, '−', 'Zoom out', function () { zoomBy(1 / 1.25); });
-    button(bar, '+', 'Zoom in', function () { zoomBy(1.25); });
-    button(bar, '1:1', 'Actual size', function () { setScale(1, true); });
-    var dirBtn = button(bar, 'Top to bottom', 'Turn the drawing to run top to bottom', function () {
+    /* the toolbar: icons on one row; what does not fit goes into More */
+    var ctl = {};
+    function add(name, node) { ctl[name] = node; node.setAttribute('data-ctl', name); bar.appendChild(node); return node; }
+    add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(); }));
+    add('zout', control('Zoom out', 'Zoom out', 'zoomOut', function () { zoomBy(1 / 1.25); }));
+    add('zin', control('Zoom in', 'Zoom in', 'zoomIn', function () { zoomBy(1.25); }));
+    add('actual', control('Actual size', 'Actual size', 'actual', function () { setScale(1, true); }));
+    var dirBtn = add('dir', control('', '', 'toTB', function () {
       opts.dir = opts.dir === 'LR' ? 'TB' : 'LR'; setDirBtn(); build(); fit();
-    });
+    }));
     function setDirBtn() {
-      dirBtn.textContent = opts.dir === 'LR' ? 'Top to bottom' : 'Left to right';
-      dirBtn.title = 'Turn the drawing to run ' + (opts.dir === 'LR' ? 'top to bottom' : 'left to right');
-      dirBtn.setAttribute('aria-label', dirBtn.title);
+      if (opts.dir === 'LR') { setControl(dirBtn, 'Top to bottom', 'Top to bottom: turn the drawing to run downwards', 'toTB'); }
+      else { setControl(dirBtn, 'Left to right', 'Left to right: turn the drawing to run across', 'toLR'); }
     }
-    var labBtn = button(bar, '', '', function () {
+    var labBtn = add('words', control('', '', 'numbers', function () {
       opts.labels = opts.labels === 'full' ? 'numbers' : 'full'; setLabBtn(); build(); fit();
-    });
+    }));
     function setLabBtn() {
-      labBtn.textContent = opts.labels === 'full' ? 'Numbers only' : 'Show wording';
-      labBtn.title = opts.labels === 'full' ? 'Show only path numbers, for a big drawing' : 'Show what each path does';
-      labBtn.setAttribute('aria-label', labBtn.title);
+      if (opts.labels === 'full') { setControl(labBtn, 'Numbers only', 'Numbers only: show path numbers, not their wording', 'numbers'); }
+      else { setControl(labBtn, 'Show wording', 'Show wording: what each path does', 'words'); }
     }
     setLabBtn();
+    var findW = document.createElement('span'); findW.className = 'smv-findw';
+    var findBtn = control('Find', 'Find a stage', 'find', function () { toggleFind(); });
+    findBtn.setAttribute('aria-expanded', 'false');
     var find = document.createElement('input');
-    find.type = 'search'; find.placeholder = 'Find a stage'; find.className = 'smv-find';
+    find.type = 'search'; find.placeholder = 'Find a stage'; find.className = 'smv-find'; find.hidden = true;
     find.setAttribute('aria-label', 'Find a stage in this drawing');
-    bar.appendChild(find);
-    var focusBtn = button(bar, 'Focus', 'Show only one stage and the stages next to it: press, then pick a stage', function () {
-      if (focusOn) { focusOn = null; picking = false; build(); fit(); focusBtn.textContent = 'Focus'; return; }
-      picking = !picking; focusBtn.classList.toggle('on', picking);
-      say(picking ? 'Pick a stage to focus on.' : '');
-    });
+    findBtn.setAttribute('aria-controls', find.id = opts.uid + '-find');
+    findW.appendChild(findBtn); findW.appendChild(find);
+    add('find', findW);
     var picking = false;
-    function guestsHome() {  // an explanation opened in full screen goes back to the page when full screen ends
-      var g = wrapEl.querySelector('.ctx-in-full');
-      if (g) { g.classList.remove('ctx-in-full'); document.body.appendChild(g); }
+    var focusBtn = add('focus', control('Focus', '', 'focus', function () {
+      if (focusOn) { focusOn = null; picking = false; build(); fit(); setFocusBtn(); return; }
+      picking = !picking; setFocusBtn();
+      say(picking ? 'Pick a stage to focus on.' : '');
+    }));
+    function setFocusBtn() {
+      focusBtn.classList.toggle('on', picking || !!focusOn);
+      focusBtn.setAttribute('aria-pressed', picking || focusOn ? 'true' : 'false');
+      if (focusOn) { setControl(focusBtn, 'Show all', 'Show all the stages again'); }
+      else { setControl(focusBtn, 'Focus', 'Focus on one stage and the stages next to it: press, then pick a stage'); }
     }
-    function fullByClass() { if (!wrapEl.classList.toggle('smv-full')) { guestsHome(); } setTimeout(fit, 60); }
-    function isFull() { return document.fullscreenElement === wrapEl || wrapEl.classList.contains('smv-full'); }
-    function leaveFull() {
-      if (document.fullscreenElement === wrapEl && document.exitFullscreen) { settle(document.exitFullscreen()); }
-      if (wrapEl.classList.contains('smv-full')) { wrapEl.classList.remove('smv-full'); guestsHome(); setTimeout(fit, 60); }
-    }
-    this.isFull = isFull;
-    this.wrap = wrapEl;
-    button(bar, 'Full screen', 'Show the drawing full screen', function () {
+    setFocusBtn();
+    var playBtn = add('play', control('Show the flow', 'Show the flow, step by step, in this drawing', 'play', function () {
+      var f = hook('flowFor'), go = f && f(host);
+      if (go) { go(playBtn); }
+    }));
+    var flowFor = hook('flowFor');
+    playBtn.hidden = !(flowFor && flowFor(host));  // only where the page has a flow for this drawing
+    var fullBtn = add('full', control('Full screen', 'Full screen: show the drawing full screen', 'full', function () {
       if (document.fullscreenElement === wrapEl) { settle(document.exitFullscreen()); return; }
       if (wrapEl.classList.contains('smv-full')) { fullByClass(); return; }
       var asked = null;
       try { asked = wrapEl.requestFullscreen ? wrapEl.requestFullscreen() : null; } catch (err) { asked = null; }
       if (asked && asked.then) { asked.then(function () { setTimeout(fit, 60); }, fullByClass); }  // refused (an iframe, say): fill the page instead
       else if (!asked) { fullByClass(); }
+    }));
+    add('copy', control('Copy', 'Copy the whole drawing as a picture', 'copy', copyDrawing));
+    var mapBtn = add('map', control('Map', 'Map: show or hide the map of the whole drawing', 'map', function () {
+      if (!miniNeeded()) { say('The whole drawing is in view, so there is no map to show.'); return; }
+      setPrefs({ mini: miniState() === 'min' ? 'open' : 'min' });
+    }));
+    var moreBtn = control('More', 'More controls', 'more', function () { toggleMenu(); });
+    moreBtn.classList.add('smv-more');
+    moreBtn.setAttribute('aria-haspopup', 'true'); moreBtn.setAttribute('aria-expanded', 'false'); moreBtn.setAttribute('aria-controls', menu.id);
+    bar.appendChild(moreBtn);
+    var labelsSw = control('Show labels', 'Show labels: words beside every icon', 'labels', function () { setPrefs({ labels: !getPrefs().labels }); });
+    labelsSw.classList.add('smv-switch'); labelsSw.setAttribute('role', 'switch');
+    menu.appendChild(labelsSw);
+    // Phones: the controls fold into one round button in a corner of the drawing, which opens and closes them.
+    var fab = control('Controls', 'Controls: show the drawing controls', 'tools', function () { openBar(!wrapEl.classList.contains('smv-bar-open')); });
+    fab.classList.add('smv-fab'); fab.setAttribute('aria-expanded', 'false'); fab.setAttribute('aria-controls', bar.id);
+    view.appendChild(fab);
+    function openBar(on) {
+      wrapEl.classList.toggle('smv-bar-open', on);
+      fab.setAttribute('aria-expanded', on ? 'true' : 'false');
+      setControl(fab, on ? 'Hide controls' : 'Controls', on ? 'Hide controls' : 'Controls: show the drawing controls', on ? 'close' : 'tools');
+      if (on) { reflow(); placeBar(); } else { toggleMenu(false); }
+    }
+    // On a phone the toolbar opens just above its round button, at the foot of the drawing, where the reader's thumb is:
+    // the top of the viewer is often scrolled off the screen.
+    function placeBar() {
+      if (!phone() || !wrapEl.classList.contains('smv-bar-open')) { bar.style.top = ''; return; }
+      bar.style.top = Math.max(6, Math.round(view.offsetTop + view.offsetHeight - bar.offsetHeight - 60)) + 'px';
+      try { bar.scrollIntoView({ block: 'nearest' }); } catch (err) { /* it is placed; the page stays where it is */ }
+    }
+
+    var ORDER = Object.keys(ctl);
+    var SPILL = ['copy', 'map', 'actual', 'dir', 'words', 'focus', 'find', 'play', 'zout', 'zin', 'full', 'fit'];  // first to go into More
+    function reflow() {
+      if (!bar.clientWidth) { return; }  // not on screen (a folded phone toolbar, a hidden section): nothing to measure
+      var had = document.activeElement, spilled = [];
+      ORDER.forEach(function (k) { bar.insertBefore(ctl[k], moreBtn); });
+      for (var i = 0; i < SPILL.length && bar.scrollWidth > bar.clientWidth + 1; i++) {
+        spilled.push(SPILL[i]); bar.removeChild(ctl[SPILL[i]]);
+      }
+      ORDER.forEach(function (k) { if (spilled.indexOf(k) >= 0) { menu.insertBefore(ctl[k], labelsSw); } });
+      if (had && had !== document.activeElement && document.body.contains(had)) {  // moving a control takes its focus away: give it back
+        if (menu.hidden && menu.contains(had)) { moreBtn.focus(); }
+        else { try { had.focus({ preventScroll: true }); } catch (err) { had.focus(); } }
+      }
+    }
+    function placeMenu() {
+      var wr = wrapEl.getBoundingClientRect(), br = moreBtn.getBoundingClientRect();
+      if (phone()) {  // the toolbar sits low on a phone: the menu opens upwards from it
+        menu.style.top = ''; menu.style.bottom = Math.round(wr.bottom - br.top + 4) + 'px';
+      } else { menu.style.bottom = ''; menu.style.top = Math.round(br.bottom - wr.top + 4) + 'px'; }
+      menu.style.right = Math.max(4, Math.round(wr.right - br.right)) + 'px';
+    }
+    function toggleMenu(open) {
+      var on = typeof open === 'boolean' ? open : menu.hidden;
+      if (!on && menu.hidden) { return; }
+      var inside = menu.contains(document.activeElement);
+      menu.hidden = !on; moreBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+      if (on) {
+        placeMenu();
+        var first = menu.querySelector('button:not([hidden])');
+        if (first) { first.focus(); }
+      } else if (inside) { moreBtn.focus(); }
+    }
+    menu.addEventListener('click', function (e) {  // a control used from the menu closes it; the switch and Find stay open
+      var b = e.target.closest && e.target.closest('button');
+      if (b && b !== labelsSw && b !== findBtn) { toggleMenu(false); }
     });
-    button(bar, 'Download', 'Download this drawing as an SVG picture', function () {
+    menu.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleMenu(false); } });
+    this.outside = function (t) { if (!menu.hidden && !menu.contains(t) && !moreBtn.contains(t)) { toggleMenu(false); } };
+
+    function toggleFind(open) {
+      var on = typeof open === 'boolean' ? open : find.hidden;
+      find.hidden = !on; findBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+      if (!on && find.value) { find.value = ''; runFind(); }
+      reflow();
+      if (on) { find.focus(); }
+    }
+    find.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); toggleFind(false); findBtn.focus(); }
+    });
+
+    function guestsHome() {  // an explanation opened because of full screen goes back to the page when full screen ends
+      var g = wrapEl.querySelector('.ctx-in-view[data-home="full"]');
+      if (g) {
+        g.classList.remove('ctx-in-view'); document.body.appendChild(g);
+        if (!g.hidden) { document.body.classList.add('ctx-open'); }
+      }
+    }
+    function fullByClass() { if (!wrapEl.classList.toggle('smv-full')) { guestsHome(); } setFullBtn(); setTimeout(fit, 60); }
+    function isFull() { return document.fullscreenElement === wrapEl || wrapEl.classList.contains('smv-full'); }
+    function setFullBtn() {
+      if (isFull()) { setControl(fullBtn, 'Leave full screen', 'Leave full screen', 'unfull'); }
+      else { setControl(fullBtn, 'Full screen', 'Full screen: show the drawing full screen', 'full'); }
+    }
+    function leaveFull() {
+      if (document.fullscreenElement === wrapEl && document.exitFullscreen) { settle(document.exitFullscreen()); }
+      if (wrapEl.classList.contains('smv-full')) { wrapEl.classList.remove('smv-full'); guestsHome(); setFullBtn(); setTimeout(fit, 60); }
+    }
+    this.isFull = isFull;
+    this.wrap = wrapEl;
+
+    /* copy: the whole drawing, at its own size, as a picture; as SVG text if a picture is refused. Never a file to save. */
+    function drawingXml() {
       var copy = svg.cloneNode(true);  // the whole drawing at its own size, not the part in view
       copy.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
       copy.setAttribute('width', lay.w); copy.setAttribute('height', lay.h);
       copy.querySelector('.smv-view').removeAttribute('transform');
       copy.querySelectorAll('.tok').forEach(function (n) { n.parentNode.removeChild(n); });
       copy.setAttribute('style', 'font-family:' + FONT + ';background:#fff');
-      var xml = new XMLSerializer().serializeToString(copy).replace(XML_BAD, '');
-      var url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
-      var a = document.createElement('a');
-      a.href = url;
-      a.download = (g.title || 'state-machine').replace(/[^\w.-]+/g, '-') + '.svg';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(url); }, 0);
-    });
+      return new XMLSerializer().serializeToString(copy).replace(XML_BAD, '');
+    }
+    function copyDrawing() {
+      var xml = drawingXml(), clip = navigator.clipboard;
+      function asText(why) {
+        if (!clip || !clip.writeText) { say('This browser does not let the page copy the drawing.'); return; }
+        clip.writeText(xml).then(function () { say(why + ' The drawing was copied as SVG text instead.'); },
+                                 function () { say('This browser refused to copy the drawing.'); });
+      }
+      if (!clip || !clip.write || !window.ClipboardItem) { asText('This browser cannot copy pictures.'); return; }
+      // Twice the drawing's size for a sharp picture, kept inside what a canvas can hold.
+      var k = Math.max(0.25, Math.min(2, 16000 / lay.w, 16000 / lay.h, Math.sqrt(1.2e8 / (lay.w * lay.h))));
+      var png = new Promise(function (ok, no) {
+        var img = new Image(), url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
+        img.onload = function () {
+          try {
+            var c = document.createElement('canvas');
+            c.width = Math.ceil(lay.w * k); c.height = Math.ceil(lay.h * k);
+            var x = c.getContext('2d');
+            x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
+            x.scale(k, k); x.drawImage(img, 0, 0, lay.w, lay.h);
+            URL.revokeObjectURL(url);
+            c.toBlob(function (b) { if (b) { ok(b); } else { no(new Error('no picture')); } }, 'image/png');
+          } catch (err) { URL.revokeObjectURL(url); no(err); }
+        };
+        img.onerror = function () { URL.revokeObjectURL(url); no(new Error('no picture')); };
+        img.src = url;
+      });
+      var item;
+      try { item = new window.ClipboardItem({ 'image/png': png }); } catch (err) { settle(png); asText('Copying a picture was refused.'); return; }
+      clip.write([item]).then(function () { say('Copied the whole drawing as a picture.'); },
+                              function () { asText('Copying a picture was refused.'); });
+    }
 
     function say(s) { status.textContent = s; }
     function subGraph() {
@@ -851,7 +1491,7 @@
       var w = host.clientWidth || 700, h = Math.max(220, Math.min(window.innerHeight * 0.72, 760));
       return Math.min(w / l.w, h / l.h, 1);
     }
-    // Highlights (a walk, an explained path) live on the drawing's elements; a rebuild carries them across.
+    // Highlights (a flow, an explained path) live on the drawing's elements; a rebuild carries them across.
     var HL = ['hl-done', 'hl-now', 'hl-problem'];
     var HL_KINDS = [['node', 'data-state'], ['edge', 'data-n'], ['edge-row', 'data-n'], ['smv-label', 'data-ns']];
     function saveHL() {
@@ -877,7 +1517,8 @@
       var sub = subGraph();
       if (opts.dir === 'auto') {  // whichever way round shows the drawing larger on this screen
         var lr = layout(sub, { dir: 'LR', labels: opts.labels }), tb = layout(sub, { dir: 'TB', labels: opts.labels });
-        opts.dir = scaleFor(tb) > scaleFor(lr) * 1.15 && scaleFor(tb) >= READABLE ? 'TB' : 'LR';
+        // A phone is taller than it is wide: there, top to bottom wins whenever it is no smaller.
+        opts.dir = (phone() ? scaleFor(tb) >= scaleFor(lr) : scaleFor(tb) > scaleFor(lr) * 1.15 && scaleFor(tb) >= READABLE) ? 'TB' : 'LR';
         setDirBtn();
       }
       var made = layout(sub, opts), fresh = draw(sub, made, opts), marked = saveHL();
@@ -885,9 +1526,10 @@
       if (svg) { svg.remove(); }
       svg = fresh;
       svg.style.fontFamily = FONT;
-      view.insertBefore(svg, mini);
+      view.insertBefore(svg, view.firstChild);
       restoreHL(marked);
       buildMini();
+      if (curStep) { markMini(stepCentre(curStep), curStep.problem); }
       say((focusOn ? 'Focused on one stage and its neighbours. ' : '') +
           (lay.crossings ? 'Lines cross in ' + lay.crossings + ' place' + (lay.crossings > 1 ? 's' : '') + '. ' : ''));
     }
@@ -905,14 +1547,16 @@
       svg.querySelector('.smv-view').setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ') scale(' + scale.toFixed(4) + ')');
       updateMini();
     }
-    var READABLE = 0.85;  // never open smaller than this: text stays readable, and the minimap shows the rest
+    var READABLE = 0.85;  // never open smaller than this: text stays readable, and the map shows the rest
     function sizePort() {  // the port is as tall as the drawing needs at a readable size, up to most of the screen
-      var avail = Math.max(240, Math.min(window.innerHeight * 0.75, 800));
+      // On a phone, a flow's step bar sits under the drawing: the two together must fit the screen, so its buttons stay in reach.
+      var under = phone() && flowBar && wrapEl.classList.contains('smv-flowing') ? flowBar.offsetHeight + status.offsetHeight : 0;
+      var avail = phone() ? Math.max(200, window.innerHeight * 0.82 - under) : Math.max(240, Math.min(window.innerHeight * 0.75, 800));
       var s = Math.max(Math.min(1, (host.clientWidth || 600) / lay.w), Math.min(1, READABLE));
-      var h = Math.min(avail, Math.max(140, lay.h * s + 16));
+      var h = Math.min(avail, Math.max(phone() ? Math.min(window.innerHeight * 0.55, avail) : 140, lay.h * s + 16));  // a phone gives the drawing most of the screen
       if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = h + 'px'; }
     }
-    function opening() {  // the whole drawing if it fits readably; else readable, from the start, with the minimap
+    function opening() {  // the whole drawing if it fits readably; else readable, from the start, with the map
       if (!shown()) { return; }
       touched = false; sizePort();
       var p = portSize();
@@ -952,47 +1596,191 @@
       if (!laidOut || !touched) { opening(); } else { apply(); }
     }
 
-    /* minimap: shown when the drawing is bigger than the view */
+    /* the map: docked beside the drawing, on its right, when the drawing is bigger than the view; never over it.
+       It can be made wider or narrower with the grip on its left edge, folded to a small tab, or enlarged. */
+    var mini = document.createElement('div'); mini.className = 'smv-mini'; mini.hidden = true;
+    var grip = document.createElement('div'); grip.className = 'smv-mini-grip'; grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator'); grip.setAttribute('aria-orientation', 'vertical');
+    grip.setAttribute('aria-label', 'Resize the map: drag, or use the left and right arrow keys');
+    grip.setAttribute('aria-valuemin', String(MINI_MIN)); grip.setAttribute('aria-valuemax', String(MINI_MAX));
+    grip.setAttribute('aria-valuenow', String(Math.round(getPrefs().miniW)));
+    var miniHead = document.createElement('div'); miniHead.className = 'smv-mini-head';
+    var miniTitle = document.createElement('span'); miniTitle.className = 'smv-mini-title'; miniTitle.textContent = 'Map';
+    var miniMinBtn = control('Minimise', 'Minimise the map to a small tab', 'minimise', function () { setPrefs({ mini: 'min' }); });
+    var miniMaxBtn = control('Enlarge', 'Enlarge the map', 'maximise', function () { setPrefs({ mini: miniState() === 'max' ? 'open' : 'max' }); });
+    miniMinBtn.classList.add('smv-btn-s'); miniMaxBtn.classList.add('smv-btn-s');
+    miniHead.appendChild(miniTitle); miniHead.appendChild(miniMaxBtn); miniHead.appendChild(miniMinBtn);
+    var miniBody = document.createElement('div'); miniBody.className = 'smv-mini-body';
+    miniBody.setAttribute('aria-hidden', 'true');  // a pointer short cut: the keys and the toolbar do the same
+    mini.appendChild(grip); mini.appendChild(miniHead); mini.appendChild(miniBody);
+    var miniTab = control('Map', 'Map: show the map of the whole drawing', 'map', function () { setPrefs({ mini: 'open' }); });
+    miniTab.classList.add('smv-mini-tab'); miniTab.hidden = true;
+    stage.appendChild(mini); view.appendChild(miniTab);
     var miniSvg = null, miniBox = null;
     function buildMini() {
-      mini.innerHTML = '';
+      miniBody.textContent = '';
       miniSvg = svg.cloneNode(true);
       miniSvg.removeAttribute('class');
       miniSvg.querySelectorAll('[tabindex]').forEach(function (n) { n.removeAttribute('tabindex'); n.removeAttribute('role'); });
       // The copy is only a map: it must not look like stages and paths to the page's click handlers.
-      miniSvg.querySelectorAll('g.node,g.edge,g.edge-row').forEach(function (n) {
-        n.removeAttribute('class'); n.removeAttribute('data-state'); n.removeAttribute('data-n'); n.removeAttribute('data-ns');
+      // Nor carry the marks a flow lights up: a highlight shows in the drawing, never in its map.
+      miniSvg.querySelectorAll('g.node,g.edge,g.edge-row,.smv-label,.smv-link,.smv-bbox,[data-ns],[data-n],[data-state]').forEach(function (n) {
+        ['class', 'data-state', 'data-n', 'data-ns', 'data-box', 'data-anchor', 'data-name'].forEach(function (a) { n.removeAttribute(a); });
       });
       miniSvg.querySelectorAll('a').forEach(function (n) { n.removeAttribute('href'); });  // a box in the map is not a way to its drawing
       miniSvg.setAttribute('aria-hidden', 'true');
       miniSvg.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
       miniSvg.querySelector('.smv-view').removeAttribute('transform');
       miniBox = el('rect', { 'class': 'smv-mini-box', fill: 'rgba(26,86,219,.08)', stroke: C.focus, 'stroke-width': Math.max(2, lay.w / 120) }, miniSvg);
-      mini.appendChild(miniSvg);
+      miniBody.appendChild(miniSvg);
+    }
+    // Judged against the room without the map, so showing the map (which narrows the view) never hides it again.
+    function miniNeeded() {
+      var p = portSize(), w = stage.clientWidth || p.w;
+      return !!lay && !!p.w && (lay.w * scale > w + 4 || lay.h * scale > p.h + 4);
     }
     function updateMini() {
       if (!miniBox) { return; }
-      var p = portSize(), show = lay.w * scale > p.w + 4 || lay.h * scale > p.h + 4;
-      mini.hidden = !show;
-      if (!show) { return; }
-      var mw = Math.min(180, p.w * 0.28), mh = mw * lay.h / lay.w;
-      if (mh > p.h * 0.4) { mh = p.h * 0.4; mw = mh * lay.w / lay.h; }
-      miniSvg.setAttribute('width', mw); miniSvg.setAttribute('height', mh);
+      var p = portSize(), show = miniNeeded(), st = miniState();
+      mini.hidden = !show || st === 'min';
+      miniTab.hidden = !show || st !== 'min';
+      mapBtn.setAttribute('aria-pressed', show && st !== 'min' ? 'true' : 'false');
+      grip.setAttribute('aria-valuenow', String(Math.round(getPrefs().miniW)));
+      grip.setAttribute('aria-valuetext', 'Map ' + Math.round(getPrefs().miniW) + ' pixels wide');
+      if (mini.hidden) { return; }
+      var large = st === 'max', sw = stage.clientWidth || p.w;
+      var mw = large ? Math.min(sw * 0.6, 560) : Math.min(getPrefs().miniW, sw * (phone() ? 0.35 : 0.45));
+      var room = Math.max(40, p.h - 40);  // the map's head takes about 34px
+      var mh = mw * lay.h / lay.w;
+      if (mh > room) { mh = room; mw = mh * lay.w / lay.h; }
+      miniSvg.setAttribute('width', mw.toFixed(1)); miniSvg.setAttribute('height', mh.toFixed(1));
+      if (large) { setControl(miniMaxBtn, 'Smaller', 'Smaller: make the map small again', 'restore'); }
+      else { setControl(miniMaxBtn, 'Enlarge', 'Enlarge the map', 'maximise'); }
       miniBox.setAttribute('x', -tx / scale); miniBox.setAttribute('y', -ty / scale);
       miniBox.setAttribute('width', p.w / scale); miniBox.setAttribute('height', p.h / scale);
     }
+    // Dragging in the map moves the view with the pointer, all the way, not only where it is let go.
+    var miniDrag = null;
+    function miniMove(e) {
+      var r = miniSvg.getBoundingClientRect(), p = portSize();
+      if (!r.width || !r.height) { return; }
+      var x = (e.clientX - r.left) / r.width * lay.w, y = (e.clientY - r.top) / r.height * lay.h;
+      glideId++; touched = true;
+      tx = p.w / 2 - x * scale; ty = p.h / 2 - y * scale; apply();
+    }
+    miniBody.addEventListener('pointerdown', function (e) {
+      if (e.button > 0) { return; }
+      e.preventDefault(); miniDrag = e.pointerId;
+      try { miniBody.setPointerCapture(e.pointerId); } catch (err) { /* it still follows while over the map */ }
+      miniMove(e);
+    });
+    miniBody.addEventListener('pointermove', function (e) { if (miniDrag === e.pointerId) { miniMove(e); } });
+    function miniUp(e) { if (miniDrag === e.pointerId) { miniDrag = null; } }
+    miniBody.addEventListener('pointerup', miniUp);
+    miniBody.addEventListener('pointercancel', miniUp);
     mini.addEventListener('click', function (e) {
       e.stopPropagation();  // moving about the map is not asking for an explanation
-      var r = miniSvg.getBoundingClientRect(), p = portSize();
-      var x = (e.clientX - r.left) / r.width * lay.w, y = (e.clientY - r.top) / r.height * lay.h;
-      touched = true;
-      tx = p.w / 2 - x * scale; ty = p.h / 2 - y * scale; apply();
     });
+    var gripDrag = null;
+    grip.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      gripDrag = { id: e.pointerId, x: e.clientX, w: miniSvg ? +miniSvg.getAttribute('width') : getPrefs().miniW };
+      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* resizes while over the grip */ }
+    });
+    grip.addEventListener('pointermove', function (e) {
+      if (!gripDrag || gripDrag.id !== e.pointerId) { return; }
+      var p = getPrefs();  // live as it moves; kept when it is let go
+      p.miniW = Math.max(MINI_MIN, Math.min(MINI_MAX, gripDrag.w + (gripDrag.x - e.clientX)));
+      p.mini = 'open'; touched = true; updateMini();  // the view keeps its place while the map changes size
+    });
+    function gripUp(e) {
+      if (!gripDrag || gripDrag.id !== e.pointerId) { return; }
+      gripDrag = null; setPrefs({ miniW: getPrefs().miniW, mini: 'open' });
+    }
+    grip.addEventListener('pointerup', gripUp);
+    grip.addEventListener('pointercancel', gripUp);
+    grip.addEventListener('keydown', function (e) {
+      var w = getPrefs().miniW;
+      if (e.key === 'ArrowLeft') { setPrefs({ miniW: Math.min(MINI_MAX, w + 20), mini: 'open' }); }
+      else if (e.key === 'ArrowRight') { setPrefs({ miniW: Math.max(MINI_MIN, w - 20), mini: 'open' }); }
+      else { return; }
+      e.preventDefault();
+    });
+
+    /* the current step of a flow: centred in view, marked on the map */
+    var curStep = null, stepMark = null, glideId = 0;
+    function nodeFor(id) {
+      var all = svg.querySelectorAll('g.node');
+      for (var i = 0; i < all.length; i++) { if (all[i].getAttribute('data-state') === id) { return all[i]; } }
+      return null;
+    }
+    function stepCentre(step) {  // in the drawing's own units
+      if (!svg || !step) { return null; }
+      var t = step.n ? svg.querySelector('g.edge[data-n="' + (+step.n) + '"]') || svg.querySelector('g.edge[data-ns~="' + (+step.n) + '"]') : null;
+      var nd = step.state ? nodeFor(step.state) : null;
+      if (!t || step.problem) { t = nd || t; }  // the problem step centres on its stage
+      if (!t || !t.getBBox) { return null; }
+      try { var b = t.getBBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; } catch (err) { return null; }
+    }
+    function markMini(c, problem) { stepMark = c ? { x: c.x, y: c.y, problem: !!problem } : null; drawMiniMark(); }
+    function drawMiniMark() {
+      if (!miniSvg) { return; }
+      var old = miniSvg.querySelector('.smv-mini-step');
+      if (old) { old.parentNode.removeChild(old); }
+      if (!stepMark) { return; }
+      var r = Math.max(lay.w, lay.h) / 28, col = stepMark.problem ? C.sev.critical : C.focus;
+      var gm = el('g', { 'class': 'smv-mini-step' }, miniSvg);
+      el('circle', { cx: stepMark.x, cy: stepMark.y, r: r, fill: 'none', stroke: col, 'stroke-width': r / 3 }, gm);
+      el('circle', { cx: stepMark.x, cy: stepMark.y, r: r / 3, fill: col }, gm);
+    }
+    function glide(c, instant) {  // move the view so the step is in the middle; smoothly, unless motion is to be kept down
+      var p = portSize();
+      if (!p.w || !p.h || (lay.w * scale <= p.w + 4 && lay.h * scale <= p.h + 4)) { return; }  // all in view: nothing needs to move
+      var x1 = p.w / 2 - c.x * scale, y1 = p.h / 2 - c.y * scale, my = ++glideId;
+      touched = true;
+      if (instant) { tx = x1; ty = y1; apply(); return; }
+      var x0 = tx, y0 = ty, t0 = null, D = 450;
+      function frame(ts) {
+        if (my !== glideId) { return; }  // the reader moved it, or the next step came
+        if (t0 === null) { t0 = ts; }
+        var k = Math.min(1, (ts - t0) / D), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        tx = x0 + (x1 - x0) * e; ty = y0 + (y1 - y0) * e; apply();
+        if (k < 1) { requestAnimationFrame(frame); }
+      }
+      requestAnimationFrame(frame);
+    }
+    this.toStep = function (step, instant) {
+      curStep = step;
+      var c = stepCentre(step);
+      markMini(c, step.problem);
+      if (c) { glide(c, instant); }
+    };
+    this.takeFlowBar = function (b) {
+      if (b.parentNode !== wrapEl || b.nextSibling !== status) { wrapEl.insertBefore(b, status); }
+      wrapEl.classList.add('smv-flowing');
+      this.flowSized();
+    };
+    // The step bar's real height (its caption wraps): an explanation opened in the view stops above it,
+    // and on a phone the drawing gives up that much room so the bar's buttons stay on the screen.
+    this.flowSized = function () {
+      if (!flowBar || flowBar.parentNode !== wrapEl) { return; }
+      wrapEl.style.setProperty('--smv-flow-h', (flowBar.offsetHeight + status.offsetHeight) + 'px');
+      if (phone() && !document.fullscreenElement && !wrapEl.classList.contains('smv-full')) {
+        var before = view.style.height;
+        sizePort();
+        if (view.style.height !== before) { resized(); }
+      }
+    };
+    this.dropFlowBar = function () {
+      wrapEl.classList.remove('smv-flowing'); wrapEl.style.removeProperty('--smv-flow-h'); curStep = null; markMini(null);
+      if (phone()) { sizePort(); resized(); }
+    };
 
     /* moving about: drag to pan; pinch or ctrl/cmd + wheel to zoom; keys */
     var drag = null, touches = {};
     view.addEventListener('pointerdown', function (e) {
-      if (e.target.closest && e.target.closest('.smv-mini')) { return; }
+      if (e.target.closest && e.target.closest('.smv-mini-tab,.smv-fab')) { return; }
+      glideId++;  // the reader takes over from any glide in progress
       if (e.pointerType === 'touch') {
         touches[e.pointerId] = [e.clientX, e.clientY];
         var full = document.fullscreenElement || wrapEl.classList.contains('smv-full');
@@ -1042,8 +1830,8 @@
       }
       var n = e.target.closest && e.target.closest('g.node');
       if (picking && n) {
-        e.stopPropagation(); picking = false; focusBtn.classList.remove('on');
-        focusOn = n.getAttribute('data-state'); focusBtn.textContent = 'Show all'; build(); fit();
+        e.stopPropagation(); picking = false;
+        focusOn = n.getAttribute('data-state'); setFocusBtn(); build(); fit();
       }
     }, true);
     view.addEventListener('wheel', function (e) {
@@ -1064,6 +1852,7 @@
       else if (k === 'ArrowUp') { touched = true; ty += step; apply(); }
       else if (k === 'ArrowDown') { touched = true; ty -= step; apply(); }
       else { return; }
+      glideId++;
       e.preventDefault();
     });
     /* hover: a stage's own paths stand out and the rest step back */
@@ -1087,7 +1876,7 @@
       });
     });
     view.addEventListener('pointerleave', function () { svg.classList.remove('smv-hover'); });
-    find.addEventListener('input', function () {
+    function runFind() {
       var q = find.value.trim().toLowerCase();
       svg.querySelectorAll('g.node').forEach(function (n) {
         var hit = q && (n.getAttribute('data-name') || '').toLowerCase().indexOf(q) >= 0;  // the name only, not the notes in its title
@@ -1096,13 +1885,14 @@
       var first = q && svg.querySelector('g.node.smv-hit');
       say(q ? (first ? '' : 'No stage matches “' + find.value + '”.') : '');
       if (first) { centreOn(first); }
-    });
+    }
+    find.addEventListener('input', runFind);
     function centreOn(node) {
       var r = node.querySelector('circle.body'), p = portSize();
       if (!r || !p.w || !p.h) { return; }
       var x = +r.getAttribute('cx'), y = +r.getAttribute('cy');
       if (scale < 0.8) { scale = 1; }
-      touched = true;
+      touched = true; glideId++;
       tx = p.w / 2 - x * scale; ty = p.h / 2 - y * scale; apply();
     }
 
@@ -1113,7 +1903,8 @@
       if (now === wasFull) { return; }
       wasFull = now;
       if (now) { view.style.height = ''; } else { guestsHome(); }
-      setTimeout(fit, 60);
+      setFullBtn();
+      setTimeout(function () { fit(); reflow(); }, 60);
     };
     this.exitFull = leaveFull;
     this.forPrint = function (on) {  // on paper the whole drawing shows, not the part in view
@@ -1126,7 +1917,13 @@
         wrapEl.classList.add('smv-printing');
       } else { wrapEl.classList.remove('smv-printing'); apply(); }
     };
-    this.resized = resized;
+    this.resized = function () { resized(); reflow(); placeBar(); };
+    this.prefsChanged = function () {
+      var p = getPrefs();
+      wrapEl.classList.toggle('smv-labels', p.labels);
+      labelsSw.setAttribute('aria-checked', p.labels ? 'true' : 'false');
+      updateMini(); reflow(); placeBar();
+    };
 
     // Nothing on the page changes until the drawing has been built: a failure leaves the plain fallback as it was.
     build();
@@ -1135,6 +1932,7 @@
       host.textContent = '';
       host.appendChild(wrapEl);
       host.classList.add('smv-ready');
+      this.prefsChanged();
       opening();
     } catch (err) {
       host.textContent = '';
@@ -1142,10 +1940,165 @@
       host.classList.remove('smv-ready');
       throw err;
     }
-    if (window.ResizeObserver) { new ResizeObserver(function () { resized(); }).observe(view); }
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function () { self.resized(); });
+      ro.observe(view); ro.observe(bar);
+    }
     this.host = host; this.svg = function () { return svg; };
     instances.push(this);
     installGlobals();
+  }
+
+  /* ---------- the flow: a path played step by step inside its drawing ----------
+     One flow plays at a time on the page. It starts playing by itself; space pauses and plays, the arrow keys step,
+     Escape stops. When the device asks for less motion, nothing plays: the whole path is marked at once and Back
+     and Next go one step at a time. A flow ends on its last step; it never starts over by itself.
+     The page says what the steps are (cfg.steps), where each one is drawn (cfg.hostFor), marks them (cfg.show),
+     explains one (cfg.explain) and clears its marks at the end (cfg.clear). */
+  var flow = null, flowBar = null, fb = {};
+  function makeFlowBar() {
+    if (flowBar) { return; }
+    flowBar = document.createElement('div'); flowBar.className = 'smv-flow'; flowBar.setAttribute('role', 'group');
+    flowBar.classList.toggle('smv-labels', getPrefs().labels);
+    if (window.ResizeObserver) {  // its caption wraps to more or fewer lines: the drawing it sits in is told
+      new ResizeObserver(function () { if (flow && flow.inst) { flow.inst.flowSized(); } }).observe(flowBar);
+    }
+    fb.prog = document.createElement('div'); fb.prog.className = 'smv-flow-prog'; fb.prog.setAttribute('role', 'progressbar');
+    fb.prog.setAttribute('aria-label', 'How far through the flow'); fb.prog.setAttribute('aria-valuemin', '1');
+    fb.fill = document.createElement('div'); fb.fill.className = 'smv-flow-fill'; fb.prog.appendChild(fb.fill);
+    var row = document.createElement('div'); row.className = 'smv-flow-row';
+    fb.back = control('Back', 'Back one step', 'prev', function () { flowStep(-1); });
+    fb.play = control('Pause', 'Pause the flow', 'pause', flowToggle);
+    fb.next = control('Next', 'Next step', 'next', function () { flowStep(1); });
+    fb.stop = control('Stop', 'Stop the flow', 'close', stopFlow);
+    fb.cap = document.createElement('button'); fb.cap.type = 'button'; fb.cap.className = 'smv-flow-cap';
+    fb.cap.title = 'Explain this step';
+    fb.count = document.createElement('span'); fb.count.className = 'smv-flow-count';
+    fb.text = document.createElement('span'); fb.text.className = 'smv-flow-text';
+    fb.cap.appendChild(fb.count); fb.cap.appendChild(fb.text);
+    fb.cap.addEventListener('click', function () {  // that step's explanation, inside the drawing's view
+      if (!flow || !flow.cfg.explain) { return; }
+      flowPause();
+      flow.cfg.explain(flow.i, fb.cap, flow.inst ? flow.inst.wrap : null);
+    });
+    [['back', fb.back], ['play', fb.play], ['next', fb.next]].forEach(function (x) { x[1].setAttribute('data-fb', x[0]); row.appendChild(x[1]); });
+    row.appendChild(fb.cap);
+    fb.stop.setAttribute('data-fb', 'stop'); row.appendChild(fb.stop);
+    fb.live = document.createElement('div'); fb.live.className = 'smv-sr'; fb.live.setAttribute('role', 'status'); fb.live.setAttribute('aria-live', 'polite');
+    flowBar.appendChild(fb.prog); flowBar.appendChild(row); flowBar.appendChild(fb.live);
+  }
+  function instanceFor(h) {
+    make(h);
+    for (var i = 0; i < instances.length; i++) { if (instances[i].host === h) { return instances[i]; } }
+    return null;
+  }
+  function flowGo(i) {
+    var cfg = flow.cfg, st = cfg.steps[i], n = cfg.steps.length;
+    flow.i = i;
+    cfg.show(i);  // the page marks the steps so far and reveals where they are drawn
+    var h = cfg.hostFor ? cfg.hostFor(i) : null, inst = h ? instanceFor(h) : null;
+    if (flow.inst && flow.inst !== inst) {  // the flow moves on to another machine's drawing
+      if (flow.inst.isFull()) { flow.inst.exitFull(); }
+      flow.inst.dropFlowBar();
+    }
+    flow.inst = inst;
+    if (inst) { inst.takeFlowBar(flowBar); }
+    else if (flowBar.parentNode !== document.body) { document.body.appendChild(flowBar); }  // nothing drawn here: the bar floats
+    flowBar.classList.toggle('smv-flow-float', !inst);
+    var words = String(st.caption || '').replace(/^Step \d+\.\s*/, '');
+    var count = 'Step ' + (i + 1) + ' of ' + n + (st.problem ? ', the problem' : '');
+    fb.count.textContent = count + ': ';
+    fb.text.textContent = words;
+    fb.cap.setAttribute('aria-label', count + ': ' + words + ' Press for an explanation of this step.');
+    fb.fill.style.width = ((i + 1) / n * 100).toFixed(1) + '%';
+    fb.prog.setAttribute('aria-valuemax', String(n)); fb.prog.setAttribute('aria-valuenow', String(i + 1));
+    fb.prog.setAttribute('aria-valuetext', 'Step ' + (i + 1) + ' of ' + n);
+    fb.live.textContent = count + '. ' + words;
+    if (inst) { inst.flowSized(); }  // measured with this step's caption, before the view centres on it
+    if (inst) {
+      inst.toStep(st, reduced());
+      if (!inst.isFull()) {
+        try { inst.wrap.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch (err) { inst.wrap.scrollIntoView(false); }
+      }
+    }
+  }
+  function flowShowState() {
+    if (!flow) { return; }
+    var last = flow.i >= flow.cfg.steps.length - 1;
+    if (reduced()) { setControl(fb.play, 'Whole path', 'Whole path: mark every step at once', 'play'); }
+    else if (flow.playing) { setControl(fb.play, 'Pause', 'Pause the flow', 'pause'); }
+    else if (last) { setControl(fb.play, 'Play again', 'Play again from the first step', 'play'); }
+    else { setControl(fb.play, 'Play', 'Play the flow from here', 'play'); }
+    fb.back.setAttribute('aria-disabled', flow.i <= 0 ? 'true' : 'false');
+    fb.next.setAttribute('aria-disabled', last ? 'true' : 'false');
+    flowBar.classList.toggle('playing', flow.playing);
+    if (flow.inst) { flow.inst.flowSized(); }
+  }
+  function flowSched() {
+    if (!flow) { return; }
+    clearTimeout(flow.timer);
+    flow.timer = flow.playing ? setTimeout(flowTick, STEP_MS) : null;
+  }
+  function flowTick() {
+    if (!flow || !flow.playing) { return; }
+    var last = flow.cfg.steps.length - 1;
+    if (flow.i < last) { flowGo(flow.i + 1); }
+    if (flow.i >= last) { flow.playing = false; }  // the flow ends on its last step
+    flowShowState(); flowSched();
+  }
+  function flowPause() { if (!flow) { return; } flow.playing = false; flowSched(); flowShowState(); }
+  function flowToggle() {
+    if (!flow) { return; }
+    if (flow.playing) { flowPause(); return; }
+    var last = flow.cfg.steps.length - 1;
+    if (reduced()) { flowGo(last); flowShowState(); return; }  // less motion: the whole path at once, never played
+    if (flow.i >= last) { flowGo(0); }
+    flow.playing = true;
+    flowShowState(); flowSched();
+  }
+  function flowStep(d) {
+    if (!flow) { return; }
+    flow.playing = false;
+    var i = Math.max(0, Math.min(flow.cfg.steps.length - 1, flow.i + d));
+    if (i !== flow.i) { flowGo(i); }
+    flowShowState(); flowSched();
+  }
+  function startFlow(cfg) {
+    stopFlow();
+    if (!cfg || !cfg.steps || !cfg.steps.length) { return; }
+    makeFlowBar();
+    installGlobals();
+    // It plays by itself, unless the device asks for less motion: then the whole path shows at once instead.
+    flow = { cfg: cfg, i: -1, playing: !reduced(), timer: null, inst: null, trigger: cfg.trigger || null };
+    flowBar.setAttribute('aria-label', 'Steps of ' + (cfg.title || 'the flow'));
+    flowGo(reduced() ? cfg.steps.length - 1 : 0);
+    if (reduced()) {
+      fb.live.textContent = 'Your device asks for less motion, so the whole path is marked at once. Back and Next go one step at a time. ' + fb.live.textContent;
+    }
+    flowShowState(); flowSched();
+    try { fb.play.focus({ preventScroll: true }); } catch (err) { fb.play.focus(); }
+  }
+  function stopFlow() {
+    if (!flow) { return; }
+    var f = flow, hadFocus = flowBar.contains(document.activeElement);
+    flow = null; clearTimeout(f.timer);
+    if (f.inst) { f.inst.dropFlowBar(); }
+    if (flowBar.parentNode) { flowBar.parentNode.removeChild(flowBar); }
+    if (f.cfg.clear) { f.cfg.clear(); }
+    if (hadFocus && f.trigger && document.body.contains(f.trigger)) { try { f.trigger.focus(); } catch (err) { /* focus stays on the page */ } }
+  }
+  function flowKeys(e) {
+    if (!flow || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) { return; }
+    var t = e.target || {}, tag = t.tagName || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) { return; }
+    var inPort = t.classList && t.classList.contains('smv-port');  // there the arrow keys move the drawing
+    var pressable = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || (t.getAttribute && t.getAttribute('role') === 'button');
+    if (e.key === ' ' || e.key === 'Spacebar') { if (pressable) { return; } flowToggle(); }  // space on a button presses it
+    else if (e.key === 'ArrowRight' && !inPort) { flowStep(1); }
+    else if (e.key === 'ArrowLeft' && !inPort) { flowStep(-1); }
+    else if (e.key === 'Escape') { stopFlow(); }
+    else { return; }
+    e.preventDefault();
   }
 
   // One handler each for the whole page, however many drawings it holds.
@@ -1155,6 +2108,13 @@
     document.addEventListener('fullscreenchange', function () { instances.forEach(function (i) { i.fullChanged(); }); });
     window.addEventListener('beforeprint', function () { instances.forEach(function (i) { i.forPrint(true); }); });
     window.addEventListener('afterprint', function () { instances.forEach(function (i) { i.forPrint(false); }); });
+    document.addEventListener('keydown', flowKeys);
+    document.addEventListener('pointerdown', function (e) { instances.forEach(function (i) { i.outside(e.target); }); });
+    [phoneMq, labelsMq].forEach(function (m) {  // labels shown or a phone layout: the toolbar fits itself again
+      if (!m) { return; }
+      var fn = function () { instances.forEach(function (i) { i.prefsChanged(); }); };
+      if (m.addEventListener) { m.addEventListener('change', fn); } else if (m.addListener) { m.addListener(fn); }
+    });
     if (!window.ResizeObserver) {  // no observer: one throttled handler, which skips drawings whose size did not change
       var queued = false;
       window.addEventListener('resize', function () {
@@ -1185,6 +2145,7 @@
   window.SMV = { start: start, ensure: make,
                  exitFull: function () { instances.forEach(function (i) { i.exitFull(); }); },
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
-                 layout: layout };
+                 flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; },
+                 layout: layout, draw: draw };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
 })();
