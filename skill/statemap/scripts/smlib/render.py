@@ -1857,7 +1857,6 @@ svg.sm .hl-problem path{stroke:PROBLEMCOL!important;stroke-width:3.8!important}
 svg.sm path.hit{stroke:transparent!important}svg.sm .edge-row.hl-done>rect,svg.sm .edge-row.hl-now>rect{fill:HLCOL!important}svg.sm .edge-row.hl-problem>rect{fill:PROBLEMCOL!important}svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
 svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
 svg.sm .node.hl-done circle.hl-ring,svg.sm .node.hl-now circle.hl-ring{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem circle.hl-ring{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .node.hl-done circle.body,svg.sm .node.hl-now circle.body{stroke:HLCOL!important;stroke-width:3.5!important}svg.sm .node.hl-problem circle.body{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .edge-row.hl-done text.w,svg.sm .edge-row.hl-now text.w{fill:HLCOL!important;font-weight:600}svg.sm .edge-row.hl-problem text.w{fill:PROBLEMCOL!important;font-weight:600}
-.tok{fill:HLCOL;stroke:#fff;stroke-width:1.5}
 li.hl-done,li.hl-now,li.hl-problem,tr.hl-done,tr.hl-now,tr.hl-problem{border-left:4px solid var(--focus);background:var(--rule)}
 a.hl-ev{outline:3px solid var(--focus);outline-offset:2px;background:var(--rule)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
@@ -1867,7 +1866,7 @@ a.hl-ev{outline:3px solid var(--focus);outline-offset:2px;background:var(--rule)
  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
  .finding,.machine,.card,.opp,tr,svg{break-inside:avoid}.diagram{overflow:visible}
  a{text-decoration:underline}.ev:after{content:""}
- details>*{display:block}.tok{display:none}
+ details>*{display:block}
 }
 """
 
@@ -1968,7 +1967,6 @@ var cur=null,flowScope=null,lastTrigger=null,hlEv=[];
 function flowing(){return !!(window.SMV&&SMV.flowActive&&SMV.flowActive());}
 function clearHL(keepEv){
   all('.hl-done,.hl-now,.hl-problem').forEach(function(e){e.classList.remove('hl-done','hl-now','hl-problem');});
-  all('.tok').forEach(function(e){e.parentNode.removeChild(e);});
   if(!keepEv){hlEv.forEach(function(e){e.classList.remove('hl-ev');});hlEv=[];}
 }
 /* On a phone the explanation is a sheet from the bottom: small, half or full height, by dragging its grip or pressing it. */
@@ -2066,35 +2064,16 @@ function mark(step,cls,at){
   if(step.n){all('[data-n="'+step.n+'"],[data-ns~="'+step.n+'"]',s).forEach(function(e){e.classList.add(cls);});}
   if(step.state){all('.node',s).forEach(function(g){if(g.getAttribute('data-state')===step.state){g.classList.add(cls);}});}
 }
-function animateEdge(step){
-  var s=where(step);if(!s||!step.n||motion.matches){return;}
-  var g=s.querySelector('g.edge[data-ns~="'+step.n+'"]')||s.querySelector('g.edge[data-n="'+step.n+'"]'),p=g&&g.querySelector('path:not(.hit)');
-  if(!p||!p.getTotalLength||!p.animate){return;}
-  var len=p.getTotalLength(),svg=p.ownerSVGElement,home=(p.closest&&p.closest('.smv-view'))||svg;
-  p.style.strokeDasharray=len;
-  var a=p.animate([{strokeDashoffset:len},{strokeDashoffset:0}],{duration:1100,easing:'linear'});
-  a.onfinish=function(){p.style.strokeDasharray='';};
-  var tok=d.createElementNS('http://www.w3.org/2000/svg','circle');tok.setAttribute('r','5');tok.setAttribute('class','tok');tok.setAttribute('pointer-events','none');home.appendChild(tok);
-  var t0=null;
-  function frame(ts){
-    if(!tok.parentNode){return;}
-    if(t0===null){t0=ts;}
-    var k=Math.min(1,(ts-t0)/1100),pt=p.getPointAtLength(len*k);
-    tok.setAttribute('cx',pt.x);tok.setAttribute('cy',pt.y);
-    if(k<1){requestAnimationFrame(frame);}else{setTimeout(function(){if(tok.parentNode){tok.parentNode.removeChild(tok);}},500);}
-  }
-  requestAnimationFrame(frame);
-}
-// Mark the steps so far (the last one as now, or as the problem), with each one's section revealed before its drawing is built.
-function draw(i,animate){
+// Mark the steps so far (the last one as now, or as the problem), with each one's section revealed before its drawing is built;
+// or, for the whole flow, every step at once. The viewer moves along them; this page only marks.
+function draw(i,whole){
   if(!cur){return;}
   clearHL(true);
   for(var q=0;q<=i;q++){var sq=where(cur.steps[q]);if(sq){reveal(sq);}}
-  for(var k=0;k<=i;k++){var st=cur.steps[k];mark(st,k===i?(st.problem?'hl-problem':'hl-now'):'hl-done');}
-  var step=cur.steps[i],s=where(step);
+  for(var k=0;k<=i;k++){var st=cur.steps[k];mark(st,st.problem&&(whole||k===i)?'hl-problem':(whole||k===i?'hl-now':'hl-done'));}
+  var step=cur.steps[whole?0:i],s=where(step);
   if(s&&!hostOf(s)){s.scrollIntoView({behavior:motion.matches?'auto':'smooth',block:'center'});}  // no drawing to play in: bring the words into view
-  if(step&&animate){animateEdge(step);}
-  if(cur.list){all('li',cur.list).forEach(function(li,j){if(j===i){li.setAttribute('aria-current','step');}else{li.removeAttribute('aria-current');}});}
+  if(cur.list){all('li',cur.list).forEach(function(li,j){if(!whole&&j===i){li.setAttribute('aria-current','step');}else{li.removeAttribute('aria-current');}});}
   hlEv.forEach(function(e){e.classList.add('hl-ev');});
 }
 function explainStep(i,el,wrap){
@@ -2107,7 +2086,7 @@ function explainStep(i,el,wrap){
   if(st.problem||!t){pB.appendChild(mk('p',cap,'fwhat'));}
   if(t){edgeBody(m,t);}else if(m&&st.state&&m.ex[st.state]){stateBody(m,st.state);}
 }
-// A flow plays inside the drawing (see the viewer): it starts by itself, and this page says what each step marks.
+// A flow plays inside the drawing (see the viewer): it opens on the whole flow moving, and this page says what each step marks.
 function startWalk(title,steps,scope,trigger,evidenceEls){
   if(!window.SMV||!SMV.flow||!steps.length){return;}
   SMV.stopFlow();closePanel();
@@ -2115,7 +2094,7 @@ function startWalk(title,steps,scope,trigger,evidenceEls){
   hlEv=evidenceEls||[];
   SMV.flow({title:title,steps:steps,trigger:trigger,
     hostFor:function(i){return hostOf(where(steps[i]));},
-    show:function(i){draw(i,true);},
+    show:function(i,whole){draw(i,whole);},
     explain:explainStep,
     clear:function(){if(cur&&cur.list){all('li',cur.list).forEach(function(li){li.removeAttribute('aria-current');});}cur=null;flowScope=null;clearHL();}});
 }

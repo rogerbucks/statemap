@@ -325,14 +325,20 @@ class RenderedReport(unittest.TestCase):
         js = self.script()
         for needle in ("matchMedia('(prefers-reduced-motion: reduce)')", "SMV.flow({", "explain:explainStep", "aria-current"):
             self.assertIn(needle, js)
-        for needle in ("playing: !reduced()", "flowGo(reduced() ? cfg.steps.length - 1 : 0)", "'Pause the flow'", "'Back one step'",
+        for needle in ("mode: 'whole', playing: false", "'Pause the flow'", "'Back one step'", "'Pause: hold the whole flow still'",
+                       "'Whole flow: show every step moving at once'", "fb.hold.setAttribute('aria-pressed'",
                        "'Next step'", "'Stop the flow'", "setAttribute('role', 'progressbar')", "setAttribute('aria-live', 'polite')",
-                       "Your device asks for less motion, so the whole path is marked at once"):
+                       "'Whole flow shown, '", "'Press Play to go step by step.'",
+                       "if (reduced()) { beltsClear(); return; }  // less motion: the marked path and its arrowheads show the way; nothing moves",
+                       "flow.playing = !reduced();  // less motion: step by step, only as the reader asks"):
             self.assertIn(needle, js)
         self.assertRegex(self.raw, r"@media \(prefers-reduced-motion:reduce\)\{\*\{animation:none!important;transition:none!important")
-        self.assertNotRegex(js, r"setInterval|loop|iterations")
+        self.assertNotRegex(js, r"setInterval|loop")
+        self.assertEqual(js.count("iterations"), 1, "only the moving dashes repeat, and only while a flow shows")
         self.assertIn("if (flow.i >= last) { flow.playing = false; }", js, "a flow ends by itself instead of starting over")
-        self.assertIn("function flowStep(d) {\n    if (!flow) { return; }\n    flow.playing = false;", js, "stepping stops it playing")
+        self.assertIn("if (i < 0) { return; }  // Back in the whole flow: nothing to go back to, and its pause stays as it is\n    flow.playing = false;", js,
+                      "stepping stops it playing")
+        self.assertIn("fb.next.getAttribute('aria-disabled') !== 'true' ? fb.next", js, "with Play gone, focus goes on to Next")
 
     def test_highlight_colours_meet_contrast_on_the_drawing(self):
         self.need(render.HL, render.DIAGRAM_BG, 3, "walked path")

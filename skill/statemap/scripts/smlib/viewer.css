@@ -30,7 +30,7 @@
 /* The map, docked beside the drawing on its right (never over it), aligned to the top and only as tall as the map
    itself, never a full-height column: a grip on its left edge to resize it, minimise to a tab, enlarge */
 .smv-stage{position:relative;display:flex;align-items:stretch;min-width:0}.smv-stage>.smv-port{flex:1;min-width:0}
-.smv-mini{position:relative;flex:none;align-self:stretch;display:flex;flex-direction:column;min-width:120px;background:#F1F3F4;border-left:1px solid #DADCE0;cursor:default}.smv-mini-body{background:#FFFFFF;border-bottom:1px solid #DADCE0}
+.smv-mini{position:relative;flex:none;align-self:stretch;max-width:60%;display:flex;flex-direction:column;min-width:120px;background:#F1F3F4;border-left:1px solid #DADCE0;cursor:default}.smv-mini-body{background:#FFFFFF;border-bottom:1px solid #DADCE0}
 .smv-mini-head{display:flex;align-items:center;gap:4px;padding:3px 4px 3px 14px;font-size:12px;color:#5F6368}
 .smv-mini-title{margin-right:auto;font-weight:600}
 .smv-btn-s{min-width:26px;min-height:26px;padding:3px}
@@ -48,6 +48,16 @@
 .smv-flow-cap:hover{border-color:#DADCE0}.smv-flow-cap:hover .smv-flow-text{text-decoration:underline}
 .smv-flow-count{font-weight:600}
 .smv-flow-float{position:fixed;left:12px;right:12px;bottom:12px;z-index:55;border:1px solid #DADCE0;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.smv-flow [hidden]{display:none!important}
+/* The flow's movement, in the drawing: white dashes moving along each lit line from its start to its end (a conveyor),
+   quieter on the steps already done; and one token, focus blue with a white halo so it reads over any line */
+.smv-belt{stroke:#FFFFFF;stroke-width:1.6;opacity:.95}.smv-belt-quiet{stroke-width:1.1;opacity:.7}
+.smv-tok-dot{fill:#1A56DB;stroke:#FFFFFF;stroke-width:2.5}.smv-tok-ring{fill:none;stroke:#1A56DB;stroke-width:2;opacity:0}
+.smv-tok-rest .smv-tok-ring{animation:smv-pulse 1.6s ease-in-out infinite}.smv-held .smv-tok-ring{animation-play-state:paused}
+@keyframes smv-pulse{0%,100%{opacity:.15}50%{opacity:.75}}
+@media (prefers-reduced-motion:reduce){.smv-tok-rest .smv-tok-ring{animation:none;opacity:.5}}
+@media (forced-colors:active){.smv-tok-dot{fill:Highlight;stroke:Canvas}.smv-belt{stroke:Canvas}}
+.smv-printing .smv-belts,.smv-printing .smv-toks{display:none}
 .smv-svg .edge,.smv-svg .node,.smv-svg .smv-label{cursor:pointer;transition:opacity .15s}.smv-svg .smv-bbox,.smv-svg .smv-link{transition:opacity .15s}
 .smv-svg .smv-go{cursor:pointer}.smv-svg .smv-go:hover rect{fill:#202124}
 .smv-svg.smv-hover .edge:not(.smv-near),.smv-svg.smv-hover .node:not(.smv-near),.smv-svg.smv-hover .smv-label:not(.smv-near),.smv-svg.smv-hover .smv-bbox:not(.smv-near),.smv-svg.smv-hover .smv-link:not(.smv-near),.smv-svg.smv-hover .smv-any:not(.smv-near){opacity:.28}
@@ -85,5 +95,5 @@
 @media print{.smv-tip{display:none!important}}
 @media (forced-colors:active){.smv-flow-fill{background:Highlight;forced-color-adjust:none}}
 @media (prefers-reduced-motion:reduce){.smv-tip{animation:none}.smv-svg .edge,.smv-svg .node,.smv-svg .smv-label,.smv-svg .smv-bbox,.smv-svg .smv-link,.smv-flow-fill{transition:none}}
-@media print{.smv-bar,.smv-menu,.smv-mini,.smv-mini-tab,.smv-fab,.smv-status,.smv-flow{display:none!important}.smv-port{height:auto!important;overflow:visible}
+@media print{.smv-bar,.smv-menu,.smv-mini,.smv-mini-tab,.smv-fab,.smv-status,.smv-flow,.smv-belts,.smv-toks{display:none!important}.smv-port{height:auto!important;overflow:visible}
 .smv-svg{width:auto!important;max-width:100%!important;height:auto!important;max-height:none!important}}
