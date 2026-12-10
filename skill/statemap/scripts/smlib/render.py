@@ -110,7 +110,8 @@ def too_busy(m: dict[str, Any], ctx: Ctx) -> bool:
     return len(m["transitions"]) > ctx.style["diagram"].get("max_edges", 14)
 
 
-def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
+def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = None, sid: str | None = None,
+               on_path: set[str] | None = None) -> str | None:
     """Draw a machine. Every path gets a number that matches the plain list under the drawing, ends are spread
     along the node so arrows do not pile up, and a path that cannot run between neighbouring columns (a way back,
     a jump over a column, or a move inside one column) goes round through the empty lanes, never behind a node."""
@@ -165,7 +166,8 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
         max_rows = max(max_rows, len(col))
         x += colw + gap
     nodes_bottom = 30 + max_rows * (h + d["row_gap"]) - d["row_gap"]
-    numbered = list(enumerate(m["transitions"], 1))
+    # A focused drawing keeps the whole machine's path numbers, so "path 4" means the same everywhere.
+    numbered = [(numbers[t["id"]], t) for t in m["transitions"]] if numbers else list(enumerate(m["transitions"], 1))
     drawn = [(n, t) for n, t in numbered if t["from"] != "*" and t["from"] in pos and t["to"] in pos]
 
     def kind_of(t):
@@ -186,7 +188,7 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
             out_n[t["from"]] += 1
             in_n[t["to"]] += 1
 
-    sid = slug(m["id"])
+    sid = sid or slug(m["id"])
     flagged = [f"{plain.state_name(x[1])} ({sev})" for x, sev in ctx.state_flags.items() if x[0] == m["id"] and x[1] in ids] + \
               [f"path {n} ({ctx.edge_flags[(m['id'], t['id'])]})" for n, t in numbered if (m["id"], t["id"]) in ctx.edge_flags]
     desc = (f'{len(states)} stages and {len(m["transitions"])} paths between them, drawn left to right from the start. '
@@ -218,6 +220,10 @@ def layout_svg(m: dict[str, Any], ctx: Ctx) -> str | None:
         colour = ctx.sev_colour(sev) if sev else (edges["entry"] if t.get("entry") else edges["default"])
         dash = f' stroke-dasharray="{edges["inferred_dash"]}"' if t.get("sources") == ["inferred"] else ""
         width = 2.2 if sev else 1.4
+        if on_path is not None and t["id"] in on_path:
+            width += 1.2
+        elif on_path is not None:
+            dash += ' opacity="0.45"'  # a neighbouring path, drawn for context only
         kind = kind_of(t)
         if kind == "self":
             path = f"M{ax + aw - 14:.0f} {ay:.0f} C{ax + aw + 10:.0f} {ay - 26:.0f} {ax + aw + 26:.0f} {ay + 6:.0f} {ax + aw:.0f} {ay + h / 2:.0f}"
@@ -449,7 +455,70 @@ def walk_of(f: dict[str, Any], ctx: Ctx) -> list[dict[str, Any]]:
     return ctx.walks[f["id"]]
 
 
-def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
+FOCUS_MAX_STATES = 9
+
+
+def focus_parts(f: dict[str, Any], ctx: Ctx) -> list[tuple[dict[str, Any], set[str], set[str]]]:
+    """For each machine the finding's walk passes through: the states and paths it touches (the path), plus the
+    paths one step either side of them for context, kept small enough to read at a glance."""
+    out = []
+    by_m: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for st in walk_of(f, ctx):
+        if st.get("m"):
+            by_m[st["m"]].append(st)
+    if not by_m and f.get("machine"):
+        by_m[f["machine"]] = []
+    for mid, steps in by_m.items():
+        m = next((x for x in ctx.model["machines"] if x["id"] == mid), None)
+        if not m:
+            continue
+        on_path = {m["transitions"][st["n"] - 1]["id"] for st in steps if st.get("n")}
+        core = {st["state"] for st in steps if st.get("state")}
+        for t in m["transitions"]:
+            if t["id"] in on_path:
+                core.update({t["from"], t["to"]})
+        subj = f.get("subject", "")
+        ids = {s["id"] for s in m["states"]}
+        core.update(x for x in re.split(r"[|,:#@]", subj) if x in ids)
+        core.discard("*")
+        if not core:
+            continue
+        keep = set(core)
+        for t in m["transitions"]:  # one step either side, while it still fits
+            if len(keep) >= FOCUS_MAX_STATES:
+                break
+            if t["from"] in core and t["to"] in ids:
+                keep.add(t["to"])
+            elif t["to"] in core and t["from"] in ids:
+                keep.add(t["from"])
+        out.append((m, keep, on_path))
+    return out
+
+
+def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
+    """The part of the state machine this finding is about, drawn inside its own card."""
+    blocks = []
+    for i, (m, keep, on_path) in enumerate(focus_parts(f, ctx)):
+        nums = {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
+        sub = dict(m, states=[s for s in m["states"] if s["id"] in keep],
+                   transitions=[t for t in m["transitions"] if t["from"] in keep and t["to"] in keep],
+                   initial=[x for x in m.get("initial", []) if x in keep])
+        if not sub["initial"] and not any(s["kind"] == "initial" for s in sub["states"]):
+            first = next((t["from"] for t in sub["transitions"] if t["id"] in on_path), None)
+            sub["initial"] = [first] if first else []
+        svg = layout_svg(sub, ctx, numbers=nums, sid=f'{slug(f["id"])}-{i}', on_path=on_path or None)
+        name = esc(plain.machine_title(m))
+        link = f'<a href="#{slug(m["id"])}" class="muted lvl-f">whole machine</a>'
+        if svg:
+            blocks.append(f'<figure class="focus"><figcaption>Where it happens in <strong>{name}</strong>: the stages involved, '
+                          f'the path to the problem drawn bold, nearby paths faint. {link}</figcaption>'
+                          f'<div class="diagram" tabindex="0" aria-label="Part of {name}, scrolls sideways">{svg}</div></figure>')
+        else:
+            blocks.append(f'<p class="muted">Too many paths here to draw clearly; the steps below say it in words. {link}</p>')
+    return "".join(blocks)
+
+
+def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     """Answers, in plain words and in this order: what is wrong, why it matters, what happens if it is left,
     what to do, how sure we are. Names, ids and evidence come below, smaller. A ruled-out finding is quiet:
     what it claimed and why that was a false alarm."""
@@ -469,17 +538,18 @@ def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
         body = (f'<h4 class="fwhat"><span class="muted">What the tool claimed:</span> {md(p["what"])}</h4>'
                 f'<dl class="plain"><dt>Why it was a false alarm</dt><dd>{md(p["ruled_out"])}</dd></dl>')
     else:
-        body = (f'<h4 class="fwhat">{md(p["what"])}</h4><dl class="plain">'
+        where = (f'<dt>Where in the code</dt><dd class="evs">{ctx.links(f.get("evidence", []))}</dd>')
+        body = (f'<h4 class="fwhat">{f"<span class=fnum>Issue {number}.</span> " if number else ""}{md(p["what"])}</h4><dl class="plain">'
                 f'<dt>Why it matters</dt><dd>{md(p["why"])}</dd>'
-                f'<dt>If it is not fixed</dt><dd>{md(p["impact"])}</dd>'
-                f'<dt>What to do</dt><dd>{md(p["todo"])}</dd>'
-                f'<dt>How sure we are</dt><dd>{md(p["sure"])}</dd></dl>')
+                f'<dt>If it is not fixed</dt><dd>{md(p["impact"])}</dd>{where}</dl>')
     walk = ""
     if not ruled:
         steps = walk_of(f, ctx)
-        walk = ('<details class="walk"><summary>How it happens, step by step</summary>'
-                f'<p class="muted">From where it starts to the problem.</p>{steps_ol(steps)}</details>')
-    tech = ['<div class="tech"><span class="tl">Technical detail</span> ',
+        walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx)}{steps_ol(steps)}</div>'
+                f'<dl class="plain"><dt>What to do</dt><dd>{md(p["todo"])}</dd>'
+                f'<dt>How sure we are</dt><dd>{md(p["sure"])}</dd></dl>'
+                '<p class="concern muted">Spot a concern with this one? Note its issue number.</p>')
+    tech = ['<details class="tech"><summary class="tl">Technical detail</summary> ',
             f'check <code>{esc(f["check"])}</code> · {esc(f["id"])}{mlink}']
     tech.append(f'<p>The tool said: {md(f["message"])}</p>')
     if f.get("path"):
@@ -488,7 +558,7 @@ def finding_card(f: dict[str, Any], ctx: Ctx) -> str:
         tech.append(f'<p>Suggested fix: {md(f["suggestion"])}</p>')
     if f.get("verdict_reason"):
         tech.append(f"<p>Verifier&#39;s ruling: {md(f['verdict_reason'])}</p>")
-    tech.append(f'<p class="evs">{ctx.links(f.get("evidence", []))}</p></div>')
+    tech.append(f'<p class="evs">{ctx.links(f.get("evidence", []), 12)}</p></details>')
     return head + body + walk + "".join(tech) + "</article>"
 
 
@@ -638,7 +708,7 @@ def overview(ctx: Ctx) -> str:
         segs = "".join(f'<span style="width:{100 * sev[s] / len(mine):.1f}%;background:{ctx.sev_colour(s)}" title="{sev[s]} {s}"></span>'
                        for s in SEVERITIES if sev[s]) if mine else ""
         words = ", ".join(f"{sev[s]} {s}" for s in SEVERITIES if sev[s]) or "none open"
-        cat_cards.append(f'<a class="card" href="#cat-{cat}"><div class="big">{len(mine)}</div><div>{esc(label)}'
+        cat_cards.append(f'<a class="card" href="#working"><div class="big">{len(mine)}</div><div>{esc(label)}'
                          f'<span class="sr"> open findings</span></div><div class="sevbar" aria-hidden="true">{segs}</div>'
                          f'<div class="muted">{esc(words)}</div></a>')
     status = Counter(f.get("status", "candidate") for f in findings)
@@ -841,21 +911,23 @@ def working(ctx: Ctx) -> str:
     """The findings, by kind. Open ones lead; fixed-and-gone and ruled-out ones sit in collapsed groups at Full only."""
     findings = ctx.model.get("findings", [])
     out = ['<section id="working"><h2>Findings</h2>'
-           '<p class="muted lvl-w">Each card says what is wrong, why it matters, what happens if it is left, what to do and how sure we are; '
-           'the technical detail is under it. The Working view hides ruled-out findings and ones already fixed and gone; Full shows them in collapsed groups.</p>']
+           '<p class="muted lvl-w">One issue at a time, worst first. Each is complete in itself: what is wrong, why it matters, '
+           'where in the code, a drawing of just the part of the state machine involved, the steps that lead to it, what to do and how sure we are. '
+           'Ruled-out findings and ones already fixed are at the end, in the Full view.</p>']
+    # One list, worst first, each issue numbered and complete in itself: read top to bottom, no jumping about.
+    order = {s: i for i, s in enumerate(("confirmed", "reopened", "needs_decision", "uncertain", "candidate", "fixed"))}
+    live = sorted((f for f in findings if f.get("status", "candidate") not in DONE),
+                  key=lambda f: (order.get(f.get("status", "candidate"), 9), sev_rank(f["severity"]), f["id"]))
+    out.append(f'<h3 class="lvl-w">Open issues, worst first ({len(live)})</h3><ol class="issues lvl-w">' + "".join(f'<li>{finding_card(f, ctx, n)}</li>' for n, f in enumerate(live, 1)) + "</ol>"
+               if live else '<p class="muted lvl-w">No open findings.</p>')
     for cat, label in ctx.style["categories"].items():
         mine = [f for f in findings if f["category"] == cat]
-        open_n = sum(1 for f in mine if f.get("status", "candidate") in OPEN)
-        out.append(f'<div class="cat" id="cat-{cat}"><h3 class="lvl-w">{esc(label)} <span class="muted">({open_n} open)</span></h3>')
-        if not mine:
-            out.append('<p class="muted lvl-w">None found.</p>')
-        live = [f for f in mine if f.get("status", "candidate") not in DONE]
-        out.extend(finding_card(f, ctx) for f in live)
+        out.append(f'<div class="cat" id="cat-{cat}">')
         for status, title, blurb in (("rejected", "Ruled out", "checked against the code and found not to be real problems"),
                                      ("resolved", "Fixed and gone", "were real and are no longer in the code")):
             grp = [f for f in mine if f.get("status") == status]
             if grp:
-                out.append(f'<details class="ruled-out lvl-f"><summary>{title} ({len(grp)}): {blurb}</summary>'
+                out.append(f'<details class="ruled-out lvl-f"><summary>{esc(label)}: {title.lower()} ({len(grp)}), {blurb}</summary>'
                            + "".join(finding_card(f, ctx) for f in grp) + "</details>")
         out.append("</div>")
     out.append("</section>")
@@ -1041,7 +1113,7 @@ th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertic
 .plan{border:1px dotted PLANACCENT;border-radius:8px;padding:8px 12px;margin:8px 0}.milestone{margin:6px 0 10px}
 .milestone p,.design{margin:4px 0}
 dfn.term{font-style:normal;border-bottom:1px dotted currentColor}
-.walk{margin:8px 0}.walk summary{cursor:pointer;font-weight:600}.walk .problem,.wsteps .problem{font-weight:600}
+ol.issues{list-style:none;padding:0;margin:0}ol.issues>li{margin:0 0 22px}.fnum{color:var(--muted);font-weight:700;margin-right:4px}.walk-in{margin:10px 0;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}.walk-in h5{margin:0 0 6px;font-size:15px}.focus{margin:0 0 8px}.focus figcaption{font-size:13px;color:var(--muted);margin-bottom:4px}.concern{font-size:13px;margin:6px 0 0}details.tech summary{cursor:pointer}.walk{margin:8px 0}.walk summary{cursor:pointer;font-weight:600}.walk .problem,.wsteps .problem{font-weight:600}
 .tools button,.ctx button,button.walk-btn,button.flow-btn,button.why-btn{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 button.walk-btn{margin-left:8px;font-size:13px}button.why-btn{min-height:28px;padding:0 8px;font-size:12px;margin-left:6px}button.flow-btn{font-size:13px;min-height:28px}
 .ctx{position:fixed;z-index:8;right:12px;bottom:12px;width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);color:var(--fg);border:2px solid var(--line);border-radius:12px;padding:8px 14px 10px;box-shadow:0 4px 18px rgba(0,0,0,.28)}
