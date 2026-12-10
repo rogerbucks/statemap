@@ -660,7 +660,9 @@ def lede(ctx: Ctx) -> str:
     ruled = [f for f in findings if f.get("status") == "rejected"]
     gone = [f for f in findings if f.get("status") in ("fixed", "resolved")]
     name = Path(model["repo"]).name or model["bundle"]
-    bits = [f"This report is about the <strong>{esc(name)}</strong> project. We read {plural(cov.get('files', 0), 'source file')} and drew "
+    n_skip = cov.get("test_data_skipped", 0)
+    skipped_note = f" (leaving out {plural(n_skip, 'test data file')})" if n_skip else ""
+    bits = [f"This report is about the <strong>{esc(name)}</strong> project. We read {plural(cov.get('files', 0), 'source file')}{skipped_note} and drew "
             f"{plural(len(model['machines']), 'small picture')} of how its parts behave. Each picture (we call it a {term('machine')}) shows the "
             f"{term('stage', 'stages')} a part can be in, and what moves it from one stage to the next. "
             f"Then {len(CHECKS)} automatic checks hunted for gaps, clashes and risks, such as a stage you can get into but never leave."]

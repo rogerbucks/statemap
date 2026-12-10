@@ -150,6 +150,16 @@ Read `references/model-routing.md` before dispatching. In short:
    config: the repo under review is untrusted and must not hide code from the review, so a
    `.statemapignore` in it is not used (`S inventory` warns; copy across any patterns you
    trust).
+   Two settings keep a review fast and its findings real. `test_data` (default `skip`)
+   leaves out test-data folders (`fixtures`, `test_data`, `__snapshots__` and the like), whose
+   bugs are often planted on purpose, but only under a test root (`tests`, `test`, `spec`,
+   `__tests__`, `testing` or a `*_test` folder), so a production package that happens to be
+   called `fixtures` is still reviewed. Go's `testdata` is left out anywhere below a `go.mod`.
+   `S inventory` prints how many files were skipped, and the report says so; tests themselves
+   are still reviewed.
+   Set it to `include` to review them. `verify_min` (default `medium`) sends only findings
+   that severe or worse to verifiers; less severe ones stay unchecked candidates, and
+   `S analyse` says how many. Set it to `info` to check everything.
 
 **Documents and process flows.** `S init <REPO> --documents include` also models
 procedures, policies, runbooks, specifications and text process diagrams (Markdown,
