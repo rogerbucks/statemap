@@ -99,14 +99,18 @@ def read_json_checked(path: Path, hint: str, keys: tuple[str, ...] = ()) -> Any:
 
 
 def write_json(path: Path, data: Any) -> None:
+    write_text(path, json.dumps(data, indent=2, sort_keys=False, ensure_ascii=False) + "\n")
+
+
+def write_text(path: Path, text: str) -> None:
+    """Write a whole file in one step: a failed or interrupted write leaves the old file, never a cut-off one."""
     tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         # A temp file of its own, so two writers of the same path never share one half-written file.
         fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2, sort_keys=False, ensure_ascii=False)
-            fh.write("\n")
+            fh.write(text)
         os.replace(tmp, path)
     except BaseException as exc:
         if tmp:

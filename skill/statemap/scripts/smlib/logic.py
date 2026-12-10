@@ -358,7 +358,7 @@ def _solve_var(ts: list[dict[str, Any]], is_int: bool) -> tuple[str, Any]:
     for a in allowed:
         candidates = list(a) if candidates is None else [c for c in candidates if c in a]
     if candidates is not None:
-        good = None
+        good: Any = _NO  # _NO, not None: null is a real value a variable can take
         survivor_unjudged = False
         for c in candidates:
             if c in neq:
@@ -378,7 +378,7 @@ def _solve_var(ts: list[dict[str, Any]], is_int: bool) -> tuple[str, Any]:
                 continue
             good = c
             break
-        if good is None:
+        if good is _NO:
             return (UNKNOWN if survivor_unjudged or mixed else UNSAT), _NO
         return (UNKNOWN, _NO) if unsure else (SAT, good)
     if lo is not None or hi is not None or is_int:
