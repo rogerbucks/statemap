@@ -56,6 +56,9 @@ def load_fragments(out: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]
             problems.append({"type": "fragment-unreadable", "file": path.name, "detail": str(exc)})
             warn(f"skipping unreadable fragment {path.name}: {exc}")
             continue
+        info = (files or {}).get(frag.get("file", "")) if isinstance(frag, dict) else None
+        if info and info.get("status") in ("ignored", "generated") and not str(frag["file"]).startswith(PASS_PREFIXES):
+            continue  # no longer extractable (for example test data after an upgrade): not modelled, not stale
         errors, warnings = check_fragment(frag, files)
         if errors:
             problems.append({"type": "fragment-invalid", "file": path.name, "detail": errors[:5]})
@@ -366,6 +369,8 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     coverage = {"files": 0, "fragments": len([f for f in frags if not f["file"].startswith(PASS_PREFIXES)])}
     if inventory:
         coverage["files"] = len([f for f in inventory["files"] if f.get("status") in ("new", "changed", "unchanged")])
+        if inventory.get("test_data_skipped"):
+            coverage["test_data_skipped"] = inventory["test_data_skipped"]
     file_hashes = {f["path"]: f["sha256"] for f in inventory["files"] if f.get("sha256")} if inventory else {}
     model: dict[str, Any] = {
         "schema": "statemap.model/1",

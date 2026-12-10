@@ -150,6 +150,16 @@ Read `references/model-routing.md` before dispatching. In short:
    config: the repo under review is untrusted and must not hide code from the review, so a
    `.statemapignore` in it is not used (`S inventory` warns; copy across any patterns you
    trust).
+   Two settings keep a review fast and its findings real. `test_data` (default `skip`)
+   leaves out test-data folders (`fixtures`, `test_data`, `__snapshots__` and the like), whose
+   bugs are often planted on purpose, but only under a test root (`tests`, `test`, `spec`,
+   `__tests__`, `testing` or a `*_test` folder), so a production package that happens to be
+   called `fixtures` is still reviewed. Go's `testdata` is left out anywhere below a `go.mod`.
+   `S inventory` prints how many files were skipped, and the report says so; tests themselves
+   are still reviewed.
+   Set it to `include` to review them. `verify_min` (default `medium`) sends only findings
+   that severe or worse to verifiers; less severe ones stay unchecked candidates, and
+   `S analyse` says how many. Set it to `info` to check everything.
 
 **Documents and process flows.** `S init <REPO> --documents include` also models
 procedures, policies, runbooks, specifications and text process diagrams (Markdown,
@@ -415,7 +425,9 @@ own capability.
   paths to tell apart is shown as that list, not as a tangle. The wording lives in
   `scripts/smlib/plain.py` (a template per check, tested); verifiers add a one-line `plain`
   and `impact` to each verdict, and extractors a `summary` per machine, and the report uses
-  them when present. `tests/test_plain.py` enforces all of this.
+  them when present. `tests/test_plain.py` enforces all of this. Every word can also be expanded: statemap's
+  own words come from `glossary/statemap.glossary.json`, and verifiers explain the code's own words in an
+  optional `terms` list on the verdict (stored as `verdict_terms`); `smlib/terms.py` says which appear in a finding.
 - The report's **Opportunities** section: the diverge lane's ideas, apart from the
   findings (counts at Overview, cards at Working, stale and promoted ones at Full).
 - `<name>.tasks.md`: confirmed and uncertain findings as a checklist, most severe first,

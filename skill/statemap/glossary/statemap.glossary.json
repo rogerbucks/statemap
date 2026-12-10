@@ -1,0 +1,854 @@
+{
+  "schema": "statemap.glossary/1",
+  "$comment": "statemap's own words, for the report's expandable terms. One entry per word: term, aliases (plurals are matched automatically), meaning (plain English, one or two short sentences) and example; optional match lists the only wordings that expand it (for words that are also everyday English). Edit this file only; the report and the tests read it. references/glossary.md is the longer prose version.",
+  "terms": [
+    {
+      "term": "state",
+      "aliases": [
+        "stage"
+      ],
+      "meaning": "One situation a thing can be in at a moment, such as waiting, saved or failed. Drawn as a box.",
+      "example": "An order can be in the states placed, paid and shipped."
+    },
+    {
+      "term": "transition",
+      "aliases": [
+        "move"
+      ],
+      "meaning": "A way to get from one state to another, such as when a payment clears and an order goes from waiting to paid.",
+      "example": "The move from placed to paid happens when the payment comes in."
+    },
+    {
+      "term": "path",
+      "aliases": [
+        "arrow"
+      ],
+      "meaning": "A route through the program: one move between two states, drawn as a numbered arrow, or several moves in a row.",
+      "example": "Path 3 takes the order from paid to shipped."
+    },
+    {
+      "term": "machine",
+      "aliases": [
+        "state machine"
+      ],
+      "meaning": "A small picture of one part of the program: the states it can be in and the moves between them. Each report section is one machine.",
+      "example": "The sign-up function is one machine; the order is another."
+    },
+    {
+      "term": "layer",
+      "aliases": [],
+      "meaning": "How far you are zoomed in. There are four: the whole system, the business things, the functions, and who may do what.",
+      "example": "A problem can be traced from the system layer down to a line in the code layer."
+    },
+    {
+      "term": "architecture",
+      "aliases": [
+        "architecture layer",
+        "solution architecture"
+      ],
+      "meaning": "The widest layer: the big building blocks of the program and how they talk to each other.",
+      "example": "The website, the payment service and the database are three blocks."
+    },
+    {
+      "term": "workflow",
+      "aliases": [
+        "workflow layer"
+      ],
+      "meaning": "The layer of business things and their life: what happens to an order or a sign-up from start to finish.",
+      "example": "An order is placed, paid, packed and delivered."
+    },
+    {
+      "term": "code layer",
+      "aliases": [
+        "code structure"
+      ],
+      "meaning": "The layer of what individual functions and jobs really do, step by step.",
+      "example": "The function that charges a card checks the amount, then calls the bank."
+    },
+    {
+      "term": "security layer",
+      "aliases": [
+        "security",
+        "security overlay"
+      ],
+      "meaning": "A layer drawn over the others about who may do what: logins, permissions, and where untrusted input comes in.",
+      "example": "Only an admin may delete a customer."
+    },
+    {
+      "term": "component",
+      "aliases": [
+        "building block"
+      ],
+      "meaning": "A big building block of the program, such as a service, a website or a database.",
+      "example": "The payments service is a component."
+    },
+    {
+      "term": "entity",
+      "aliases": [],
+      "meaning": "A thing the program keeps track of that changes over time.",
+      "example": "An order or a user account."
+    },
+    {
+      "term": "function",
+      "aliases": [
+        "method"
+      ],
+      "meaning": "A named piece of code that does one job and can be used from other places.",
+      "example": "A function called save_order stores an order."
+    },
+    {
+      "term": "job",
+      "aliases": [
+        "background job",
+        "task runner"
+      ],
+      "meaning": "A piece of work that runs by itself in the background, not because a person clicked something.",
+      "example": "A nightly job that deletes old files."
+    },
+    {
+      "term": "saga",
+      "aliases": [],
+      "meaning": "A long process made of several steps that may each succeed or fail, where earlier steps may have to be undone if a later one fails.",
+      "example": "Book a flight, then a hotel, and cancel the flight if the hotel fails."
+    },
+    {
+      "term": "internal helper",
+      "aliases": [
+        "helper"
+      ],
+      "meaning": "A function meant to be used only inside its own file. Its name starts with an underscore.",
+      "example": "_clean_name tidies a name for the function next to it."
+    },
+    {
+      "term": "entry point",
+      "aliases": [
+        "starting point"
+      ],
+      "meaning": "A place where something from outside the code, such as a person, a timer or another system, starts it.",
+      "example": "A web address that customers send orders to."
+    },
+    {
+      "term": "event",
+      "aliases": [
+        "trigger"
+      ],
+      "meaning": "Something that happens and makes a move take place, such as a button press, a message arriving or a timer firing.",
+      "example": "The event payment received moves an order from waiting to paid."
+    },
+    {
+      "term": "channel",
+      "aliases": [],
+      "meaning": "The way an event reaches the code: a web request, a queue, a timer, a command, a direct call and so on.",
+      "example": "Channel queue means the event arrives as a message in a queue."
+    },
+    {
+      "term": "queue",
+      "aliases": [
+        "message queue"
+      ],
+      "meaning": "A line of waiting messages. One part adds to it and another takes from it when it is ready.",
+      "example": "Orders wait in a queue until a worker can pack them."
+    },
+    {
+      "term": "listener",
+      "aliases": [
+        "consumer",
+        "receiver",
+        "subscriber"
+      ],
+      "meaning": "The part of the program that waits for a message or event and acts on it.",
+      "example": "The email sender listens for order paid."
+    },
+    {
+      "term": "sender",
+      "aliases": [
+        "emitter",
+        "producer",
+        "publisher"
+      ],
+      "meaning": "The part of the program that sends a message or event for others to act on.",
+      "example": "The checkout sends order placed."
+    },
+    {
+      "term": "signal",
+      "aliases": [],
+      "meaning": "An in-program notice that something happened, which other parts can react to.",
+      "example": "A signal fires after a user is saved."
+    },
+    {
+      "term": "route",
+      "aliases": [
+        "endpoint",
+        "web address"
+      ],
+      "meaning": "A web address the program answers, such as the one a form sends its data to.",
+      "example": "POST /orders receives a new order."
+    },
+    {
+      "term": "guard",
+      "aliases": [],
+      "meaning": "The condition that must be true for a move to happen, copied as the code writes it.",
+      "example": "A refund is allowed only if the order is under 30 days old."
+    },
+    {
+      "term": "condition",
+      "aliases": [
+        "guard expression"
+      ],
+      "meaning": "A test that is either true or false, such as the total is over 100. A guard is made of one or more conditions.",
+      "example": "Total is more than 100 and the region is EU."
+    },
+    {
+      "term": "all of these",
+      "aliases": [],
+      "meaning": "A group of conditions that must every one be true.",
+      "example": "The user is signed in and is an admin."
+    },
+    {
+      "term": "any one of these",
+      "aliases": [],
+      "meaning": "A group of conditions where at least one must be true.",
+      "example": "The user is the owner or is an admin."
+    },
+    {
+      "term": "overlap",
+      "aliases": [
+        "nondeterministic transition",
+        "nondeterministic"
+      ],
+      "meaning": "Two moves from the same state on the same event whose conditions can both be true at once, so nobody knows which one wins.",
+      "example": "At total 20 in the EU, a rule for totals over 10 and a rule for the EU both apply."
+    },
+    {
+      "term": "undecided",
+      "aliases": [
+        "could not decide"
+      ],
+      "meaning": "The checks could not settle a condition because it is too big or too odd. It is never read as no problem, so a reader looks at it.",
+      "example": "A comparison of dates written as text."
+    },
+    {
+      "term": "label",
+      "aliases": [],
+      "meaning": "A short plain phrase for a stage or move, written by the reader who looked at the code.",
+      "example": "The label waiting for payment sits on a stage the code calls pending."
+    },
+    {
+      "term": "evidence",
+      "aliases": [],
+      "meaning": "The file and line of code that a stage, move or finding comes from, so you can check it.",
+      "example": "shop/orders.py line 42."
+    },
+    {
+      "term": "fragment",
+      "aliases": [],
+      "meaning": "The small file one reader writes about one source file: its machines, stages and moves. Many fragments are joined into the whole picture.",
+      "example": "The fragment for orders.py lists the order machine."
+    },
+    {
+      "term": "shard",
+      "aliases": [],
+      "meaning": "A batch of files handed to one reader at a time, so nobody has to hold the whole project in their head.",
+      "example": "Shard 3 holds the ten payment files."
+    },
+    {
+      "term": "extract",
+      "aliases": [
+        "extraction"
+      ],
+      "meaning": "The first read of the code, file by file, that writes the fragments.",
+      "example": "The extraction of orders.py produced one fragment."
+    },
+    {
+      "term": "audit",
+      "aliases": [],
+      "meaning": "A second reader re-reads a sample of files to see what the first reader missed.",
+      "example": "The audit found a route nobody had written down."
+    },
+    {
+      "term": "lift",
+      "aliases": [
+        "lifting"
+      ],
+      "meaning": "A reader steps back from the functions and describes the business things they carry out, which adds the workflow layer.",
+      "example": "Five functions are lifted into one order workflow."
+    },
+    {
+      "term": "gap",
+      "aliases": [],
+      "meaning": "A real problem a verifier noticed that no check had reported. It goes back to the audit.",
+      "example": "A delete route with no login check."
+    },
+    {
+      "term": "finding",
+      "aliases": [],
+      "meaning": "One possible problem a check spotted. It starts as a guess until a second reader checks the code.",
+      "example": "The stage refunded can never be reached."
+    },
+    {
+      "term": "candidate",
+      "aliases": [],
+      "meaning": "A finding a check spotted that nobody has judged yet.",
+      "example": "A new finding is a candidate until it is verified."
+    },
+    {
+      "term": "confirmed",
+      "aliases": [],
+      "meaning": "The verifier opened the code and agrees the problem is real.",
+      "example": "Confirmed: the refund step really has no way out."
+    },
+    {
+      "term": "uncertain",
+      "aliases": [
+        "unsure"
+      ],
+      "meaning": "The verifiers could not settle it from the code, or they disagreed.",
+      "example": "It depends on a setting outside the code."
+    },
+    {
+      "term": "rejected",
+      "aliases": [
+        "ruled out",
+        "false alarm",
+        "false positive"
+      ],
+      "meaning": "The verifier checked the code and found the finding is not true. It is kept, collapsed, with the reason.",
+      "example": "Ruled out: another file already sets that stage."
+    },
+    {
+      "term": "fixed",
+      "aliases": [],
+      "meaning": "A fix was made and is waiting for a re-run and a review to show it worked.",
+      "example": "The missing exit was added; the next scan will check.",
+      "match": [
+        "marked fixed",
+        "status fixed",
+        "fixed status"
+      ]
+    },
+    {
+      "term": "resolved",
+      "aliases": [
+        "solved"
+      ],
+      "meaning": "A re-run shows the problem is no longer in the code.",
+      "example": "The stage is now reached by a new move."
+    },
+    {
+      "term": "reopened",
+      "aliases": [
+        "back again"
+      ],
+      "meaning": "It was fixed or resolved, but a re-run found the problem again.",
+      "example": "A later change undid the fix."
+    },
+    {
+      "term": "needs decision",
+      "aliases": [
+        "a person decides"
+      ],
+      "meaning": "Automatic fixes did not settle it, so a person has to choose what to do.",
+      "example": "The fix was turned down three times."
+    },
+    {
+      "term": "verdict",
+      "aliases": [
+        "ruling"
+      ],
+      "meaning": "A verifier's answer for one finding: real, not real or not sure, with the reason.",
+      "example": "Verdict: confirmed, with the evidence lines."
+    },
+    {
+      "term": "verifier",
+      "aliases": [
+        "checker",
+        "second reader"
+      ],
+      "meaning": "A reader that opens the code and tries to disprove one finding.",
+      "example": "The verifier searched the whole project for who sets that stage."
+    },
+    {
+      "term": "severity",
+      "aliases": [],
+      "meaning": "How serious a finding is, from critical (worst) down to info (just a note).",
+      "example": "A missing login check is critical; a leftover stage is low."
+    },
+    {
+      "term": "critical",
+      "aliases": [],
+      "meaning": "The worst level: an attacker or a user could do real harm. Fix first.",
+      "example": "Anyone can make themselves an admin.",
+      "match": [
+        "critical severity",
+        "severity critical",
+        "critical-severity"
+      ]
+    },
+    {
+      "term": "high severity",
+      "aliases": [],
+      "meaning": "Serious: should be fixed soon.",
+      "example": "A job can loop for ever.",
+      "match": [
+        "high severity",
+        "severity high",
+        "high-severity"
+      ]
+    },
+    {
+      "term": "medium severity",
+      "aliases": [],
+      "meaning": "Worth fixing: it can cause trouble in some cases.",
+      "example": "A stage nothing ever reaches.",
+      "match": [
+        "medium severity",
+        "severity medium",
+        "medium-severity"
+      ]
+    },
+    {
+      "term": "low severity",
+      "aliases": [],
+      "meaning": "Minor: a rough edge or a small risk.",
+      "example": "A message nobody listens for.",
+      "match": [
+        "low severity",
+        "severity low",
+        "low-severity"
+      ]
+    },
+    {
+      "term": "info",
+      "aliases": [],
+      "meaning": "A note, not a problem.",
+      "example": "A case with no rule, which may be on purpose.",
+      "match": [
+        "info severity",
+        "severity info",
+        "informational"
+      ]
+    },
+    {
+      "term": "inferred",
+      "aliases": [],
+      "meaning": "Worked out by the reader from hints, not seen written in the code, so less certain than observed.",
+      "example": "A move implied by the name of a function."
+    },
+    {
+      "term": "observed",
+      "aliases": [],
+      "meaning": "Seen directly in the code, with a file and line to show for it.",
+      "example": "A move written in a function at a given line."
+    },
+    {
+      "term": "declared",
+      "aliases": [
+        "planned"
+      ],
+      "meaning": "Stated in a plan, a list or a design as something that should be possible, whether or not the code does it.",
+      "example": "A plan says refunds can go from paid to refunded."
+    },
+    {
+      "term": "initial",
+      "aliases": [
+        "starting state"
+      ],
+      "meaning": "The state a machine starts in.",
+      "example": "A new order starts as placed."
+    },
+    {
+      "term": "terminal",
+      "aliases": [
+        "end state",
+        "finished state"
+      ],
+      "meaning": "A state that is a proper end: nothing more is meant to happen after it.",
+      "example": "Delivered is the end of an order."
+    },
+    {
+      "term": "dead end",
+      "aliases": [
+        "no way out"
+      ],
+      "meaning": "A state that is not marked as an end but has no way out, so anything that arrives stays there.",
+      "example": "A pending state with no move leaving it."
+    },
+    {
+      "term": "wait",
+      "aliases": [
+        "waiting state"
+      ],
+      "meaning": "A state where the thing pauses until something outside happens.",
+      "example": "Waiting for a customer to confirm by email."
+    },
+    {
+      "term": "error state",
+      "aliases": [
+        "failed state",
+        "failure state"
+      ],
+      "meaning": "A state that records that something went wrong, so a failure is not mistaken for success.",
+      "example": "A payment ends in failed."
+    },
+    {
+      "term": "timeout",
+      "aliases": [
+        "time limit"
+      ],
+      "meaning": "A limit on how long to wait before giving up.",
+      "example": "Give up on the bank after 30 seconds."
+    },
+    {
+      "term": "retry",
+      "aliases": [],
+      "meaning": "Trying the same action again after it failed.",
+      "example": "Send the email again if the first attempt fails."
+    },
+    {
+      "term": "idempotent",
+      "aliases": [
+        "idempotency key",
+        "idempotency"
+      ],
+      "meaning": "Safe to repeat: doing it twice has the same result as doing it once.",
+      "example": "Setting a status to paid twice is safe; charging a card twice is not."
+    },
+    {
+      "term": "side effect",
+      "aliases": [],
+      "meaning": "Something an action changes outside itself, such as sending an email, charging a card or writing a file.",
+      "example": "A retry that sends the email twice."
+    },
+    {
+      "term": "privilege",
+      "aliases": [
+        "permission"
+      ],
+      "meaning": "What someone is allowed to do, such as anonymous, user or admin.",
+      "example": "Only admins may delete accounts."
+    },
+    {
+      "term": "session",
+      "aliases": [],
+      "meaning": "The period after someone signs in during which the program remembers who they are.",
+      "example": "A user stays signed in for an hour."
+    },
+    {
+      "term": "authentication",
+      "aliases": [
+        "auth",
+        "login check",
+        "authorisation",
+        "authorization"
+      ],
+      "meaning": "Checking who someone is, or whether they are allowed to do something.",
+      "example": "A route that checks you are signed in before showing your orders."
+    },
+    {
+      "term": "trust zone",
+      "aliases": [
+        "trust boundary",
+        "boundary"
+      ],
+      "meaning": "An area of the system that is trusted to a different degree, such as the public internet versus the internal network. A boundary is the line between two.",
+      "example": "A web request crosses from the public zone into the internal one."
+    },
+    {
+      "term": "sink",
+      "aliases": [],
+      "meaning": "A place where data ends up doing something risky, such as a database query, a command or a file write.",
+      "example": "A search box value that goes straight into a database query."
+    },
+    {
+      "term": "untrusted data",
+      "aliases": [
+        "untrusted input"
+      ],
+      "meaning": "Anything that comes from outside the program and could be wrong or hostile, such as what a user types.",
+      "example": "The text in a sign-up form."
+    },
+    {
+      "term": "secret",
+      "aliases": [
+        "credential"
+      ],
+      "meaning": "A password, key or token that must stay private. The tool records where one is, never its value.",
+      "example": "A payment key written into a file."
+    },
+    {
+      "term": "escalation",
+      "aliases": [
+        "privilege escalation"
+      ],
+      "meaning": "Gaining more power than you were given, such as an ordinary user becoming an admin.",
+      "example": "A route that makes the caller an admin after checking only that they are signed in."
+    },
+    {
+      "term": "unreachable",
+      "aliases": [
+        "cannot be reached",
+        "never reached"
+      ],
+      "meaning": "Nothing leads to it, so it can never happen.",
+      "example": "A stage that no move enters."
+    },
+    {
+      "term": "orphan",
+      "aliases": [],
+      "meaning": "Something that nothing connects to: a message with no listener, or a listener with no sender.",
+      "example": "A message sent but never received."
+    },
+    {
+      "term": "duplicate",
+      "aliases": [],
+      "meaning": "Two things that say the same thing, so one could go.",
+      "example": "Two moves that do the same job."
+    },
+    {
+      "term": "equivalent states",
+      "aliases": [],
+      "meaning": "Two states that behave exactly alike and could be merged.",
+      "example": "Closed and archived that both lead nowhere."
+    },
+    {
+      "term": "refines",
+      "aliases": [
+        "refine",
+        "refinement"
+      ],
+      "meaning": "A link meaning a stage in a bigger machine is explained in more detail by a smaller one.",
+      "example": "The stage charging in the order is refined by the payment function."
+    },
+    {
+      "term": "implements",
+      "aliases": [
+        "implement",
+        "implementation"
+      ],
+      "meaning": "A link meaning a step in the code carries out a step of the business workflow.",
+      "example": "The save_order function implements the move from placed to saved."
+    },
+    {
+      "term": "mission",
+      "aliases": [],
+      "meaning": "What the system is for. The report says whether each thing it is meant to do is there and working.",
+      "example": "Let customers order and pay online."
+    },
+    {
+      "term": "experience",
+      "aliases": [
+        "user experience"
+      ],
+      "meaning": "What a person using the system sees and does, checked against what they should be able to do.",
+      "example": "A person can find and cancel their order."
+    },
+    {
+      "term": "opportunity",
+      "aliases": [
+        "simplification"
+      ],
+      "meaning": "An idea for something that could be removed, merged or simplified, kept apart from the problems.",
+      "example": "Two near-identical functions could be one."
+    },
+    {
+      "term": "snapshot",
+      "aliases": [],
+      "meaning": "A saved copy of one scan's results, so the next scan can say what is new, solved or back again.",
+      "example": "Compare this scan with the snapshot from last week."
+    },
+    {
+      "term": "bundle",
+      "aliases": [],
+      "meaning": "The files one scan writes: the model, the report, the style and the task list. Only the model is edited; the rest are made from it.",
+      "example": "shop.statemap.json and shop.report.html."
+    },
+    {
+      "term": "task list",
+      "aliases": [
+        "tasks"
+      ],
+      "meaning": "A checklist of the confirmed and uncertain findings, most serious first, each with where it is and what to do.",
+      "example": "Task 1: add an exit from the pending stage."
+    },
+    {
+      "term": "stale",
+      "aliases": [
+        "out of date"
+      ],
+      "meaning": "Written before the code last changed, so it may no longer be true.",
+      "example": "A verdict on a file that was edited afterwards."
+    },
+    {
+      "term": "annotation",
+      "aliases": [],
+      "meaning": "A small correction a reader adds to a stage or move after the first read.",
+      "example": "Marking a stage as the end."
+    },
+    {
+      "term": "confidence",
+      "aliases": [],
+      "meaning": "How sure the reader was that a move is real: high, medium or low.",
+      "example": "Low confidence on a move implied by a name."
+    },
+    {
+      "term": "lifecycle",
+      "aliases": [
+        "declared lifecycle"
+      ],
+      "meaning": "The set of states a thing may go through, and the moves allowed between them, as the design or code states it.",
+      "example": "An order may go from placed to paid to shipped, but never from shipped back to placed.",
+      "match": [
+        "lifecycle",
+        "declared lifecycle",
+        "the plan does not allow"
+      ]
+    },
+    {
+      "term": "planned feature",
+      "aliases": [],
+      "meaning": "A feature drawn as states before any code exists, so gaps can be found early.",
+      "example": "A planned refund flow.",
+      "match": [
+        "planned feature",
+        "draft states",
+        "draft machine"
+      ]
+    },
+    {
+      "term": "taint",
+      "aliases": [
+        "tainted"
+      ],
+      "meaning": "Data that came from outside and has not been cleaned yet. Following it to a risky place is called taint tracking.",
+      "example": "A search term typed by a visitor, still raw.",
+      "match": [
+        "taint",
+        "tainted",
+        "taint-to-sink"
+      ]
+    },
+    {
+      "term": "sanitiser",
+      "aliases": [
+        "sanitizer"
+      ],
+      "meaning": "A step that cleans or checks outside data so it is safe to use.",
+      "example": "Removing quote marks from a name before it goes into a database query.",
+      "match": [
+        "sanitiser",
+        "sanitizer",
+        "sanitise",
+        "sanitize",
+        "sanitised",
+        "sanitized"
+      ]
+    },
+    {
+      "term": "bypass",
+      "aliases": [],
+      "meaning": "A way round a check, so the check never gets a say.",
+      "example": "A second web address that reaches the same page without asking you to sign in.",
+      "match": [
+        "bypass",
+        "bypasses",
+        "auth-bypass"
+      ]
+    },
+    {
+      "term": "unguarded",
+      "aliases": [],
+      "meaning": "Done with no check in front of it.",
+      "example": "A delete move that anyone may trigger."
+    },
+    {
+      "term": "unhandled",
+      "aliases": [],
+      "meaning": "Nothing is written to deal with it, so when it happens the program has no plan.",
+      "example": "A payment that fails and leaves the order half-saved."
+    },
+    {
+      "term": "state kind",
+      "aliases": [
+        "normal"
+      ],
+      "meaning": "How a state is classed: start, step along the way, waiting, error or finished.",
+      "example": "Marking a finished state as a step along the way hides that it is an end.",
+      "match": [
+        "state kind",
+        "kind normal",
+        "kind terminal",
+        "kind initial",
+        "kind wait",
+        "kind error"
+      ]
+    },
+    {
+      "term": "solver",
+      "aliases": [],
+      "meaning": "The part of the tool that works out whether two conditions can be true at the same time.",
+      "example": "It finds that total over 10 and total over 5 can both hold."
+    },
+    {
+      "term": "capability",
+      "aliases": [],
+      "meaning": "One thing the system is meant to be able to do, from its stated purpose.",
+      "example": "Customers can cancel an order.",
+      "match": [
+        "capability",
+        "capabilities"
+      ]
+    },
+    {
+      "term": "milestone",
+      "aliases": [],
+      "meaning": "A checked step on the way from the current code to a missing capability.",
+      "example": "Milestone 2: the cancel button reaches the order function."
+    },
+    {
+      "term": "record",
+      "aliases": [],
+      "meaning": "A kind of thing the program stores as a set of named fields, drawn here as a machine when it has a life.",
+      "example": "The Finding record has a status that changes over time.",
+      "match": [
+        "record type",
+        "record machine",
+        "data record"
+      ]
+    },
+    {
+      "term": "contradiction",
+      "aliases": [],
+      "meaning": "Two parts of the design or code that say opposite things.",
+      "example": "One file says a refund is allowed after 30 days, another says never.",
+      "match": [
+        "contradiction",
+        "contradicts",
+        "contradict"
+      ]
+    },
+    {
+      "term": "reachable",
+      "aliases": [],
+      "meaning": "Something that at least one route leads to, so it can happen.",
+      "example": "A state some move enters.",
+      "match": [
+        "reachable",
+        "reached"
+      ]
+    },
+    {
+      "term": "self-loop",
+      "aliases": [
+        "self loop"
+      ],
+      "meaning": "A move that starts and ends in the same state.",
+      "example": "Retrying while still in waiting."
+    },
+    {
+      "term": "screen",
+      "aliases": [],
+      "meaning": "One view a person sees in a user interface.",
+      "example": "The checkout page."
+    }
+  ]
+}
