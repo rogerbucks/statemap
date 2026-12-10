@@ -217,7 +217,8 @@ class Drawings(unittest.TestCase):
             raw = next(out.glob("*.report.html")).read_text()
         finally:
             shutil.rmtree(out, ignore_errors=True)
-        for needle in ("How to read a picture", "number in a circle", "Purple arrow", "Dashed arrow", "green dot", "Any stage",
+        for needle in ("How to read a picture", "number in a circle", "Purple arrow", "Dashed arrow", "small dot", "(a dashed outline)",
+                       "(a double outline)", "Any stage",
                        "every line is a path"):
             self.assertIn(needle, raw)
 
@@ -357,6 +358,8 @@ class Walks(unittest.TestCase):
         steps = plain.normal_flow(self.build())
         self.assertEqual([s["n"] for s in steps[:-1]], [1, 3])
         self.assertIn("finishes in “done”", steps[-1]["caption"])
+        self.assertTrue(steps[-1]["end"], "the closing step is marked, so the drawing shows the stage it finishes in")
+        self.assertFalse(any(s.get("end") for s in steps[:-1]))
         self.assertEqual(plain.normal_flow(machine("x:y", ["a"], [], initial=["a"])), [])
 
     def test_a_stage_explains_how_you_get_there_and_what_happens_next(self):

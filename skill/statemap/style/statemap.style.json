@@ -5,33 +5,43 @@
   "mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
   "state_kinds": {
     "initial": {
-      "fill": "#FFFFFF",
-      "stroke": "#3C4043",
-      "text": "#202124",
+      "fill": "#E6ECF7",
+      "stroke": "#2B3A67",
+      "text": "#1B2547",
+      "outline": "thick",
+      "stroke_width": 3,
       "label": "Initial"
     },
     "normal": {
-      "fill": "#FFFFFF",
-      "stroke": "#80868B",
-      "text": "#202124",
+      "fill": "#E6ECF7",
+      "stroke": "#2B3A67",
+      "text": "#1B2547",
+      "outline": "solid",
+      "stroke_width": 2,
       "label": "Normal"
     },
     "wait": {
       "fill": "#F1F3F4",
-      "stroke": "#80868B",
-      "text": "#202124",
+      "stroke": "#2B3A67",
+      "text": "#1B2547",
+      "outline": "dashed",
+      "stroke_width": 2,
       "label": "Waiting"
     },
     "terminal": {
       "fill": "#F1F3F4",
-      "stroke": "#5F6368",
-      "text": "#202124",
+      "stroke": "#2B3A67",
+      "text": "#1B2547",
+      "outline": "double",
+      "stroke_width": 2,
       "label": "Terminal"
     },
     "error": {
       "fill": "#FCE8E6",
       "stroke": "#B3261E",
       "text": "#5C0F0A",
+      "outline": "solid",
+      "stroke_width": 2,
       "label": "Error"
     }
   },

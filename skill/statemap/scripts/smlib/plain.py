@@ -784,7 +784,7 @@ def normal_flow(m: dict[str, Any]) -> list[dict[str, Any]]:
     if not path:
         return []
     steps = [_step(m, t, i) for i, t in enumerate(path, 1)]
-    steps.append({"m": m["id"], "n": steps[-1]["n"], "state": steps[-1]["state"], "problem": False,
+    steps.append({"m": m["id"], "n": steps[-1]["n"], "state": steps[-1]["state"], "problem": False, "end": True,
                   "caption": f"It finishes in “{state_name(steps[-1]['state'])}”."})
     return steps
 
