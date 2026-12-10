@@ -1,10 +1,13 @@
 /* statemap state machine viewer.
    A layered drawing made for state machines. Stages are filled circles with their names inside; each path is its
    own line with its words written along it, in a gap the line leaves for them; dark boxes stand for parts whose
-   inside is not drawn here (an outside system, a sub-process drawn elsewhere, code the review did not read).
+   inside is not drawn here (an outside system, a sub-process drawn elsewhere, code the review did not read). A path
+   that can happen from any stage starts at a small dashed ring beside the stage it leads to; where a path can fail,
+   a quiet dashed line goes to the stage a failure leads to.
    Nothing is drawn over a circle, a box or another path's words. Controls for small and large machines, each an icon
    with its name (words beside it on request): fit, zoom, pan, 1:1, direction, words or numbers only, find a stage,
-   focus on a stage, show the flow step by step, full screen, copy as a picture, and a map docked to the side.
+   focus on a stage, show the flow step by step, full screen, copy as a picture, and a map docked in a corner, as tall
+   as the map itself.
    On a phone the controls fold into one button. Choices (labels shown, the map's size) stay in this browser only.
    No outside code; the page reads without it (each drawing keeps a plain fallback underneath).
    Colour means something or it is grey: problems red to amber, the path being followed blue, everything else neutral. */
@@ -25,6 +28,10 @@
   // Dark boxes: the kind word above the box, the name, then a short purpose.
   var TAB = 16, KFS = 10.5, NAME_MAX = 200, PURPOSE_MAX = 230, BPAD_X = 12, BPAD_Y = 9;
   var KIND_WORD = { outside: 'outside system', sub: 'sub-process', unread: 'not read' };
+  // A path that can happen from any stage starts at a small dashed ring of its own beside the stage it leads to, with
+  // these words by it: a marker, not a stage. One per stage such paths lead to.
+  var ANY_WORDS = 'from any stage', ANY_R = 7, ANY_FS = 11, ANY_GAP = 4;
+  function anyId(t) { return '\u0000any:' + t; }
   var measureCtx = null, FONT = 'system-ui, sans-serif';
 
   /* ---------- text ---------- */
@@ -105,6 +112,17 @@
       x += bw + 4; w = Math.max(w, x - 4 + LPAD);
     });
     return { rows: rows, lu: Math.ceil(w), lv: (line + 1) * (BADGE + 4) };
+  }
+  // Where a row's number sits and where each line of its words starts. A mirrored block (beside an arc, on the arc's far
+  // side from where words begin) has its numbers at its right-hand end and its words ending just before them; `near`
+  // puts the number at the row's end or start rather than its middle, so it is level with the arc it belongs to.
+  function rowGeom(row, lab) {
+    var by = lab.near === 'end' ? row.y + row.h - BADGE : lab.near === 'start' ? row.y : row.y + (row.h - BADGE) / 2;
+    if (!lab.mirror) {
+      return { bx: row.x, by: by, tx: row.text.map(function () { return row.x + row.bw + 6; }) };
+    }
+    var bx = lab.lu - row.x - row.bw;
+    return { bx: bx, by: by, tx: row.text.map(function (ln, i) { return bx - 6 - measure(ln, LFS, 400) - (i ? 0 : row.tagW || 0); }) };
   }
   function stackLabels(labs) {  // several paths' words in one block, one row each
     var y = 2, lu = 0, rows = [];
@@ -196,6 +214,16 @@
     var startIds = [];
     (g.start || []).forEach(function (s) { if (items[s] && items[s].kind === 'state' && startIds.indexOf(s) < 0) { startIds.push(s); } });
     var edges = [];
+    function from(e) {  // where a path starts: its stage, or the marker for paths from any stage
+      if (e.f !== '*') { return e.f; }
+      if (!items[e.t] || items[e.t].kind !== 'state') { return null; }
+      var id = anyId(e.t);
+      if (!items[id]) {
+        add({ id: id, kind: 'any', forId: e.t, r: ANY_R, R: ANY_R, w: 2 * ANY_R, h: 2 * ANY_R, rings: [],
+              capW: Math.ceil(measure(ANY_WORDS, ANY_FS, 400)), capH: 14 });
+      }
+      return id;
+    }
     function worst(list) {
       return list.reduce(function (m, e) { return e.sev && (!m || SEV_RANK[e.sev] < SEV_RANK[m]) ? e.sev : m; }, null);
     }
@@ -206,22 +234,24 @@
     if (numbersOnly) {  // numbers only: paths between the same two stages share one line, their badges side by side
       var groups = dict(), gorder = [];
       g.edges.forEach(function (e) {
-        if (!items[e.f] || !items[e.t]) { return; }
-        var k = e.f + '\u0001' + e.t;
+        var f = from(e);
+        if (!items[f] || !items[e.t]) { return; }
+        var k = f + '\u0001' + e.t;
         if (!groups[k]) { groups[k] = []; gorder.push(k); }
         groups[k].push(e);
       });
       gorder.forEach(function (k) {
-        var list = groups[k], e0 = list[0], lab = sized(numberLabel(list), LR);
-        if (e0.f === e0.t) { items[e0.f].rings.push({ e: merged(list), lab: lab }); return; }
-        edges.push({ e: merged(list), lab: lab, f: e0.f, t: e0.t });
+        var list = groups[k], e0 = list[0], f0 = from(e0), lab = sized(numberLabel(list), LR);
+        if (f0 === e0.t) { items[f0].rings.push({ e: merged(list), lab: lab }); return; }
+        edges.push({ e: merged(list), lab: lab, f: f0, t: e0.t });
       });
     } else {  // words: every path has its own line
       g.edges.forEach(function (e0) {
-        if (!items[e0.f] || !items[e0.t]) { return; }
+        var f0 = from(e0);
+        if (!items[f0] || !items[e0.t]) { return; }
         var lab = sized(wordLabel(e0), LR);
-        if (e0.f === e0.t) { items[e0.f].rings.push({ e: merged([e0]), lab: lab }); return; }
-        edges.push({ e: merged([e0]), lab: lab, f: e0.f, t: e0.t });
+        if (f0 === e0.t) { items[f0].rings.push({ e: merged([e0]), lab: lab }); return; }
+        edges.push({ e: merged([e0]), lab: lab, f: f0, t: e0.t });
       });
       order.forEach(function (it) {  // past two paths back into one stage, they share two arcs, half on each side
         if (!it.rings || it.rings.length <= 2) { return; }
@@ -233,6 +263,23 @@
         });
       });
     }
+    // Where a path can fail: a dashed line from where it starts to the stage a failure leads to, with words saying
+    // which path's failure it is. Paths that fail between the same two stages share one line.
+    var fails = dict(), forder = [];
+    (g.fails || []).forEach(function (x) {
+      // a path from any stage fails from that path's own marker, beside the stage it leads to; never a marker of its own
+      var own = x.f === '*' && g.edges.filter(function (e) { return e.n === x.n && e.f === '*'; })[0];
+      var f = x.f !== '*' ? x.f : own ? anyId(own.t) : null;
+      if (!f || !items[f] || !items[x.t] || f === x.t) { return; }
+      var k = f + '\u0001' + x.t;
+      if (!fails[k]) { fails[k] = { f: f, t: x.t, ns: [] }; forder.push(k); }
+      if (fails[k].ns.indexOf(x.n) < 0) { fails[k].ns.push(x.n); }
+    });
+    forder.forEach(function (k) {
+      var x = fails[k], ns = x.ns.sort(function (a, b) { return a - b; });
+      var words = 'if ' + (ns.length > 1 ? 'path ' + ns.slice(0, -1).join(', ') + ' or ' + ns[ns.length - 1] : 'path ' + ns[0]) + ' fails';
+      edges.push({ e: { n: 0, fail: true, ns: [], failNs: ns, words: words }, lab: sized(linkLabel(words), LR), f: x.f, t: x.t });
+    });
     // Dark boxes: one per outside part, with a line to each stage its paths leave: in for what starts a path, out for
     // what a path sends. Each line meets the box at a port of its own.
     var byN = dict();
@@ -326,6 +373,20 @@
         layer[it.id] = Math.min.apply(null, fwd[it.id].map(function (x) { return layer[x]; })) - 1;
       });
     }
+    // A stage reached only from any stage, and leading nowhere, goes beside the middle of the flow it can happen in,
+    // its marker just before it, rather than at the start or in an empty corner.
+    var middle = order.filter(function (it) {
+      var onlyAny = back[it.id].length && back[it.id].every(function (x) { return items[x].kind === 'any'; });
+      return it.kind === 'state' && !it.end && (back[it.id].length || fwd[it.id].length) && !onlyAny;
+    }).map(function (it) { return layer[it.id]; }).sort(function (a, b) { return a - b; });
+    order.forEach(function (it) {
+      if (it.kind !== 'any') { return; }
+      var t = it.forId;
+      if (!middle.length || fwd[t].length || startIds.indexOf(t) >= 0 ||
+          !back[t].every(function (x) { return items[x].kind === 'any'; })) { return; }
+      layer[t] = Math.max(1, middle[(middle.length - 1) >> 1] + 1);
+      back[t].forEach(function (x) { layer[x] = layer[t] - 1; });
+    });
     // A stage with no paths at all: an end goes with the last stages, any other beside the start.
     var linked = order.filter(function (it) { return back[it.id].length || fwd[it.id].length; });
     var lastL = linked.reduce(function (m, it) { return Math.max(m, layer[it.id]); }, 0);
@@ -499,7 +560,7 @@
     setPos();
     // Where lines may meet a shape, across the flow, measured from its drawn centre.
     function portRange(itm, side) {
-      if (itm.kind === 'state') {
+      if (itm.kind === 'state' || itm.kind === 'any') {
         var near = (itm.rings.length ? 0.35 : 0.7) * itm.R, far = 0.7 * itm.R;
         return SIDE < 0 ? [-near, far] : [-far, near];  // the side the arcs are on keeps clear of other lines
       }
@@ -511,14 +572,15 @@
     }
     // How far along the flow from its centre a line at `dv` across meets the shape's edge.
     function edgeU(itm, dv) {
-      if (itm.kind === 'state') { return Math.sqrt(Math.max(0, itm.R * itm.R - dv * dv)); }
+      if (itm.kind === 'state' || itm.kind === 'any') { return Math.sqrt(Math.max(0, itm.R * itm.R - dv * dv)); }
       if (itm.kind === 'bbox') { return LR ? itm.rw / 2 : itm.rh / 2; }
       return 0;
     }
     // Paths back into the same stage: at most two small arcs on top of the circle, each one word-row high, side by
     // side. The first arc's words sit beside its top on the far side, the second's on the near side, so the words of
-    // one never sit inside the other, and each block stands on the level of its own arc's top.
-    var RA = 7, RISE = 14, WGAP = 8;
+    // one never sit inside the other, and each block stands on the level of its own arc's top. Each block is turned
+    // so its numbers are at the end nearest its arc, the words running away from it.
+    var RA = 7, RISE = 14, WGAP = 2;  // WGAP: the block's padding (LPAD) is the rest of the room between an arc and its words
     function ringGeom(itm) {
       itm.ringH = 0; itm.ringLo = 0; itm.ringHi = 0;
       var R = itm.R, n = itm.rings.length;
@@ -528,23 +590,32 @@
         var dir = k ? -1 : 1, x = n > 1 ? dir * (RA + 4) : 0, lv = rg.lab.lv, lu = rg.lab.lu;
         var near = x + dir * (RA + WGAP);  // the words' edge nearest the arc
         rg.geo = { x: x, T: T, lv: lv, lu: lu, cu: near + dir * lu / 2, cl: T - 9 + lv / 2 };
+        rg.lab.mirror = LR ? dir < 0 : dir > 0;  // the end of the words nearest the arc carries the number,
+        rg.lab.near = LR ? 'end' : 'start';      // level with the arc's top, not halfway up a tall row
         if (dir > 0) { itm.ringHi = Math.max(itm.ringHi, near + lu); } else { itm.ringLo = Math.max(itm.ringLo, -near + lu); }
         itm.ringH = Math.max(itm.ringH, T - 9 + lv + 2 - R);
       });
       itm.ringLo = Math.max(itm.ringLo, RA + 2 + (n > 1 ? RA + 4 : 0));
     }
+    // A marker's words sit on the side the arcs go, centred on it: above it left to right, beside it top to bottom.
+    function anyGeom(itm) {
+      var across = LR ? itm.capH : itm.capW, along = LR ? itm.capW : itm.capH;
+      itm.ringH = ANY_GAP + across;
+      itm.ringLo = itm.ringHi = Math.max(itm.R, along / 2);
+      itm.capLevel = itm.R + ANY_GAP + across / 2;
+    }
     // Shapes with many lines grow, so every line gets its own place to meet them.
     order.forEach(function (itm) {
-      if (itm.kind !== 'state' && itm.kind !== 'bbox') { return; }
+      if (itm.kind !== 'state' && itm.kind !== 'bbox' && itm.kind !== 'any') { return; }
       var nOut = 0, nIn = startIds.indexOf(itm.id) >= 0 ? 1 : 0;
       chains.forEach(function (ch) { if (ch[0] === itm) { nOut++; } if (ch[ch.length - 1] === itm) { nIn++; } });
       var n = Math.max(nOut, nIn);
-      if (itm.kind === 'state') {
+      if (itm.kind === 'state' || itm.kind === 'any') {
         var reach = itm.rings.length ? 1.05 : 1.4, need = PORT * (n - 1) + 16, grow = 0;
         if (n > 1 && reach * itm.R < need) { grow = need / reach - itm.R; }
         if (grow > 0) { itm.r += grow; itm.R += grow; }
         itm.w = itm.h = 2 * itm.R;
-        ringGeom(itm);
+        if (itm.kind === 'any') { anyGeom(itm); } else { ringGeom(itm); }
       } else if (LR) {
         itm.rh = Math.max(itm.rh, PORT * (n - 1) + 16); itm.h = itm.rh + 2 * TAB;
       } else {
@@ -931,6 +1002,7 @@
         rg.gap = null;
         var at = Q(q.cu, q.cl); rg.at = { x: at[0], y: at[1] };
       });
+      if (itm.kind === 'any') { var cp = P(cu, cv + SIDE * itm.capLevel); itm.capAt = { x: cp[0], y: cp[1] }; }
       return { it: itm, x: c[0] - itm.w / 2, y: c[1] - itm.h / 2, cx: c[0], cy: c[1] };
     });
     // The start dot sits just before its stage, its short arrow on a port of its own.
@@ -1051,12 +1123,12 @@
         var rg = el('g', { 'class': 'edge-row', 'data-n': re.n, tabindex: 0, role: 'button',
                            'aria-label': 'Path ' + re.n + ': ' + (re.sentence || re.label || '') + (re.sev ? '. Open problem: ' + re.sev : '') }, gl);
         el('title', {}, rg).textContent = re.n + '. ' + (re.sentence || re.label || '');
-        var by = row.y + (row.h - BADGE) / 2;
-        el('rect', { x: row.x, y: by, width: row.bw, height: BADGE, rx: 4, fill: rs.colour }, rg);
-        text(rg, row.x + row.bw / 2, by + BADGE / 2 + 4, String(re.n), { 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: '#FFFFFF' });
-        var tx = row.x + row.bw + 6, ty = row.y + (row.h - row.text.length * LLH) / 2 + 11.5;
+        var rgeo = rowGeom(row, lab), by = rgeo.by;
+        el('rect', { x: rgeo.bx, y: by, width: row.bw, height: BADGE, rx: 4, fill: rs.colour }, rg);
+        text(rg, rgeo.bx + row.bw / 2, by + BADGE / 2 + 4, String(re.n), { 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: '#FFFFFF' });
+        var ty = row.y + (row.h - row.text.length * LLH) / 2 + 11.5;
         row.text.forEach(function (ln, i) {
-          var x = tx;
+          var x = rgeo.tx[i];
           if (i === 0 && row.tag) {
             text(rg, x, ty, row.tag, { 'class': 'tag', 'font-size': 10, 'font-weight': 700, fill: C.sev[re.sev], 'letter-spacing': '0.03em' });
             x += row.tagW;
@@ -1068,6 +1140,22 @@
     lay.edges.forEach(function (ed) {
       if (ed.e.start) {
         el('path', { d: roundedPath(ed.pts, 6), fill: 'none', stroke: C.start, 'stroke-width': 1.5, 'marker-end': arrow(C.start) }, lineLayer);
+        return;
+      }
+      if (ed.e.fail) {  // where a path can fail: a quiet dashed line to the stage a failure leads to, with its words
+        var fg = el('g', { 'class': 'smv-fail', 'data-fail': ed.e.failNs.join(' '), 'aria-hidden': 'true' }, lineLayer);
+        el('title', {}, fg).textContent = ed.e.words.charAt(0).toUpperCase() + ed.e.words.slice(1);
+        el('path', { d: gapPath(ed.pts, ed.gap, 7), fill: 'none', stroke: C.line, 'stroke-width': 1.25, 'stroke-dasharray': '6 3',
+                     'marker-end': arrow(C.line) }, fg);
+        if (ed.labelAt) {
+          var fw = labelGroup(labelLayer, ed.lab, ed.labelAt, { 'class': 'smv-label smv-fail-words', 'data-fail': ed.e.failNs.join(' ') });
+          ed.lab.rows.forEach(function (row) {
+            row.text.forEach(function (ln, i) {
+              text(fw, row.x, row.y + (row.h - row.text.length * LLH) / 2 + 11.5 + i * LLH, ln,
+                   { 'font-size': LFS, 'font-style': 'italic', fill: C.linkText });
+            });
+          });
+        }
         return;
       }
       if (ed.e.link) {  // a dotted line to or from a dark box, with its words
@@ -1120,6 +1208,17 @@
         return;
       }
       if (it.kind === 'bbox') { drawBox(b); return; }
+      if (it.kind === 'any') {  // where paths from any stage start: a quiet dashed ring and its words, not a stage
+        var ns = g.edges.filter(function (e) { return e.f === '*' && e.t === it.forId; }).map(function (e) { return e.n; });
+        var target = g.states.filter(function (st) { return st.id === it.forId; })[0];
+        var ag = el('g', { 'class': 'smv-any', 'data-for': it.forId, role: 'img',
+                           'aria-label': (ns.length > 1 ? 'Paths ' : 'Path ') + listN(ns) + ' can happen from any stage and lead to ' +
+                                         (target ? target.name : it.forId) }, boxLayer);
+        el('title', {}, ag).textContent = 'From any stage: ' + (ns.length > 1 ? 'paths ' : 'path ') + listN(ns);
+        el('circle', { cx: b.cx, cy: b.cy, r: it.R.toFixed(1), fill: '#FFFFFF', stroke: '#9AA0A6', 'stroke-width': 1.5, 'stroke-dasharray': '3 2.5' }, ag);
+        text(ag, it.capAt.x, it.capAt.y + 4, ANY_WORDS, { 'text-anchor': 'middle', 'font-size': ANY_FS, 'font-style': 'italic', fill: C.kindText });
+        return;
+      }
       if (it.kind !== 'state') { return; }
       var quiet = onPath && !opts.pathStates.has(it.id);
       var fill = it.sev ? C.sev[it.sev] : C.state, txt = C.stateText;
@@ -1484,8 +1583,9 @@
       var keep = new Set([focusOn]);
       g.edges.forEach(function (e) { if (e.f === focusOn) { keep.add(e.t); } if (e.t === focusOn) { keep.add(e.f); } });
       return { title: g.title, states: g.states.filter(function (s) { return keep.has(s.id); }),
-               edges: g.edges.filter(function (e) { return keep.has(e.f) && keep.has(e.t); }),
-               start: g.start.filter(function (s) { return keep.has(s); }), boxes: g.boxes || [] };
+               edges: g.edges.filter(function (e) { return (keep.has(e.f) || e.f === '*') && keep.has(e.t); }),
+               start: g.start.filter(function (s) { return keep.has(s); }), boxes: g.boxes || [],
+               fails: (g.fails || []).filter(function (x) { return (keep.has(x.f) || x.f === '*') && keep.has(x.t); }) };
     }
     function scaleFor(l) {
       var w = host.clientWidth || 700, h = Math.max(220, Math.min(window.innerHeight * 0.72, 760));
@@ -1596,8 +1696,9 @@
       if (!laidOut || !touched) { opening(); } else { apply(); }
     }
 
-    /* the map: docked beside the drawing, on its right, when the drawing is bigger than the view; never over it.
-       It can be made wider or narrower with the grip on its left edge, folded to a small tab, or enlarged. */
+    /* the map: docked in the top right corner of the view when the drawing is bigger than the view, only as tall as
+       the map itself, so it never takes a full-height column. It can be made wider or narrower with the grip on its
+       left edge, folded to a small tab, or enlarged. */
     var mini = document.createElement('div'); mini.className = 'smv-mini'; mini.hidden = true;
     var grip = document.createElement('div'); grip.className = 'smv-mini-grip'; grip.tabIndex = 0;
     grip.setAttribute('role', 'separator'); grip.setAttribute('aria-orientation', 'vertical');
@@ -1624,8 +1725,8 @@
       miniSvg.querySelectorAll('[tabindex]').forEach(function (n) { n.removeAttribute('tabindex'); n.removeAttribute('role'); });
       // The copy is only a map: it must not look like stages and paths to the page's click handlers.
       // Nor carry the marks a flow lights up: a highlight shows in the drawing, never in its map.
-      miniSvg.querySelectorAll('g.node,g.edge,g.edge-row,.smv-label,.smv-link,.smv-bbox,[data-ns],[data-n],[data-state]').forEach(function (n) {
-        ['class', 'data-state', 'data-n', 'data-ns', 'data-box', 'data-anchor', 'data-name'].forEach(function (a) { n.removeAttribute(a); });
+      miniSvg.querySelectorAll('g.node,g.edge,g.edge-row,.smv-label,.smv-link,.smv-bbox,.smv-any,[data-ns],[data-n],[data-state]').forEach(function (n) {
+        ['class', 'data-state', 'data-n', 'data-ns', 'data-box', 'data-anchor', 'data-name', 'data-for', 'role', 'aria-label'].forEach(function (a) { n.removeAttribute(a); });
       });
       miniSvg.querySelectorAll('a').forEach(function (n) { n.removeAttribute('href'); });  // a box in the map is not a way to its drawing
       miniSvg.setAttribute('aria-hidden', 'true');
@@ -1634,7 +1735,8 @@
       miniBox = el('rect', { 'class': 'smv-mini-box', fill: 'rgba(26,86,219,.08)', stroke: C.focus, 'stroke-width': Math.max(2, lay.w / 120) }, miniSvg);
       miniBody.appendChild(miniSvg);
     }
-    // Judged against the room without the map, so showing the map (which narrows the view) never hides it again.
+    // Judged against the room without the map, so showing the map (docked beside the view, so the view is narrower
+    // while it shows) never hides it again.
     function miniNeeded() {
       var p = portSize(), w = stage.clientWidth || p.w;
       return !!lay && !!p.w && (lay.w * scale > w + 4 || lay.h * scale > p.h + 4);
@@ -1650,7 +1752,8 @@
       if (mini.hidden) { return; }
       var large = st === 'max', sw = stage.clientWidth || p.w;
       var mw = large ? Math.min(sw * 0.6, 560) : Math.min(getPrefs().miniW, sw * (phone() ? 0.35 : 0.45));
-      var room = Math.max(40, p.h - 40);  // the map's head takes about 34px
+      // As tall as the map is at that width, capped: a panel at the top beside the view, never a full-height column.
+      var room = Math.max(40, p.h * (large ? 1 : 0.6) - 40);  // the map's head takes about 34px
       var mh = mw * lay.h / lay.w;
       if (mh > room) { mh = room; mw = mh * lay.w / lay.h; }
       miniSvg.setAttribute('width', mw.toFixed(1)); miniSvg.setAttribute('height', mh.toFixed(1));
@@ -1869,6 +1972,7 @@
           if (other) { other.classList.add('smv-near'); }
         }
       });
+      svg.querySelectorAll('.smv-any').forEach(function (x) { if (x.getAttribute('data-for') === id) { x.classList.add('smv-near'); } });
       svg.querySelectorAll('.smv-link,.smv-link-words').forEach(function (x) {  // and the dark boxes it hangs on
         if (x.getAttribute('data-anchor') !== id) { return; }
         x.classList.add('smv-near');
@@ -2146,6 +2250,6 @@
                  exitFull: function () { instances.forEach(function (i) { i.exitFull(); }); },
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; },
-                 layout: layout, draw: draw };
+                 layout: layout, draw: draw, rowGeom: rowGeom };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
 })();

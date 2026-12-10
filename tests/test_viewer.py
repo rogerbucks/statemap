@@ -49,6 +49,9 @@ var out = {};
           lines.push({ id: id, f: it.id, t: it.id, pts: rg.pts, gap: rg.gap, link: false, ns: rg.e.ns, finite: finite(rg.pts) });
           lab(rg.at, rg.lab, id, id);
         });
+      } else if (it.kind === 'any') {  // where paths from any stage start: a small ring and its words
+        shapes.push({ id: it.id, kind: 'dot', cx: b.cx, cy: b.cy, r: it.R, R: it.R, x: b.cx - it.R, y: b.cy - it.R, w: 2 * it.R, h: 2 * it.R });
+        labelsAt.push({ x: it.capAt.x - it.capW / 2, y: it.capAt.y - it.capH / 2, w: it.capW, h: it.capH, n: 'from any stage', owner: it.id });
       } else if (it.kind === 'bbox') {
         var x = b.cx - it.rw / 2, y = b.cy - it.rh / 2;
         shapes.push({ id: it.id, kind: 'box', boxKind: it.box.kind, kindWord: it.kindWord, x: x, y: y, w: it.rw, h: it.rh,
@@ -332,6 +335,24 @@ class Layout(unittest.TestCase):
                 for b in lay["boxes"][i + 1:]:
                     self.assertFalse(overlap(a, b), f"{mode}: circles {a['id']} and {b['id']} overlap")
 
+    def test_paths_from_any_stage_and_failures_draw_clear_both_ways(self):
+        g = graph(["idle", "busy", "done", "lost", "stopped"],
+                  [("idle", "busy", "a request comes in"), ("busy", "done", "the work is saved"),
+                   ("*", "lost", "the connection drops"), ("*", "lost", "the process is killed"), ("*", "stopped", "an operator stops it")])
+        g["fails"] = [{"n": 2, "f": "busy", "t": "lost"}]
+        for mode, lay in self.check_clean(g).items():
+            marks = [s for s in lay["shapes"] if s["id"].startswith("\u0000any:")]
+            self.assertEqual(len(marks), 2, mode)
+            self.assertTrue(any(ln["f"] == "busy" and ln["t"] == "lost" for ln in lay["lines"]), mode)
+
+    def test_a_path_from_any_stage_fails_from_its_own_marker_and_makes_no_marker_of_its_own(self):
+        g = graph(["idle", "a", "err"], [("idle", "a", "it starts"), ("*", "a", "anything can send it here")])
+        g["fails"] = [{"n": 2, "f": "*", "t": "err"}]
+        for mode, lay in self.check_clean(g).items():
+            marks = [s["id"] for s in lay["shapes"] if s["id"].startswith("\u0000any:")]
+            self.assertEqual(marks, ["\u0000any:a"], f"{mode}: no marker beside err, where no path from any stage leads")
+            self.assertTrue(any(ln["f"] == "\u0000any:a" and ln["t"] == "err" for ln in lay["lines"]), mode)
+
     def test_an_empty_drawing_has_a_finite_size(self):
         for mode, lay in self.lay(graph([], [], start=[])).items():
             self.assertTrue(0 < lay["w"] < 1000 and 0 < lay["h"] < 1000, f"{mode}: {lay['w']} x {lay['h']}")
@@ -416,6 +437,39 @@ class RealDrawings(unittest.TestCase):
                             if w["owner"] == ln["id"]:
                                 self.assertLessEqual(vg.rect_gap(w, box), vg.OWN_REACH, f"{name} {mode}: {w['id']}")
 
+    def test_paths_from_any_stage_start_at_a_marker_beside_the_stage_they_lead_to(self):
+        name = "example.jobs:Job (paths from any stage)"
+        g = self.data[name]
+        targets = {e["t"] for e in g["edges"] if e["f"] == "*"}
+        for mode, geo in self.lays[name].items():
+            sh = self.shapes(name, mode)
+            marks = {sid[len("\u0000any:"):]: s for sid, s in sh.items() if sid.startswith("\u0000any:")}
+            self.assertEqual(set(marks), targets, f"{mode}: one marker per stage such paths lead to")
+            for t, mk in marks.items():
+                lines = [ln for ln in geo["lines"] if ln["f"] == "\u0000any:" + t and not ln["id"].startswith('line "if path')]
+                self.assertTrue(lines and all(ln["t"] == t for ln in lines), f"{mode}: the marker for {t} leads to it")
+                self.assertTrue(any(w["owner"] == "\u0000any:" + t for w in geo["words"]), f"{mode}: its words are drawn")
+                self.assertLess(mk["R"], 20, f"{mode}: a small ring, not a stage")
+            if mode.endswith("full"):  # every path its own line, words and all
+                paths = [ln for ln in geo["lines"] if ln["f"].startswith("\u0000any:") and not ln["id"].startswith('line "if path')]
+                ns = sorted(int(n) for ln in paths for n in ln["id"].split()[1].split("#")[0].split("+"))
+                self.assertEqual(ns, sorted(e["n"] for e in g["edges"] if e["f"] == "*"), mode)
+            along = (lambda s: s["cx"]) if mode.startswith("LR") else (lambda s: s["cy"])
+            # a stage reached only from any stage goes beside the middle of the flow, not in the first column
+            self.assertGreater(along(sh["cancelled"]), along(sh["queued"]), mode)
+
+    def test_a_path_from_any_stage_that_can_fail_fails_from_its_own_marker(self):
+        name = "example.jobs:Job (paths from any stage)"
+        for mode, geo in self.lays[name].items():
+            fails = [ln for ln in geo["lines"] if ln["t"] == "crashed" and ln["id"].startswith('line "if path')]
+            self.assertIn("\u0000any:cancelled", [ln["f"] for ln in fails], mode)
+
+    def test_where_a_path_can_fail_is_drawn_so_no_stage_floats_unconnected(self):
+        for mode, geo in self.lays["tests.test_delta:Workspace"].items():
+            into = [ln for ln in geo["lines"] if ln["t"] == "setup_failed"]
+            self.assertEqual(sorted(ln["f"] for ln in into), ["idle", "ready"], mode)
+            self.assertTrue(all(ln["id"].startswith('line "if path') for ln in into), mode)
+
     def test_no_two_boxes_in_a_drawing_share_a_kind_and_a_name(self):
         for name, g in self.data.items():
             self.assertEqual(vg.data_problems(g), [], name)
@@ -459,6 +513,14 @@ class Checker(unittest.TestCase):
         ln = {"id": "path 1", "f": "a", "t": "a", "pts": [[95, 75], [95, 60], [105, 60], [105, 75]], "gap": None, "start": False}
         w = {"id": "words of path 1", "owner": "path 1", "x": 300, "y": 300, "w": 50, "h": 20, "lu": 50, "lv": 20, "right": 40, "bottom": 18}
         self.assertTrue(any("from their own line" in p for p in vg.problems(self.geo(lines=[ln], words=[w]))))
+
+    def test_a_paths_number_far_from_its_arc_is_reported_even_when_its_words_are_near(self):
+        ln = {"id": "path 1", "f": "a", "t": "a", "pts": [[95, 75], [95, 60], [105, 60], [105, 75]], "gap": None, "start": False}
+        w = {"id": "words of path 1", "owner": "path 1", "x": 110, "y": 40, "w": 200, "h": 22, "lu": 200, "lv": 22, "left": 6,
+             "right": 194, "bottom": 20, "ink": {"x": 116, "y": 42, "w": 188, "h": 18}, "badges": [{"x": 286, "y": 42, "w": 18, "h": 18}]}
+        found = vg.problems(self.geo(lines=[ln], words=[w]))
+        self.assertTrue(any("the numbers in" in p for p in found), found)
+        self.assertFalse(any(p.startswith("words of path 1 are") for p in found), found)
 
     def test_a_tall_arc_back_into_a_stage_is_reported(self):
         ln = {"id": "path 1", "f": "a", "t": "a", "pts": [[95, 75], [95, 10], [105, 10], [105, 75]], "gap": None, "start": False}
@@ -546,7 +608,14 @@ class Component(unittest.TestCase):
 
     def test_the_map_is_docked_resizable_foldable_enlargeable_remembered_and_follows_a_drag_as_it_moves(self):
         self.assertIn("stage.appendChild(mini)", self.js, "docked beside the drawing, not over it")
-        self.assertIn(".smv-stage{display:flex", self.css)
+        self.assertIn(".smv-stage{position:relative;display:flex", self.css)
+        mini_css = re.search(r"\.smv-mini\{[^}]*\}", self.css).group(0)
+        self.assertNotIn("position:absolute", mini_css, "a sibling of the view, never an overlay on the drawing")
+        self.assertIn("flex:none;align-self:stretch", mini_css, "a side rail the full height of the view, so the drawing ends at a visible edge")
+        self.assertIn("border-left:1px solid", mini_css, "the drawing's edge is drawn, never an invisible cut")
+        self.assertRegex(self.css, r"\.smv-mini-body\{background:#FFFFFF", "the map itself sits in a white box at the top of the rail")
+        upd = self.js[self.js.index("function updateMini()"):self.js.index("var miniDrag")]
+        self.assertIn("p.h * (large ? 1 : 0.6)", upd, "as tall as the map at its width, capped")
         self.assertRegex(self.js, r"miniBody\.addEventListener\('pointermove', function \(e\) \{ if \(miniDrag === e\.pointerId\) \{ miniMove\(e\); \} \}\)")
         self.assertIn("miniBody.setPointerCapture(e.pointerId)", self.js)
         move = self.js[self.js.index("function miniMove(e)"):self.js.index("miniBody.addEventListener('pointerdown'")]
@@ -1013,6 +1082,20 @@ class Hosts(unittest.TestCase):
         boxes = render.viewer_data(m, ctx)["boxes"]
         self.assertEqual([(b["kind"], b["in"]) for b in boxes], [("outside", [3])])  # only the queue message crosses the edge
         self.assertIn("stock.short", boxes[0]["purpose"])
+
+    def test_paths_from_any_stage_and_where_paths_fail_reach_the_drawing(self):
+        m = machine("t:Job", ["queued", "running", {"id": "crashed", "kind": "error"}, "done"],
+                    [{"from": "queued", "to": "running", "event": "pick", "can_fail": True, "failure_to": "crashed"},
+                     {"from": "running", "to": "done", "event": "finish"},
+                     {"from": "*", "to": "crashed", "event": "worker lost"}], initial=["queued"])
+        render, ctx = self.ctx(m)
+        data = render.viewer_data(m, ctx)
+        self.assertIn(("*", "crashed"), [(e["f"], e["t"]) for e in data["edges"]])
+        self.assertEqual(data["fails"], [{"n": 1, "f": "queued", "t": "crashed"}])
+        js = VIEWER.read_text()
+        self.assertIn("(keep.has(e.f) || e.f === '*') && keep.has(e.t)", js, "focus keeps a stage's paths from any stage")
+        self.assertIn("'class': 'smv-any'", js)
+        self.assertNotIn("'class': 'node', 'data-any'", js)  # a marker is not a stage: find and focus never pick it
 
     def test_an_outside_box_does_not_repeat_its_kind_word_as_its_name(self):
         m = machine("t:Sync", ["idle", "done"], [{"from": "idle", "to": "done", "event": "push", "channel": "external", "entry": True}],

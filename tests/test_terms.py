@@ -343,3 +343,73 @@ class Keys(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InTheReport(unittest.TestCase):
+    """Each issue card marks the first place of every term it uses; the meaning opens right under its sentence, and a
+    "Words used here" list says the same with scripting off."""
+
+    def card(self, f):
+        from helpers import model
+        from smlib import render
+        style = render._with_defaults(render.read_json(render.STYLE_FILE))
+        ctx = render.Ctx(model(findings=[f], repo="/tmp/none", bundle="t"), style, "{path}", None)
+        return render.finding_card(f, ctx, 1), render
+
+    def f(self):
+        return finding(message="State `pending` has no way out: no transition leaves the state, so the fragment_index "
+                               "stays at the state it had. Another state and another transition follow.",
+                       verdict_reason="The fragment_index is never reset.",
+                       verdict_terms=[note(), note("cache_key", "A name used to find a saved answer.", "It names the saved price.")])
+
+    def test_every_term_is_marked_once_in_the_visible_text(self):
+        html, _ = self.card(self.f())
+        found = terms.terms_for_finding(self.f(), model={"machines": [], "findings": []})
+        marks = re.findall(r'<span class="tm" data-tm="([^"]+)">([^<]+)</span>', html)
+        ids = [m[0] for m in marks]
+        self.assertEqual(len(ids), len(set(ids)), "only the first place of each term per card")
+        self.assertGreaterEqual(len(ids), 3)
+        self.assertIn("fragment_index", [m[1] for m in marks], "a checker's code word is marked")
+        self.assertNotRegex(html, r'<a [^>]*>[^<]*<span class="tm"', "never inside a link")
+        self.assertNotRegex(html, r'<code>[^<]*<span class="tm"[^>]*>pending', "a statemap word is never marked inside code")
+        self.assertLessEqual(len(ids), len(found))
+
+    def test_the_words_used_here_list_gives_each_meaning_with_where_it_comes_from(self):
+        html, _ = self.card(self.f())
+        words = html[html.index('<details class="words-here">'):]
+        self.assertIn("<summary>Words used here</summary>", words)
+        self.assertIn('<span class="tm-src">statemap word</span>', words)
+        self.assertIn('<span class="tm-src">in this code</span>', words)
+        self.assertIn("For example:", words)
+        self.assertIn("Here: It picks the file piece for this function.", words)
+        for wid in re.findall(r'data-tm="([^"]+)"', html):  # every mark leads to its meaning in the list
+            self.assertIn(f'<dt id="{wid}">', words)
+
+    def test_a_checker_note_on_a_word_the_text_does_not_use_is_listed_too(self):
+        html, _ = self.card(self.f())
+        words = html[html.index('<details class="words-here">'):]
+        self.assertIn("The checker also noted these words in the code:", words)
+        self.assertIn("cache_key", words)
+        self.assertNotIn('data-tm="' + re.search(r'<dt id="([^"]+)">cache_key', words).group(1) + '"', html)
+
+    def test_a_ruled_out_card_lists_only_the_words_it_shows(self):
+        f = self.f()
+        f["status"] = "rejected"
+        f["verdict_reason"] = "Not real: the cache is reset."
+        html, _ = self.card(f)
+        found = [t["term"] for t in terms.terms_for_finding(f, model={"machines": [], "findings": [f]})]
+        self.assertIn("job", found, "the hidden 'why it matters' text holds a glossary word")
+        words = html[html.index('<details class="words-here">'):]
+        listed = re.findall(r'<dt id="([^"]+)">([^<]+?) <span class="tm-src">statemap word', words)
+        self.assertTrue(listed)
+        self.assertNotIn("job", [w for _, w in listed], "a word only in hidden text is not listed")
+        for wid, _ in listed:  # every statemap word listed is one the card shows, and is marked there
+            self.assertIn(f'data-tm="{wid}"', html)
+
+    def test_the_page_opens_a_meaning_in_place_and_closes_it_again(self):
+        page = (ROOT / "skill/statemap/scripts/smlib/render.py").read_text()
+        for needed in ("aria-expanded", "aria-controls", "function openTerm(t)", "x.hidden=!on",
+                       "blk.parentNode.insertBefore(x,blk.nextSibling)", ".tm[aria-controls]"):
+            self.assertIn(needed, page)
+        self.assertIn(".tm-x{display:block", page, "in the text under the sentence, not a popup over it")
+        self.assertIn(".tm[role=button]{border-bottom:1px dotted", page, "dotted only once it is a working button")

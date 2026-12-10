@@ -8,7 +8,8 @@ Rules checked (the owner's drawing rules):
   a path's words inside their block;
 - no two parallel line segments of different paths closer than 6px;
 - the start dot within 80px of the stage it points at;
-- every word block within 12px of a drawn part of its own line;
+- every word block within 12px of a drawn part of its own line or arc, measured from what is inked (numbers and
+  words, not the block's padding), and the nearest of its path numbers within 12px too;
 - a path back into the same stage is a small arc: it rises no more than 20px above its circle;
 - no two dark boxes in one drawing's data with the same kind and name (one box per outside part);
 - no line jogs across the flow by less than 14px;
@@ -48,17 +49,31 @@ Object.keys(all).forEach(function (name) {
     ['full', 'numbers'].forEach(function (labels) {
       var L = window.SMV.layout(g, { dir: dir, labels: labels }), shapes = [], lines = [], words = [];
       function label(at, l, owner) {
-        var right = 0, bottom = 0;
+        // What is inked (numbers and words), in the block's own frame, then turned onto the page as the viewer does.
+        var turned = !(dir === 'LR' ? !l.turn : !!l.turn), left = Infinity, right = 0, top = Infinity, bottom = 0, badges = [];
+        function onPage(px, py) {
+          return turned ? [at.x + (py - l.lv / 2), at.y - (px - l.lu / 2)] : [at.x - l.lu / 2 + px, at.y - l.lv / 2 + py];
+        }
+        function rect(x0, y0, x1, y1) {
+          var a = onPage(x0, y0), b = onPage(x1, y1);
+          return { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) };
+        }
         l.rows.forEach(function (r) {
-          var tw = r.text.reduce(function (m, s, i) { return Math.max(m, W(s) + (i ? 0 : (r.tagW || 0))); }, 0);
-          right = Math.max(right, r.x + (r.bw || 0) + (tw ? (r.bw ? 6 : 0) + tw : 0));
-          bottom = Math.max(bottom, r.y + r.h);
+          var gm = r.link ? { bx: r.x, tx: r.text.map(function () { return r.x; }) } : window.SMV.rowGeom(r, l);
+          var lo = r.bw ? gm.bx : Infinity, hi = r.bw ? gm.bx + r.bw : 0;
+          r.text.forEach(function (s, i) {
+            var w = W(s) + (i ? 0 : (r.tagW || 0));
+            if (w) { lo = Math.min(lo, gm.tx[i]); hi = Math.max(hi, gm.tx[i] + w); }
+          });
+          if (hi > lo) { left = Math.min(left, lo); right = Math.max(right, hi); top = Math.min(top, r.y); bottom = Math.max(bottom, r.y + r.h); }
+          if (r.bw) { badges.push(rect(gm.bx, gm.by, gm.bx + r.bw, gm.by + 18)); }
         });
         words.push({ id: 'words of ' + owner, owner: owner, x: at.x - l.w / 2, y: at.y - l.h / 2, w: l.w, h: l.h,
-                     lu: l.lu, lv: l.lv, right: right, bottom: bottom });
+                     lu: l.lu, lv: l.lv, left: left, right: right, bottom: bottom,
+                     ink: right > left ? rect(left, top, right, bottom) : null, badges: badges });
       }
       L.edges.forEach(function (e, i) {
-        var id = e.e.start ? 'start arrow' : e.e.link ? 'line "' + e.e.words + '"' : 'path ' + e.e.ns.join('+');
+        var id = e.e.start ? 'start arrow' : e.e.link || e.e.fail ? 'line "' + e.e.words + '"' : 'path ' + e.e.ns.join('+');
         id += ' #' + i;
         lines.push({ id: id, f: e.f, t: e.t, pts: e.pts, gap: e.gap || null, start: !!e.e.start });
         if (e.labelAt) { label(e.labelAt, e.lab, id); }
@@ -74,6 +89,11 @@ Object.keys(all).forEach(function (name) {
             lines.push({ id: id, f: it.id, t: it.id, pts: rg.pts, gap: rg.gap || null, start: false });
             label(rg.at, rg.lab, id);
           });
+        } else if (it.kind === 'any') {  // the marker for paths from any stage: a small ring, its words beside it
+          shapes.push({ id: it.id, kind: 'circle', cx: b.cx, cy: b.cy, r: it.R, R: it.R, lines: [] });
+          var cw = it.capW, ch = it.capH;  // never turned: above the ring left to right, beside it top to bottom
+          words.push({ id: 'words of the marker for ' + it.forId, owner: it.id, x: it.capAt.x - cw / 2, y: it.capAt.y - ch / 2,
+                       w: cw, h: ch, lu: cw, lv: ch, left: 0, right: 0, bottom: 0, ink: null, badges: [] });
         } else if (it.kind === 'bbox') {
           var x = b.cx - it.rw / 2, y = b.cy - it.rh / 2;
           shapes.push({ id: it.id, kind: 'box', x: x, y: y, w: it.rw, h: it.rh, tab: { x: x, y: y - 16, w: it.kindW, h: 14 },
@@ -260,7 +280,7 @@ def problems(geo: dict) -> list:
             if any(t > s["w"] - 2 * 12 + 0.5 for t in s["text"]) or s["textH"] > s["h"] - 2 * 9 + 0.5:
                 out.append(f"the words of {nice[s['id']]} run outside it")
     for w in words:
-        if w["right"] > w["lu"] + 0.5 or w["bottom"] > w["lv"] + 0.5:
+        if w["right"] > w["lu"] + 0.5 or w["bottom"] > w["lv"] + 0.5 or w.get("left", 0) < -0.5:
             out.append(f"{w['id']} run outside their block")
 
     # Lines: on their shapes, square, clear of everything they are not part of.
@@ -328,9 +348,14 @@ def problems(geo: dict) -> list:
     for w in words:
         ln = by_line.get(w["owner"])
         if ln:
-            d = min((seg_rect(p, q, w) for p, q in drawn_pieces(ln)), default=math.inf)
+            pieces = drawn_pieces(ln)
+            d = min((seg_rect(p, q, w.get("ink") or w) for p, q in pieces), default=math.inf)
             if d > OWN_REACH:
                 out.append(f"{w['id']} are {d:.0f}px from their own line")
+            if w.get("badges"):  # the number that names the path sits beside its line or arc too
+                d = min((seg_rect(p, q, b) for b in w["badges"] for p, q in pieces), default=math.inf)
+                if d > OWN_REACH:
+                    out.append(f"the numbers in {w['id']} are {d:.0f}px from their own line")
     for ln in lines:
         s = by_id.get(ln["f"])
         if ln["f"] == ln["t"] and s and s["kind"] == "circle":
