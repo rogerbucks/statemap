@@ -6,6 +6,77 @@ the machine for missing states, missing links, paradoxes, unhandled errors and s
 gaps. Every finding is verified against the code by a strong model, and confirmed
 findings become an action list and, on request, fixes.
 
+> **In short**
+> 1. statemap reads your code and draws it as small step-by-step pictures: places a thing can be in
+>    (*stages*) and the ways it moves between them (*moves*).
+> 2. It checks the pictures for things that look wrong, such as a stage nothing leads to, and a second
+>    reader opens the code to confirm or rule out each one.
+> 3. You get a report anyone can read, with the proof one click away, and a to-do list of what is real.
+>
+> Every word is explained once in the [glossary](skill/statemap/references/glossary.md).
+
+### How a review runs
+
+```mermaid
+flowchart LR
+  classDef script fill:#DCE8FA,stroke:#0B57D0,color:#000
+  classDef reader fill:#E9DDF7,stroke:#6B3FA0,color:#000
+  classDef person fill:#FFF0C2,stroke:#8A5A00,color:#000
+  A["List and batch<br/>the files"]:::script --> B["Read each<br/>file, write<br/>a small<br/>picture"]:::reader
+  B --> C["A second<br/>reader<br/>re-reads a<br/>sample"]:::reader
+  C --> D["Stitch the<br/>pictures<br/>together"]:::script
+  D --> E["Zoom out to<br/>business<br/>things, add<br/>security"]:::reader
+  E --> F["Run the checks"]:::script
+  F --> G["Readers<br/>confirm or<br/>rule out each<br/>finding"]:::reader
+  G --> H["Report and<br/>to-do list"]:::script
+  H --> I["Fixes, only<br/>if you ask"]:::person
+  I --> J["A reviewer<br/>checks<br/>each fix"]:::reader
+  subgraph Key["Key:<br/>who does<br/>the step"]
+    k1["A script<br/>(same answer<br/>every time)"]:::script
+    k2["A model<br/>reading<br/>the code"]:::reader
+    k3["Only when<br/>a person<br/>asks"]:::person
+  end
+```
+
+In words: scripts list and batch the files; readers (models) write one small picture per file, and a
+second reader re-reads a sample; scripts stitch the pictures together; readers add the business and
+security views; scripts run the checks; readers confirm or rule out each finding; scripts write the report
+and to-do list; fixes happen only on request, and a reviewer checks each one. The exact command for each
+step is in the stage table in [SKILL.md](skill/statemap/SKILL.md).
+
+### Life of a finding
+
+```mermaid
+flowchart LR
+  classDef good fill:#D6F0DC,stroke:#1E6B34,color:#000
+  classDef bad fill:#F8D7D7,stroke:#A32D2D,color:#000
+  classDef wait fill:#FFF0C2,stroke:#8A5A00,color:#000
+  classDef work fill:#DCE8FA,stroke:#0B57D0,color:#000
+  P["A check<br/>spots a<br/>possible<br/>problem<br/>(candidate)"]:::work --> R{"Reviewers<br/>look at<br/>the code"}
+  R -->|"agree it<br/>is real"| C["Confirmed"]:::bad
+  R -->|"say it is<br/>not real"| X["Ruled out<br/>(rejected)"]:::good
+  R -->|"cannot<br/>agree"| U["Unsure<br/>(uncertain)"]:::wait
+  C --> F["Fix made<br/>and<br/>reviewed<br/>(fixed)"]:::work
+  F --> N{"The next run"}
+  N -->|"problem<br/>gone"| S["Solved<br/>(resolved)"]:::good
+  N -->|"still<br/>there"| B["Back again<br/>(reopened)"]:::bad
+  B --> F
+  F -->|"review turns<br/>the fix down"| C
+  F -->|"turned down<br/>3 times"| D["A person<br/>decides<br/>needs_decision"]:::wait
+  subgraph Key["Key:<br/>colour"]
+    g["Good:<br/>no problem<br/>left"]:::good
+    b["A real<br/>problem"]:::bad
+    w["Waiting for<br/>a person<br/>or unsure"]:::wait
+    k["Work in<br/>progress"]:::work
+  end
+```
+
+In words: a check spots a possible problem. Reviewers agree it is real (confirmed), say it is not real
+(ruled out), or cannot agree (unsure). A confirmed problem gets a fix, the fix is reviewed, and the next
+run proves it is gone (solved) or still there (back again). After three failed fixes, a person decides.
+
+## Exact rules
+
 ```
 inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
    ─▶ build (stitch + architecture) ─▶ lift ─▶ security overlay
@@ -22,6 +93,12 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
   split at function boundaries.
 - **Model by risk.** Files with sinks, auth or payment code go to a stronger model;
   trivial files to a fast one. See `skill/statemap/references/model-routing.md`.
+- **Plain language, in place.** The report is written for someone with no context, at about a
+  12-year-old's reading level: each finding says what is wrong, why it matters, what happens if
+  it is left, what to do and how sure we are, with the technical detail below it; each machine
+  says what it is and what starts it; every arrow is a numbered path with its condition, also
+  listed in words. A key output requirement, enforced by `tests/test_plain.py`. The page works
+  with scripting off; one small inline script adds search, filters and expand/collapse.
 - **Verified, not just flagged.** Each finding is a candidate until a verifier confirms
   it against the code; critical ones get an independent second verifier.
 
@@ -32,7 +109,7 @@ inventory ─▶ shard ─▶ extract (per file, fanned out) ─▶ audit sample
   - `references/`: layers, extraction guide, checks catalogue, model routing, prompts
   - `schema/`: fragment, verdict, fix record, fix review, simplify, opportunity, mission, expectation and planned schemas
   - `scripts/statemap.py`, `scripts/smlib/`: the pipeline
-- `evals/fixtures/shop/`: a small app with 23 planted defects and 16 negative controls,
+- `evals/fixtures/shop/`: a small app with 24 planted defects and 16 negative controls,
   plus gold fragments; `evals/run_gold.sh` scores the pipeline on it
 - `evals/fixtures/notes/`: a small UI with five planted UX gaps and controls, scored by
   `evals/run_ui_gold.sh`

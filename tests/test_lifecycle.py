@@ -113,7 +113,7 @@ class FixLoop(unittest.TestCase):
         self.assertIn("rejected 3 times", tasks)
         self.assertEqual(run(self.out, "render"), 0)
         html = next(self.out.glob("*.report.html")).read_text()
-        self.assertIn("Needs a decision", html)
+        self.assertIn("A person must decide", html)
 
     def test_it_survives_a_rerun_and_locks_out_verdicts_and_fixes(self):
         for _ in range(3):

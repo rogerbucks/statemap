@@ -437,6 +437,15 @@ def cmd_verdicts(args, out: Path) -> int:
             move(f, vs[0]["verdict"])
             f["verdict_reason"] = " / ".join(v["reason"] for v in vs)
         f["verifier"] = ", ".join(v.get("verifier", "?") for v in vs)
+        for key, src in (("verdict_plain", "plain"), ("verdict_impact", "impact")):  # the verifiers' own plain words, for the report
+            f.pop(key, None)
+            said = [v[src] for v in vs if v.get(src) and len(rulings) == 1]
+            if said:
+                f[key] = " ".join(dict.fromkeys(said))
+        notes = [n for v in vs for n in v.get("label_notes", [])]  # a label that does not match the code: noted, never rejected
+        f.pop("verdict_label_notes", None)
+        if notes:
+            f["verdict_label_notes"] = notes
         evs = [e for v in vs for e in v.get("evidence", [])]
         if evs:
             f["verdict_evidence"] = evs

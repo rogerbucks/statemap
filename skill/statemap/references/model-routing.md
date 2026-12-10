@@ -3,6 +3,9 @@
 The aim is the best result, not the cheapest. Money goes where a mistake is expensive and
 hard to catch later; it is saved where a mistake is cheap or a later stage catches it.
 
+Plain-word names for the jobs and terms used here (stage = `state`, move = `transition`, reader = a
+subagent, ruled out = `rejected`, solved = `resolved`) are in [the glossary](glossary.md).
+
 ## The tiers
 
 statemap names tiers, not models, so the skill works with any vendor. `config.json` →

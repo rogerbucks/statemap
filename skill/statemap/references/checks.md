@@ -1,5 +1,44 @@
 # Checks catalogue
 
+> **In short**
+> 1. A check is a rule the scripts run over the pictures to spot something that looks wrong, such as a
+>    stage nothing leads to or a failure nobody handles.
+> 2. Each thing it spots is only a guess until a reviewer opens the code and confirms or rules it out.
+> 3. A confirmed problem is fixed, the fix is reviewed, and the next run shows whether it is gone.
+>
+> Terms are explained once in the [glossary](glossary.md).
+
+```mermaid
+flowchart LR
+  classDef good fill:#D6F0DC,stroke:#1E6B34,color:#000
+  classDef bad fill:#F8D7D7,stroke:#A32D2D,color:#000
+  classDef wait fill:#FFF0C2,stroke:#8A5A00,color:#000
+  classDef work fill:#DCE8FA,stroke:#0B57D0,color:#000
+  P["A check<br/>spots a<br/>possible<br/>problem<br/>(candidate)"]:::work --> R{"Reviewers<br/>look at<br/>the code"}
+  R -->|"agree it<br/>is real"| C["Confirmed"]:::bad
+  R -->|"say it is<br/>not real"| X["Ruled out<br/>(rejected)"]:::good
+  R -->|"cannot<br/>agree"| U["Unsure<br/>(uncertain)"]:::wait
+  C --> F["Fix made<br/>and<br/>reviewed<br/>(fixed)"]:::work
+  F --> N{"The next run"}
+  N -->|"problem<br/>gone"| S["Solved<br/>(resolved)"]:::good
+  N -->|"still<br/>there"| B["Back again<br/>(reopened)"]:::bad
+  B --> F
+  F -->|"review turns<br/>the fix down"| C
+  F -->|"turned down<br/>3 times"| D["A person<br/>decides<br/>needs_decision"]:::wait
+  subgraph Key["Key:<br/>colour"]
+    g["Good:<br/>no problem<br/>left"]:::good
+    b["A real<br/>problem"]:::bad
+    w["Waiting for<br/>a person<br/>or unsure"]:::wait
+    k["Work in<br/>progress"]:::work
+  end
+```
+
+In words: a check spots a possible problem. Reviewers agree it is real, say it is not real or cannot agree.
+A confirmed problem gets a fix, the fix is reviewed, and the next run proves it is gone or still there.
+After three failed fixes, a person decides.
+
+## Exact rules
+
 `statemap analyse` runs these over the stitched model. Each produces **candidate**
 findings; a verifier then confirms or rejects each one against the code. The verifier
 section of each check says what to look at and the false positives to expect.
@@ -98,14 +137,27 @@ in a machine where other declared transitions are observed.
 
 **`nondeterministic-transition`** (high when the guards are recorded and overlap; low when a
 guard is missing on either side, since that is usually a dropped if/else; not raised when
-both moves are inferred and the overlap is not certain): the same state and event lead to
-two different states.
+both moves are inferred and the overlap is only likely, never when it could not be decided): the same state and event lead to
+two different states. The guards are compared as condition trees (`all`, `any`, `not`, comparisons
+and opaque calls; see "Guards" in the extraction guide): two moves overlap when both conditions can be
+true at once, and the finding gives an example ("total = 150 and region = EU"). When the trees are too
+big to expand (more than 256 branches) or use a comparison that cannot be decided here (an order test
+on text, or two variables compared with each other where no example could be found), or one move has a
+tree and the other only guard text, the finding says "could not be shown to be exclusive", is low severity, and goes to the
+verifier: it is never read as "no overlap".
 - Verify: are both handlers live for the same event? Is there an ordering that makes them
   exclusive (if/elif, priority, first-match router)? If the code makes them exclusive,
   reject and say how; the guard was extracted wrongly.
 - Real when: two listeners or rules fire on one event and both move the entity.
 
-**`unsatisfiable-guard`** (medium): a guard that can never be true.
+**`uncovered-case`** (info): from one state, on one event, every move is guarded by a condition tree and
+some case matches none of them (the finding gives an example). Raised only when the whole question can be
+decided; not raised when the only uncovered values lie past the lowest or highest number written for a
+variable (counts are usually never negative), nor when the tree is too big to decide.
+- Verify: is something else handling that case (a default branch, a caller that cannot send it)? If
+  nothing should happen there, reject and say so.
+
+**`unsatisfiable-guard`** (medium): a guard that can never be true (proved from its condition tree).
 - Verify the guard against the code; extraction may have dropped an OR.
 
 **`terminal-with-exit`** (medium): a state marked terminal has an outgoing transition.

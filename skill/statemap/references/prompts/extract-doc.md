@@ -49,6 +49,12 @@ is a finding, not something to fill in.
 
 ## When you have written all fragments
 
+Give every stage and every move a plain `label` (a short phrase at a 12-year-old's reading level saying
+what it means, not the name again; a move's starts with when, if or after). Write every condition as a
+`guard_expr` tree too (`all`, `any`, `not`, comparisons, `call` for anything that is not a comparison; one
+quantity against another is `var2`, and a count or number of people gets `"int": true`).
+Both are explained in the extraction guide.
+
 Check: a document that only describes code (a command, a file, a lifecycle table) has no
 transition that consumes what the code consumes, and prose like "a gap closes" is not a
 `terminal` state (the document guide explains both). Then run:

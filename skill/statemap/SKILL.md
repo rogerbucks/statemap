@@ -5,6 +5,17 @@ description: Use when asked to review a codebase (any size) for missing states, 
 
 # statemap: layered state machine review
 
+> **In short**
+> 1. statemap reads code and draws it as small step-by-step pictures: *stages* a thing can be in and
+>    *moves* between them.
+> 2. Scripts check the pictures for things that look wrong; reviewers open the code to confirm or rule out
+>    each one.
+> 3. You get a plain-language report with the proof one click away, and a to-do list of what is real.
+>
+> Every term is explained once in [the glossary](references/glossary.md). The exact rules follow.
+
+## Exact rules
+
 Turns a codebase into four linked layers of state machines (solution architecture,
 workflow, code structure, security), checks them for missing states, missing links,
 paradoxes, unhandled errors and security gaps, has each finding verified against the
@@ -63,6 +74,29 @@ scripts do the merging, checking and rendering.
 `S` stands for `python3 <this skill>/scripts/statemap.py --out <OUT>` (Python 3.9+,
 standard library only). `S status` says where things stand; **`S plan` lists every
 subagent job still to run with the model tier for it.**
+
+```mermaid
+flowchart LR
+  classDef script fill:#DCE8FA,stroke:#0B57D0,color:#000
+  classDef reader fill:#E9DDF7,stroke:#6B3FA0,color:#000
+  classDef person fill:#FFF0C2,stroke:#8A5A00,color:#000
+  A["0-1 List and<br/>batch the<br/>files"]:::script --> B["2 Read<br/>each file"]:::reader
+  B --> C["2b Re-read<br/>a sample"]:::reader
+  C --> D["3 Stitch"]:::script
+  D --> E["4-5 Business<br/>and security<br/>views"]:::reader
+  E --> F["6 Run the<br/>checks"]:::script
+  F --> G["6 Confirm or<br/>rule out"]:::reader
+  G --> H["7 Report and<br/>to-do list"]:::script
+  H --> I["8 Fixes, only<br/>on request"]:::person
+  subgraph Key["Key:<br/>who does<br/>the step"]
+    k1["A script"]:::script
+    k2["A model<br/>reading<br/>the code"]:::reader
+    k3["Only when<br/>a person<br/>asks"]:::person
+  end
+```
+
+In words: scripts list the files and stitch, check and report; readers (models) read files, add the business
+and security views and judge findings; fixes run only when asked. The table says which command is which.
 
 | Stage | Command | Done by |
 |---|---|---|
@@ -341,9 +375,47 @@ own capability.
 `S finish` writes the bundle into `<OUT>`:
 
 - `<name>.statemap.json`: the source (model, findings, verdicts, fixes).
-- `<name>.report.html`: the report. Offline, no JavaScript, three altitudes: Overview,
-  Working (open findings) and Full (every machine drawn, every transition with evidence
-  links).
+- `<name>.report.html`: the report. Offline, three altitudes: Overview (a plain paragraph,
+  then the visual summary and the most important problems), Working (open findings) and Full
+  (every machine drawn, every path in words, ruled-out findings in a collapsed group, evidence
+  links). No CDN. The page is complete with scripting off (every finding, machine, path list
+  and step-by-step walk is plain HTML and `<details>`); its one inline script only adds a filter
+  bar (search, severity, status), expand/collapse all, jumps to a part hidden at the current
+  altitude, and click-for-context: clicking a stage, an arrow, a finding or an underlined term
+  opens a keyboard-reachable side panel saying what it is, how you get there and what happens
+  next. "Show how this happens" walks a finding's path through its machine, one captioned
+  step at a time, with play, pause and step controls; it moves only when asked, and with
+  `prefers-reduced-motion` it shows the same path as a static highlight with numbered steps.
+  A sticky contents list works without the script.
+- **Plain labels and "Check this".** Extractors give every stage and move a plain `label`; the report
+  builds its sentences from them and keeps the code name in small print. A stage or move without one is
+  worded from its code name and marked "auto-worded" (`validate` only warns). **Full condition logic:**
+  a move's `guard_expr` is a tree (`all`, `any`, `not`, comparisons, and `call` for a function call or side
+  effect; one variable can be compared with another using `var2`, and a count or length is marked
+  `"int": true` so `n > 0 and n < 1` is ruled out), and the report shows it as a nested list ("All of
+  these", "Any one of these", "Not"). The
+  overlap, impossible-branch and uncovered-case checks reason over the tree and say "could not decide"
+  (sent to a verifier) when it is too big or too odd, never "no overlap". Beside every move, "Check this" shows the evidence line and a link to the code; with scripting
+  on, a "looks right / looks wrong" tick is saved in this browser only and never sent anywhere.
+  Audits and verifiers note a label that does not match the code (`label_notes`); it shows against
+  the machine and never rejects the label.
+- **Show the report; do not just name a file.** After `S finish`, open the report with whatever
+  viewer the host has (a browser pane, a render panel, an artifact viewer), and give a short
+  inline summary if the host can render one: the counts, the top problems in plain words, and a
+  link or button to the full report. If the host has neither, give the report's path and the
+  command that opens it. Name no particular app. The report stays one self-contained HTML file.
+- **Plain language is a key output requirement.** Someone with no context, reading at about a
+  12-year-old's level, must understand every finding and machine where it sits, without
+  opening anything else. So: each finding card answers, in this order, what is wrong, why it
+  matters, what happens if it is not fixed, what to do and how sure we are (the verifier's
+  ruling in plain words), with check name, ids, machine and evidence below it, smaller;
+  each machine opens with one plain sentence on what it is and what starts it, an
+  underscore name is shown as "internal helper", every arrow is a numbered path with its
+  condition and is listed as "From X, if Y, it goes to Z", and a machine with too many
+  paths to tell apart is shown as that list, not as a tangle. The wording lives in
+  `scripts/smlib/plain.py` (a template per check, tested); verifiers add a one-line `plain`
+  and `impact` to each verdict, and extractors a `summary` per machine, and the report uses
+  them when present. `tests/test_plain.py` enforces all of this.
 - The report's **Opportunities** section: the diverge lane's ideas, apart from the
   findings (counts at Overview, cards at Working, stale and promoted ones at Full).
 - `<name>.tasks.md`: confirmed and uncertain findings as a checklist, most severe first,
@@ -401,6 +473,14 @@ and becomes `reopened` if it comes back. A fixed or resolved finding still prese
 
 ### The finding lifecycle
 
+In plain words: a check spots a possible problem. Reviewers agree it is real (`confirmed`), say it is not
+real (`rejected`, "ruled out") or cannot agree (`uncertain`, "unsure"). A confirmed problem gets a fix, the
+fix is reviewed, and the next run proves it is gone (`resolved`, "solved") or still there (`reopened`,
+"back again"). After three failed fixes, a person decides (`needs_decision`). Diagram and exact rules are in
+`references/checks.md`; the words are in `references/glossary.md`.
+
+**Exact rules:**
+
 | Status | Meaning | Moves to (and what moves it) |
 |---|---|---|
 | `candidate` | a check found it; nobody has judged it | `confirmed`, `rejected` or `uncertain` (a verdict). If the check stops finding it, it is removed from the list |
@@ -429,7 +509,8 @@ their own small table next to it.
   show how far to trust the model.
 - With a mission: each capability and invariant with its status, most important first;
   what is missing, and what is met only on paths with open findings.
-- Where the bundle is, and that a re-run only re-reads changed files.
+- Where the bundle is, and that a re-run only re-reads changed files. Show the report as in
+  stage 7: the host's own viewer plus a short inline summary, or the path and the open command.
 - On a re-run, lead with `S diff`: what is new, resolved or reopened, what changed in the
   mission, and the cost (files re-extracted against reused). Say so if the review was scoped.
 

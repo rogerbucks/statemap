@@ -5,6 +5,7 @@ import re
 import shutil
 import unittest
 from html.parser import HTMLParser
+from pathlib import Path
 
 from helpers import FIXTURE, ROOT, gold_out, run
 from smlib import render
@@ -143,6 +144,9 @@ class Page(HTMLParser):
 
 
 class RenderedReport(unittest.TestCase):
+    def need(self, fg, bg, ratio, what):
+        self.assertGreaterEqual(contrast(fg, bg), ratio, f"{what}: {fg} on {bg} is {contrast(fg, bg):.2f}:1, needs {ratio}:1")
+
     @classmethod
     def setUpClass(cls):
         cls.out = gold_out()
@@ -242,10 +246,126 @@ class RenderedReport(unittest.TestCase):
         self.assertIn('id="mission"', self.raw)
         self.assertTrue(any("Mission capabilities" in c or "Mission" in c for _, c in self.page.headings))
 
-    def test_it_stays_offline_with_no_scripts(self):
-        self.assertNotRegex(self.raw, r"(?i)<script|\son\w+=|javascript:")
+    def test_it_stays_offline_and_the_script_is_only_an_inline_enhancement(self):
+        self.assertNotRegex(self.raw, r"(?i)<script[^>]*\ssrc=|\son\w+=|javascript:")
+        scripts = re.findall(r"<script([^>]*)>", self.raw)
+        self.assertEqual(sorted(scripts), ["", ' type="application/json" id="sm-data"'], "one inline script and one data island, nothing else")
         self.assertNotRegex(self.raw, r"(?i)(src|href)=\"https?://|@import|url\(\s*['\"]?https?:")
         self.assertNotIn("<link", self.raw)
+
+    def script(self):
+        return re.search(r"<script>(.*?)</script>", self.raw, re.S).group(1)
+
+    def test_the_page_is_complete_without_scripting(self):
+        # Nothing is hidden in the HTML itself, every control the script adds is built by the script, and the
+        # altitude switch, the details and the contents list are native.
+        body = re.sub(r"<script>.*?</script>", "", self.raw, flags=re.S)
+        self.assertNotRegex(body, r"<[^>]+\shidden[\s>=]")
+        self.assertNotIn('id="q"', body)
+        self.assertIn('class="toc"', body)
+        self.assertIn("<details", body)
+        self.assertEqual(body.count('type="radio"'), 3)
+
+    def test_the_filter_bar_is_labelled_keyboard_operable_and_announced(self):
+        js = self.script()
+        for needle in ('<label for="q">', '<label for="grp">', "<legend>Show severity</legend>", 'type="search"', 'type="checkbox"',
+                       'type="button"', "setAttribute('role','search')", "setAttribute('aria-label'", 'role="status"', 'aria-live="polite"', "Escape"):
+            self.assertIn(needle, js)
+        self.assertNotRegex(js, r"(?i)\.onclick|onkeydown|\.innerHTML\s*=\s*[^;]*(location|q\.value)")
+        for word in ("Expand all", "Collapse all"):
+            self.assertIn(word, js)
+        self.assertNotRegex(js.replace("http://www.w3.org/2000/svg", ""), r"https?://|XMLHttpRequest|fetch\(|import\(|WebSocket")
+
+    def test_a_link_to_a_part_hidden_at_this_altitude_opens_it_with_and_without_the_script(self):
+        # Without it: CSS :target shows the part. With it: the script also opens collapsed groups and switches altitude.
+        self.assertIn("main .lvl-w:target,main .lvl-f:target", self.raw)
+        self.assertIn(".ruled-out:has(:target)", self.raw)
+        js = self.script()
+        for needle in ("hashchange", "scrollIntoView", ".open=true", "altitude('alt-f')", "focus("):
+            self.assertIn(needle, js)
+
+    def test_controls_have_a_visible_focus_ring_and_a_target_at_least_24px(self):
+        self.assertRegex(self.raw, r"button:focus-visible,input:focus-visible,select:focus-visible")
+        for rule in (r"\.tools button\{[^}]*min-height:(\d+)px", r"\.tools input\[type=search\],\.tools select\{[^}]*min-height:(\d+)px",
+                     r"ul\.toc a\{[^}]*min-height:(\d+)px", r"nav\.alts label\{[^}]*min-height:(\d+)px"):
+            self.assertGreaterEqual(int(re.search(rule, self.raw).group(1)), 24, rule)
+        self.assertRegex(self.raw, r"\.tools input\[type=checkbox\]\{width:(\d+)px;height:(\d+)px")
+        self.assertGreaterEqual(int(re.search(r"\.tools input\[type=checkbox\]\{width:(\d+)px", self.raw).group(1)), 18)
+
+    def test_the_sticky_bar_does_not_cover_what_has_focus(self):
+        self.assertRegex(self.raw, r"nav\.alts\{position:sticky;top:0")
+        self.assertRegex(self.raw, r"html\{scroll-padding-top:7rem\}")
+        css = re.search(r"@media print\{(.*)\}\s*</style>", self.raw, re.S).group(1)
+        self.assertIn(".tools", css)
+
+    def test_the_contents_list_is_a_labelled_nav_of_links_that_land(self):
+        nav = re.search(r"<nav[^>]*>.*?</nav>", self.raw, re.S).group(0)
+        self.assertIn('aria-label="Report view and contents"', nav)
+        hrefs = re.findall(r'<li><a href="#([\w-]+)">', nav)
+        self.assertGreaterEqual(len(hrefs), 5)
+        for h in hrefs:
+            self.assertIn(h, self.page.ids)
+
+    def test_a_wide_drawing_scrolls_from_the_keyboard_and_has_a_name(self):
+        for a in (a for t, a in self.page.attrs if t == "div" and a.get("class") == "diagram"):
+            self.assertEqual(a.get("tabindex"), "0")
+            self.assertTrue(a.get("aria-label"))
+
+    def test_clicking_a_stage_arrow_finding_or_word_opens_a_reachable_explanation(self):
+        js = self.script()
+        for needle in ("setAttribute('role','complementary')", "setAttribute('aria-labelledby','ctx-h')", 'id="ctx-h" tabindex="-1"',
+                       "pH.focus()", "lastTrigger.focus()", "e.key==='Escape'", "Close</button>",
+                       "g.setAttribute('tabindex','0')", "g.setAttribute('role','button')", "e.key!=='Enter'&&e.key!==' '",
+                       "x.setAttribute('tabindex','0')", "How it gets here", "What happens next", "Show how this happens"):
+            self.assertIn(needle, js)
+        self.assertIn("svg.setAttribute('role','group')", js, "the drawing must stop being an image so its parts can be reached")
+        self.assertIn('class="term" data-term=', self.raw)
+
+    def test_the_walk_is_off_until_asked_pausable_stepwise_and_has_a_reduced_motion_fallback(self):
+        js = self.script()
+        self.assertEqual(js.count("playing=true"), 1, "motion starts only in the Play handler")
+        for needle in ("matchMedia('(prefers-reduced-motion: reduce)')", "Show whole path", "Nothing moves until you press Play",
+                       "bPlay.textContent='Pause'", "id=\"w-back\"".replace("\\", ""), 'id="w-next"', 'id="w-restart"',
+                       "aria-current", 'role="status" aria-live="polite"', 'aria-label="Walk-through controls"'):
+            self.assertIn(needle, js)
+        self.assertRegex(self.raw, r"@media \(prefers-reduced-motion:reduce\)\{\*\{animation:none!important;transition:none!important")
+        self.assertNotRegex(js, r"setInterval|loop|iterations")
+        self.assertIn("stopTimer();next();", js, "stepping stops auto-play")
+        self.assertIn("if(cur.i>=cur.steps.length-1){stopTimer();return;}", js, "a walk ends by itself instead of looping")
+
+    def test_highlight_colours_meet_contrast_on_the_drawing(self):
+        self.need(render.HL, render.DIAGRAM_BG, 3, "walked path")
+        self.need(render.PROBLEM, render.DIAGRAM_BG, 4.5, "problem step")
+        self.need("#ffffff", render.HL, 3, "token outline")
+
+    def test_without_the_script_every_finding_walk_and_machine_is_still_readable(self):
+        import json as j
+        body = re.sub(r"<script.*?</script>", "", self.raw, flags=re.S)
+        cards = re.findall(r'<article class="finding [^>]*>.*?</article>', body, re.S)
+        self.assertTrue(cards)
+        for c in cards:
+            if " ruled" not in c.split(">", 1)[0]:
+                walk = re.search(r'<details class="walk"><summary>How it happens, step by step</summary>.*?</details>', c, re.S)
+                self.assertTrue(walk and "<li" in walk.group(0), "a finding with no step-by-step list")
+        data = j.loads(re.search(r'<script type="application/json" id="sm-data">(.*?)</script>', self.raw, re.S).group(1))
+        self.assertEqual(set(data), {"machines", "findings", "terms"})
+        self.assertEqual(len(data["findings"]), len(cards))
+        self.assertNotIn("</", re.search(r'id="sm-data">(.*?)</script>', self.raw, re.S).group(1))
+        for term in data["terms"]:
+            self.assertIn(f'id="term-{term.replace(" ", "-")}"', body, "every clickable word is also in the glossary")
+
+    def test_the_script_parses(self):
+        import shutil as sh
+        import subprocess
+        import tempfile
+        node = sh.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.js"
+            path.write_text(self.script())
+            r = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_print_stylesheet_hides_chrome_and_forces_a_light_page(self):
         css = re.search(r"@media print\{(.*)\}\s*</style>", self.raw, re.S).group(1)

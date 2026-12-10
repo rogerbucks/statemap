@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "statemap.fragment/1",
   "title": "statemap fragment: the state machines one source file (or one lift/security pass) contributes",
+  "$comment": "Plain names: state = stage, transition = move. See references/glossary.md.",
   "type": "object",
   "required": [
     "schema",
@@ -83,6 +84,28 @@
         "pattern": "^[0-9a-f]{64}$"
       },
       "description": "Pass fragments only: {repo path: sha256} of every source file the pass read. A pass whose files changed is stale and is not applied."
+    },
+    "label_notes": {
+      "type": "array",
+      "description": "Places where a plain `label` does not match what the code does. Never reject a label: say what is wrong so the report can note it against the machine.",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "note"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "machine#transition-id for a move, or machine@state-id for a stage"
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain sentence: what the label says and what the code actually does."
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -159,6 +182,10 @@
         "name": {
           "type": "string"
         },
+        "summary": {
+          "type": "string",
+          "description": "One plain sentence, at a 12-year-old's reading level, on what this machine is or does (for a function: what the docstring says, in simple words). Shown at the top of its section in the report."
+        },
         "component": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_.-]+$"
@@ -213,7 +240,9 @@
           ]
         },
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 90,
+          "description": "Plain name for this stage at a 12-year-old's reading level: a short phrase saying what it means, not the code name again. Example: `need_lift` -> `needs the bigger picture drawn`. Missing labels are worded automatically from the id and marked as such in the report."
         },
         "declared": {
           "type": "boolean",
@@ -270,17 +299,39 @@
         "handoff"
       ]
     },
+    "condition": {
+      "description": "The guard as a condition tree. One of: a comparison {var, op, value} or {var, op, var2} (two variables; add int: true for whole numbers); an opaque call {call: \"is_admin(user)\"} (a function call or side effect, in the code's own words, treated as an unknown true/false); {all: [...]} for AND; {any: [...]} for OR; {not: node} for NOT, nested as deep as needed. A bare array is the old flat form and means all. Copy the guard text as written into `guard` as well. The shape is checked by `validate` (logic.tree_errors); the lightweight schema validator only checks the type.",
+      "type": [
+        "array",
+        "object"
+      ],
+      "anyOf": [
+        {"type": "array", "items": {"$ref": "#/$defs/condition"}},
+        {"$ref": "#/$defs/guard_term"},
+        {"type": "object", "required": ["call"], "additionalProperties": false, "properties": {"call": {"type": "string", "minLength": 1}}},
+        {"type": "object", "required": ["all"], "additionalProperties": false, "properties": {"all": {"type": "array", "items": {"$ref": "#/$defs/condition"}}}},
+        {"type": "object", "required": ["any"], "additionalProperties": false, "properties": {"any": {"type": "array", "items": {"$ref": "#/$defs/condition"}}}},
+        {"type": "object", "required": ["not"], "additionalProperties": false, "properties": {"not": {"$ref": "#/$defs/condition"}}}
+      ]
+    },
     "guard_term": {
       "type": "object",
+      "description": "A comparison: `var` against a literal `value`, or against another variable with `var2` (exactly one of the two; `validate` checks that). `int: true` says the variable is a whole number (a count, a length, an integer type), so n > 0 and n < 1 is impossible and examples are whole numbers. Never put another variable's name or a named constant in `value`: it would be read as that text.",
       "required": [
         "var",
-        "op",
-        "value"
+        "op"
       ],
       "additionalProperties": false,
       "properties": {
         "var": {
           "type": "string"
+        },
+        "var2": {
+          "type": "string",
+          "minLength": 1
+        },
+        "int": {
+          "type": "boolean"
         },
         "op": {
           "type": "string",
@@ -330,11 +381,7 @@
           "description": "The guard as written in the code"
         },
         "guard_expr": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/guard_term"
-          },
-          "description": "The guard as an AND of simple terms, when it can be put that way"
+          "$ref": "#/$defs/condition"
         },
         "auth": {
           "type": "array",
@@ -436,6 +483,11 @@
         "propagates": {
           "type": "boolean",
           "description": "A failure here is raised to the caller on purpose (an exception left to propagate, set -e), so the caller handles it"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Plain phrase for what makes this move happen, at a 12-year-old's reading level, starting with when/if/after. Example: event `build` -> `when the model has been rebuilt`. Do not just repeat the event or guard."
         }
       }
     },

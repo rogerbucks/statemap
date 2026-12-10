@@ -61,6 +61,10 @@ from scratch, and nothing moves them on.
   that merely uses the word ("a gap closes", "the loop ends", "the file is closed") is not a
   terminal mark and does not make a state final. A state a run only ever ends in is a resting place,
   and `dead-end-state` and `cannot-finish` then leave it alone.
+- Give every machine a `summary`: one sentence a 12-year-old could follow on what it is or does
+  ("Handles the `statemap plan` command", "Tracks one order from paid to delivered"). For a function,
+  turn its docstring into simple words; do not repeat its name. The report prints it at the top of
+  the machine's section, with no other context, so it must make sense alone.
 - Mark the machine `long_lived: true` when the statuses are recomputed each run, or kept
   in a store that other runs read, so the entity as a whole is never "finished".
 - **Count a move made without an `if`.** A status can change by direct assignment
@@ -232,21 +236,68 @@ folder, a report someone fills in. The worker in the middle is not code in this 
 - When this program both writes a file and reads it back with nobody in between, it is
   just a `writes: ["file:..."]`, not an event.
 
+## Plain labels
+
+Every stage and every move gets a plain `label`: a short phrase a 12-year-old can read, saying what
+it **means**, not the code name again. The report builds its sentences from them
+("From *needs the bigger picture drawn*, when the model has been rebuilt, it goes to *drawing the picture*")
+and keeps the code name in small print.
+
+- **Stage:** `need_lift` -> `needs the bigger picture drawn`; `terminal_ok` -> `finished without trouble`.
+- **Move:** start with *when*, *if* or *after*: event `build` -> `when the model has been rebuilt`;
+  guard `retries < 3` -> `if it has tried fewer than three times`.
+- No jargon, no ids, no backticks, under about 90 characters (a move's, 120). Do not just repeat the
+  event, the guard or the id: `validate` refuses a label that only restates the code name.
+- A missing label is only a warning; the report words it automatically from the id and marks it
+  "auto-worded". Write the label anyway: it is what makes the report readable.
+- If you read a label already in a fragment and it does not match the code, correct it; if you are a
+  reviewer who must not edit, record it under `label_notes` (`target` is `machine#transition-id` or
+  `machine@state-id`, `note` says what the label claims and what the code does). Never reject a label.
+
+Terms used in these notes are explained once in `glossary.md`.
+
 ## Guards
 
-Copy the condition as written into `guard`. When it is an AND of simple comparisons,
-also give `guard_expr` so overlaps can be checked mechanically:
+Copy the condition as written into `guard`. For **every** condition, also give `guard_expr`, a condition
+tree, so overlaps, impossible branches and uncovered cases can be checked mechanically. A tree is:
+
+- a comparison `{"var": "order.total", "op": ">", "value": 100}`
+  (ops `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`; for `in` and `not in` the value is a list)
+- an opaque call `{"call": "is_admin(user)"}`: a function call or side effect, written in the code's
+  own words. It stands for an unknown true or false, so the rest of the tree still counts
+- `{"all": [...]}` for AND, `{"any": [...]}` for OR, `{"not": node}` for NOT, nested as deep as the
+  code is. A bare list is the old flat form and means `all`.
 
 ```json
-"guard": "order.total > 100 and order.region == 'EU'",
-"guard_expr": [
+"guard": "order.total > 100 and (order.region == 'EU' or user.is_vip()) and not order.held",
+"guard_expr": {"all": [
   {"var": "order.total", "op": ">", "value": 100},
-  {"var": "order.region", "op": "==", "value": "EU"}
-]
+  {"any": [{"var": "order.region", "op": "==", "value": "EU"}, {"call": "user.is_vip()"}]},
+  {"not": {"var": "order.held", "op": "==", "value": true}}
+]}
 ```
 
-Ops: `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in` (value a list). Leave `guard_expr`
-out for anything with OR, function calls or side effects. When branches are an `if/elif`
+A comparison's `value` is a literal (a number, text, true/false or a list of them). Three more rules:
+
+- **Two variables:** when the code compares one variable with another (`used < limit`,
+  `user.id == order.owner_id`), write `{"var": "used", "op": "<", "var2": "limit"}`, with `var2` instead of
+  `value`. Never put the other variable's name in `value`, where it would be read as that text. `in` and
+  `not in` take a list `value`, not `var2`. The checks reason about how the two compare, and say "could not
+  decide" when they cannot, which is safe.
+- **A named constant** (`status == Status.PAID`) is not a literal either: write the whole comparison as a
+  `call` (`{"call": "status == Status.PAID"}`), so the checks treat it as unknown. `validate` warns when a
+  `value` text looks like a variable or constant name.
+- **Whole numbers:** add `"int": true` to a comparison when the code shows the variable is a count, a length, a
+  size or an integer type (`len(items)`, `quantity: int`). Then `n > 0 and n < 1` is impossible and the
+  worked examples are whole numbers. Leave it out when the variable could be fractional (a price, a rate).
+
+Write one move per branch of the code, not one move with an OR hidden in a string: keep an OR
+as `any` inside one `guard_expr` when the code treats it as one branch. Do not drop a part of the
+condition because it is awkward: put it in as a `call`, so the check knows it exists and treats it as
+unknown. When the tree is too large or odd to decide, the checks say "could not decide" and a verifier
+reads it; that is safe, a missing or wrong tree is not.
+
+When branches are an `if/elif`
 chain, each later branch's guard includes the negation of the earlier ones (that is what
 makes them exclusive); write it that way.
 

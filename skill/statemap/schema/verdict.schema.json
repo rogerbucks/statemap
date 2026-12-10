@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "statemap.verdict/1",
   "title": "statemap verdict: a verifier's ruling on one candidate finding",
+  "$comment": "Plain names: rejected = ruled out, uncertain = unsure, resolved = solved, reopened = back again. See references/glossary.md.",
   "type": "object",
   "required": [
     "schema",
@@ -121,6 +122,36 @@
               }
             },
             "minItems": 1
+          }
+        }
+      }
+    },
+    "plain": {
+      "type": "string",
+      "description": "One line, at a 12-year-old's reading level, no jargon or ids. Confirmed: what is wrong. Rejected: why it is a false alarm. Uncertain: what is unknown."
+    },
+    "impact": {
+      "type": "string",
+      "description": "One line, plain words: what happens to a real user or the project if this is not fixed. Leave out when rejected."
+    },
+    "label_notes": {
+      "type": "array",
+      "description": "Places where a plain `label` does not match what the code does. Never reject a label: say what is wrong so the report can note it against the machine.",
+      "items": {
+        "type": "object",
+        "required": [
+          "target",
+          "note"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "machine#transition-id for a move, or machine@state-id for a stage"
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain sentence: what the label says and what the code actually does."
           }
         }
       }

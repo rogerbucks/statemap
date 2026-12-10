@@ -19,6 +19,8 @@ You work only on the files listed below and write one fragment file per source f
 1. The extraction guide: `{{GUIDE}}`
 2. The schema: `{{SCHEMA}}`
 
+Plain names for the terms (stage = `state`, move = `transition`) are in `glossary.md`, next to the guide.
+
 ## Repo
 
 `{{REPO}}` (paths below are relative to it)
@@ -45,6 +47,11 @@ directly; do not leave helper scripts or other files behind.
 Check each fragment for the mistakes that cause most false findings (the guide explains
 each):
 
+- every stage and every move has a plain `label` (a short phrase at a 12-year-old's reading level that says
+  what it means, not the code name again; a move's starts with when, if or after); see "Plain labels" in the guide
+- every condition is copied into `guard` and also written as a `guard_expr` tree (`all`, `any`, `not`,
+  comparisons, and `call` for a function call or side effect), OR and NOT and nesting included; one
+  variable against another is `var2` (not a name in `value`), and a count, length or integer gets `"int": true`
 - every call to another function with states, in this file or another, is in `emits`
 - work handed to a person, subagent or other program uses channel `external`
 - a person saying yes or no is a guard with both answers, not `auth` and not a `wait`

@@ -77,6 +77,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
     machines: dict[str, dict[str, Any]] = {}
     links: list[dict[str, Any]] = []
     refs: list[dict[str, Any]] = []
+    label_notes: list[dict[str, Any]] = []
     secrets: list[dict[str, Any]] = []
     annotations: list[dict[str, Any]] = []
     components: dict[str, dict[str, Any]] = defaultdict(lambda: {"files": [], "machines": []})
@@ -95,6 +96,8 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
                     "component": m_comp, "initial": [], "long_lived": bool(m.get("long_lived")),
                     "states": {}, "transitions": {}, "files": [], "evidence": [], "_votes": defaultdict(int),
                 }
+                if m.get("summary"):
+                    cur["summary"] = m["summary"]
                 machines[m["id"]] = cur
             else:
                 for field in ("layer", "kind"):
@@ -104,6 +107,8 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
                             "detail": f"{field} is {cur[field]!r} in one file and {m[field]!r} in {frag['file']}",
                         })
                 cur["long_lived"] = cur["long_lived"] or bool(m.get("long_lived"))
+            if m.get("summary") and not cur.get("summary"):
+                cur["summary"] = m["summary"]
             if frag["file"] not in cur["files"]:
                 cur["files"].append(frag["file"])
             # The machine belongs to the component that declares it, else the one that touches it most.
@@ -148,6 +153,10 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
                     if src not in old["sources"]:
                         old["sources"].append(src)
                 _merge_transition(old, t, m["id"], tid, frag["file"], problems)
+                if t.get("label") and not old.get("label"):
+                    old["label"] = t["label"]
+        for ln in frag.get("label_notes", []):
+            label_notes.append(dict(ln, file=frag["file"]))
         for link in frag.get("links", []):
             links.append(dict(link, file=frag["file"]))
         for ref in frag.get("refs", []):
@@ -174,7 +183,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
         components[m["component"]]["machines"].append(mid)
         out_machines.append(m)
     return {
-        "machines": out_machines, "links": links, "refs": refs, "secrets_seen": secrets,
+        "machines": out_machines, "links": links, "refs": refs, "label_notes": label_notes, "secrets_seen": secrets,
         "components": {k: dict(v) for k, v in sorted(components.items())},
     }
 
@@ -373,6 +382,7 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         "events": events,
         "links": stitched["links"],
         "refs": stitched["refs"],
+        "label_notes": stitched.get("label_notes", []),
         "secrets_seen": stitched["secrets_seen"],
         "problems": problems,
     }

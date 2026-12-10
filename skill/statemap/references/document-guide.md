@@ -24,7 +24,7 @@ rules that contradict each other, an approval that can be skipped.
 | A status the thing can be in, or a point where it waits ("awaiting approval") | a state; waiting points are `kind: wait` |
 | The end: done, paid, closed, archived | `kind: terminal`; rejected, cancelled or failed ends are `kind: error` |
 | A step: "the manager reviews the claim" | a transition, `event` a verb phrase (`manager_review`), `action` what is done |
-| A decision: "if over £1,000", "unless urgent", "otherwise" | `guard` (and `guard_expr` for amounts, counts, dates) on each branch |
+| A decision: "if over £1,000", "unless urgent", "otherwise" | `guard` (as written) and `guard_expr` (a condition tree, for every branch: amounts, counts, dates, and "unless", "or", "not" as `any` / `not`) on each branch |
 | Who may do the step: "only a manager may approve" | `auth: ["manager"]`, using the privilege names in the brief |
 | A state only some people may put it in: "approved by a director" | `requires: "director"` on the state |
 | Work passing between people or teams: "send it to Finance", "Payroll provides the batch" | `channel: "handoff"`, event the thing handed over (`payroll.monthly_batch`); the sender `emits` it, the receiver's transition consumes it |

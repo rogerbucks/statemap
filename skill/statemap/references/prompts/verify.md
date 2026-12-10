@@ -22,6 +22,8 @@ The check catalogue, for what each check means and its known false positives:
 
 The verdict schema: `{{SCHEMA}}`
 
+Plain names for the statuses (`rejected` = ruled out, `uncertain` = unsure) are in `glossary.md`, next to the check catalogue.
+
 ## Repo
 
 `{{REPO}}`
@@ -59,7 +61,9 @@ For each finding:
   "schema": "statemap.verdict/1",
   "finding": "F-0123456789",
   "verdict": "confirmed",
-  "reason": "One or two plain sentences a developer can act on.",
+  "reason": "One or two sentences a developer can act on.",
+  "plain": "One line a 12-year-old could follow: what is wrong. No jargon, no ids.",
+  "impact": "One line, plain words: what goes wrong for a real person if nobody fixes it.",
   "severity": "high",
   "evidence": [{"file": "path/in/repo.py", "line": 42, "end_line": 48}],
   "missed": [{"summary": "POST /impersonate sets the role to admin after checking only that the caller is signed in.",
@@ -68,6 +72,18 @@ For each finding:
   "verifier": "<your model name>"
 }
 ```
+
+`plain` and `impact` are shown at the top of the report's finding card, to someone who has not read the
+code: short words, one sentence each, no file names, ids or check names. For `confirmed`, `plain` says what is
+wrong and `impact` what happens if it is left. For `rejected`, `plain` says why it was a false alarm ("Every
+command takes one lock for the whole folder first, so two writes cannot overlap") and `impact` is left out.
+For `uncertain`, `plain` says what is not known. `reason` stays the technical ruling, shown below, smaller.
+
+While you read the code, also read the plain `label` of every stage and move your finding touches. If one
+does not match what the code does, add it to the verdict's optional `label_notes`:
+`[{"target": "machine#transition-id" or "machine@state-id", "note": "The label says X; the code does Y."}]`.
+This only notes it against the machine in the report. It never changes your ruling and is never a reason to
+reject the finding.
 
 When all verdicts are written, run:
 

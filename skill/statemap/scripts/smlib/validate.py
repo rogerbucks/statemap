@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import logic
 from .jsonschema_lite import validate as schema_validate
 from .util import SCHEMA_DIR, read_json, read_json_checked
 
@@ -98,10 +99,25 @@ def _evidence_errors(evs: list[dict], files: dict[str, dict], where: str) -> lis
     return errors
 
 
+def _squash(text: str) -> str:
+    """Letters and digits only, lower case, and none of the little words a label adds: `when the build happens` -> `build`."""
+    words = re.findall(r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", str(text)).lower())
+    return "".join(w for w in words if w not in {"when", "if", "the", "a", "an", "is", "it", "happens", "has", "been", "after", "then", "to"})
+
+
+def _restates(label: str, *names: Any) -> bool:
+    """True when a plain label only says the code name again (any case, spaces or underscores)."""
+    mine = _squash(label)
+    return bool(mine) and any(n and _squash(n) == mine for n in names)
+
+
 def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[list[str], list[str]]:
     """Return (errors, warnings) for one fragment. files maps path -> inventory entry."""
     errors = schema_validate(frag, _schema("fragment"))
     warnings: list[str] = []
+    # A plain label that runs long is a style problem, not a broken fragment: it warns and the fragment is kept.
+    warnings.extend(e for e in errors if re.search(r"\.label: is longer than \d+ characters", e))
+    errors = [e for e in errors if e not in warnings]
     if errors:
         return errors, warnings
     is_pass = frag["file"].startswith(PASS_PREFIXES)
@@ -156,9 +172,34 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
                 errors.append(f"{tw}: declared or observed transitions need evidence")
             if files is not None:
                 errors.extend(_evidence_errors(t["evidence"], files, tw))
+            if t.get("guard_expr") is not None:
+                errors.extend(f"{tw}: {e}" for e in logic.tree_errors(t["guard_expr"]))
+            if t.get("label") and _restates(t["label"], t["event"], t.get("guard")):  # a new field: refused
+                errors.append(f"{tw}: label {t['label']!r} only repeats the code name; say what it means in plain words")
+        for s in m["states"]:
+            # A stage's `label` existed before plain labels, so a restating one is not an error (that would make `build` skip
+            # the whole fragment): the label is dropped, so the stage is worded from its id and marked auto-worded, and
+            # everything else in the fragment is kept.
+            if s.get("label") and _restates(s["label"], s["id"]):
+                warnings.append(f"{where} state {s['id']}: label {s['label']!r} only repeats the code name, so it is dropped and "
+                                "the stage is auto-worded; say what it means in plain words")
+                del s["label"]
+        unlabelled_s = sum(1 for s in m["states"] if not s.get("label"))
+        unlabelled_t = sum(1 for t in m["transitions"] if not t.get("label"))
+        if unlabelled_s or unlabelled_t:
+            warnings.append(f"{where}: {unlabelled_s} stage(s) and {unlabelled_t} move(s) have no plain `label`; "
+                            "the report words them automatically and marks them as auto-worded")
         if files is not None:
             for s in m["states"]:
                 errors.extend(_evidence_errors(s.get("evidence", []), files, f"{where} state {s['id']}"))
+    names = {n for m in frag["machines"] for t in m["transitions"] for n in logic.term_names(t.get("guard_expr"))}
+    for m in frag["machines"]:
+        for t in m["transitions"]:
+            warnings.extend(f"machine {m['id']} transition {t.get('id')}: {w}" for w in logic.tree_warnings(t.get("guard_expr"), names))
+    mids = {m["id"] for m in frag["machines"]}
+    for ln in frag.get("label_notes", []):
+        if re.split(r"[#@]", ln["target"], maxsplit=1)[0] not in mids:
+            warnings.append(f"label_notes target {ln['target']!r} names a machine that is not in this fragment, so the note may never show")
     for a in frag.get("annotations", []):
         if not re.match(r"^[A-Za-z0-9_.:/-]+[#@][A-Za-z0-9_.:>*-]+$", a["target"]):
             errors.append(f"annotation target {a['target']!r} must be machine#transition or machine@state")

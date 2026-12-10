@@ -33,6 +33,12 @@
     },
     {
       "check": "nondeterministic-transition",
+      "subject_contains": "to_manual_review|to_fast_track",
+      "why": "route: 'total > 100 or region == EU' and 'region == EU and total < 50' both hold for an EU order under 50 (an OR the flat guard list could not express)",
+      "machine_contains": "route"
+    },
+    {
+      "check": "nondeterministic-transition",
       "subject_contains": "review|auto_ship|autoship",
       "why": "two review listeners: total > 100 holds, total >= 50 ships",
       "machine_contains": "order"
@@ -155,7 +161,7 @@
     {
       "check": "nondeterministic-transition",
       "why": "risk < 0.3 and risk >= 0.3 cannot both hold",
-      "machine_contains": "score|fraud"
+      "machine_contains": "score"
     },
     {
       "check": "orphan-emit",
