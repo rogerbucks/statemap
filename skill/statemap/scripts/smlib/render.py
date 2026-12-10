@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import delta, plain
+from . import terms as termlib
 from .checks import statuses
 from .model import event_key
 from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn, write_text
@@ -705,7 +706,10 @@ def viewer_data(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = No
         "edges": [{"n": nums[t["id"]], "f": c(t["from"]), "t": c(t["to"]), "label": c(plain.edge_short(t, m, 999)),
                    "sentence": c(plain.edge_sentence(t, m, sts).replace("**", "")), "sev": ctx.edge_flags.get((m["id"], t["id"])),
                    "inferred": t.get("sources") == ["inferred"]}
-                  for t in m["transitions"] if t["from"] != "*"],
+                  for t in m["transitions"]],  # a path from any stage has "*" as its start: the drawing gives it a marker
+        # where a path can fail, and the stage a failure leads to: drawn as a quiet dashed line
+        "fails": [{"n": nums[t["id"]], "f": c(t["from"]), "t": c(t["failure_to"])}
+                  for t in m["transitions"] if t.get("failure_to") and t["failure_to"] in sts and t["id"] in nums],
     }
 
 
@@ -744,6 +748,104 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
     return "".join(blocks)
 
 
+_TAG = re.compile(r"(<[^>]+>)")
+TERM_LABEL = {"glossary": "statemap word", "checker": "in this code"}
+
+
+class TermMarks:
+    """The words of one issue card a reader may not know: the first place each appears in the card is marked, in the
+    order the card shows its text, and a "Words used here" list says what each one means. The page script turns each
+    mark into a button that opens the meaning right under its sentence; with scripting off the list is there instead."""
+
+    def __init__(self, f: dict[str, Any], ctx: Ctx):
+        self.base = "tm-" + slug(f["id"])[2:]
+        self.found = termlib.terms_for_finding(f, termlib.load_glossary(), ctx.model)
+        have = {termlib.term_key(t["term"]) for t in self.found if t["source"] == "checker"}
+        seen: set[str] = set()
+        self.extra = []  # the checker's notes on words the card's text does not use
+        for t in f.get("verdict_terms") or []:
+            k = termlib.term_key(t.get("term", "")) if isinstance(t, dict) else ""
+            if k and k not in have and k not in seen and t.get("meaning"):
+                seen.add(k)
+                self.extra.append(t)
+        self.placed: set[int] = set()  # the terms mark() has put in the card's shown text
+        self.pending = []
+        for i, t in enumerate(self.found):
+            forms = sorted({w for w in t["found"] if w}, key=len, reverse=True)
+            pats = [x for x in (termlib.form_pattern(esc(w), checker=t["source"] == "checker") for w in forms) if x]
+            if pats:
+                self.pending.append((re.compile("|".join(pats), re.I), i, t["source"], len(forms[0])))
+        self.pending.sort(key=lambda x: -x[3])  # where two could claim the same words, the longer one does
+
+    def mark(self, fragment: str) -> str:
+        """`fragment` (escaped HTML) with the first place of each term still unmarked in this card wrapped in a mark."""
+        if not self.pending:
+            return fragment
+        parts = _TAG.split(fragment)
+        inside: list[tuple[bool, bool]] = []  # for each part: inside <code>, inside a link
+        code = link = 0
+        for part in parts:
+            if part.startswith("<"):
+                name = re.match(r"</?\s*([a-zA-Z0-9]+)", part)
+                tag = name.group(1).lower() if name else ""
+                step = -1 if part.startswith("</") else 1
+                if tag == "code":
+                    code = max(0, code + step)
+                elif tag == "a":
+                    link = max(0, link + step)
+            inside.append((code > 0, link > 0))
+        spans: dict[int, list[tuple[int, int, int]]] = {}
+        left = []
+        for rx, i, source, _n in self.pending:
+            hit = None
+            for k, part in enumerate(parts):
+                if part.startswith("<") or inside[k][1] or (inside[k][0] and source != "checker"):
+                    continue
+                for m in rx.finditer(part):
+                    if not any(m.start() < e and s0 < m.end() for s0, e, _ in spans.get(k, [])):
+                        hit = (k, m.start(), m.end())
+                        break
+                if hit:
+                    break
+            if hit:
+                spans.setdefault(hit[0], []).append((hit[1], hit[2], i))
+                self.placed.add(i)
+            else:
+                left.append((rx, i, source, _n))
+        self.pending = left
+        for k, marks in spans.items():
+            text, out, at = parts[k], [], 0
+            for s0, e, i in sorted(marks):
+                out.append(text[at:s0] + f'<span class="tm" data-tm="{self.base}-{i}">{text[s0:e]}</span>')
+                at = e
+            parts[k] = "".join(out) + text[at:]
+        return "".join(parts)
+
+    def words_used(self) -> str:
+        """The meanings, as a list under the card: what scripting off shows, and what the page script opens in place.
+        Only the words the card shows are listed: a term found only in text this card does not show (a ruled-out card
+        hides why, impact, what to do and how sure) is left out, unless it is the checker's note, which goes with the
+        other notes on words the text does not use."""
+        unplaced = [t for i, t in enumerate(self.found) if i not in self.placed and t["source"] == "checker"]
+        extras = self.extra + unplaced
+        if not self.placed and not extras:
+            return ""
+
+        def item(t: dict[str, Any], wid: str, source: str) -> str:
+            more = (f'<p class="tm-more">For example: {esc(t["example"])}</p>' if source == "glossary" and t.get("example")
+                    else f'<p class="tm-more">Here: {md(t["here"])}</p>' if t.get("here") else "")
+            return (f'<dt id="{wid}">{esc(t["term"])} <span class="tm-src">{TERM_LABEL[source]}</span></dt>'
+                    f'<dd><p>{md(t["meaning"])}</p>{more}</dd>')
+
+        rows = "".join(item(t, f"{self.base}-{i}", t["source"]) for i, t in enumerate(self.found) if i in self.placed)
+        extra = ""
+        if extras:
+            extra = ('<p class="tm-also muted">The checker also noted these words in the code:</p><dl>'
+                     + "".join(item(t, f"{self.base}-x{i}", "checker") for i, t in enumerate(extras)) + "</dl>")
+        return (f'<details class="words-here"><summary>Words used here</summary>'
+                f'{"<dl>" + rows + "</dl>" if rows else ""}{extra}</details>')
+
+
 def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     """Answers, in plain words and in this order: what is wrong, why it matters, what happens if it is left,
     what to do, how sure we are. Names, ids and evidence come below, smaller. A ruled-out finding is quiet:
@@ -753,6 +855,11 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     done = " done" if status in DONE else ""
     ruled = status == "rejected"
     p = plain.plain_finding(f, ctx.model)
+    tm = TermMarks(f, ctx)
+
+    def mdt(text: str) -> str:  # the card's own words, with the first place of each term marked
+        return tm.mark(md(text))
+
     mlink = f' · <a href="#{ctx.anchor(f["machine"])}">machine {esc(f["machine"])}</a>' if f.get("machine") else ""
     text = finding_text(f, ctx)
     head = (f'<article class="finding sev-{f["severity"]}{done}{" ruled" if ruled else ""} lvl-w" id="{esc(f["id"])}" '
@@ -761,31 +868,31 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
             f'<span class="pill" style="background:{st["colour"]}">{esc(st["label"])}</span> '
             f'<span class="muted">{esc(ctx.style["categories"].get(f["category"], f["category"]))}</span></div>')
     if ruled:
-        body = (f'<h4 class="fwhat"><span class="muted">What the tool claimed:</span> {md(p["what"])}</h4>'
-                f'<dl class="plain"><dt>Why it was a false alarm</dt><dd>{md(p["ruled_out"])}</dd></dl>')
+        body = (f'<h4 class="fwhat"><span class="muted">What the tool claimed:</span> {mdt(p["what"])}</h4>'
+                f'<dl class="plain"><dt>Why it was a false alarm</dt><dd>{mdt(p["ruled_out"])}</dd></dl>')
     else:
         where = (f'<dt>Where in the code</dt><dd class="evs">{ctx.links(f.get("evidence", []))}</dd>')
-        body = (f'<h4 class="fwhat">{f"<span class=fnum>Issue {number}.</span> " if number else ""}{md(p["what"])}</h4><dl class="plain">'
-                f'<dt>Why it matters</dt><dd>{md(p["why"])}</dd>'
-                f'<dt>If it is not fixed</dt><dd>{md(p["impact"])}</dd>{where}</dl>')
+        body = (f'<h4 class="fwhat">{f"<span class=fnum>Issue {number}.</span> " if number else ""}{mdt(p["what"])}</h4><dl class="plain">'
+                f'<dt>Why it matters</dt><dd>{mdt(p["why"])}</dd>'
+                f'<dt>If it is not fixed</dt><dd>{mdt(p["impact"])}</dd>{where}</dl>')
     walk = ""
     if not ruled:
         steps = walk_of(f, ctx)
         walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx)}{steps_ol(steps)}</div>'
-                f'<dl class="plain"><dt>What to do</dt><dd>{md(p["todo"])}</dd>'
-                f'<dt>How sure we are</dt><dd>{md(p["sure"])}</dd></dl>'
+                f'<dl class="plain"><dt>What to do</dt><dd>{mdt(p["todo"])}</dd>'
+                f'<dt>How sure we are</dt><dd>{mdt(p["sure"])}</dd></dl>'
                 '<p class="concern muted">Spot a concern with this one? Note its issue number.</p>')
     tech = ['<details class="tech"><summary class="tl">Technical detail</summary> ',
             f'check <code>{esc(f["check"])}</code> · {esc(f["id"])}{mlink}']
-    tech.append(f'<p>The tool said: {md(f["message"])}</p>')
+    tech.append(f'<p>The tool said: {mdt(f["message"])}</p>')
     if f.get("path"):
         tech.append('<p>Path: ' + " → ".join(f"<code>{esc(x)}</code>" for x in f["path"]) + "</p>")
     if f.get("suggestion"):
-        tech.append(f'<p>Suggested fix: {md(f["suggestion"])}</p>')
+        tech.append(f'<p>Suggested fix: {mdt(f["suggestion"])}</p>')
     if f.get("verdict_reason"):
-        tech.append(f"<p>Verifier&#39;s ruling: {md(f['verdict_reason'])}</p>")
+        tech.append(f"<p>Verifier&#39;s ruling: {mdt(f['verdict_reason'])}</p>")
     tech.append(f'<p class="evs">{ctx.links(f.get("evidence", []), 12)}</p></details>')
-    return head + body + walk + "".join(tech) + "</article>"
+    return head + body + walk + "".join(tech) + tm.words_used() + "</article>"
 
 
 def delta_section(ctx: Ctx, out: Path) -> str:
@@ -1351,6 +1458,13 @@ th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertic
 .plan{border:1px dotted PLANACCENT;border-radius:8px;padding:8px 12px;margin:8px 0}.milestone{margin:6px 0 10px}
 .milestone p,.design{margin:4px 0}
 dfn.term{font-style:normal;border-bottom:1px dotted currentColor}
+.tm[role=button]{border-bottom:1px dotted currentColor;cursor:pointer;border-radius:2px}.tm[role=button]:hover{background:var(--bg)}
+.tm[role=button]:focus-visible{outline:3px solid var(--focus);outline-offset:1px}.tm[aria-expanded=true]{background:var(--bg);border-bottom-style:solid}
+.tm-x{display:block;margin:6px 0 10px;padding:7px 11px;border-left:3px solid var(--line);background:var(--bg);border-radius:0 6px 6px 0;font-size:14px;font-weight:400;line-height:1.45}
+.tm-x .tm-head,.tm-x .tm-line{display:block}.tm-x .tm-line+.tm-line{margin-top:3px}
+.tm-src{display:inline-block;padding:0 7px;border:1px solid var(--line);border-radius:9px;font-size:11.5px;font-weight:400;color:var(--muted);vertical-align:1px}
+details.words-here{margin:8px 0 2px;font-size:14px}details.words-here>summary{cursor:pointer;color:var(--muted)}
+details.words-here dl{margin:6px 0 0}details.words-here dt{font-weight:600;margin-top:6px}details.words-here dd{margin:2px 0 0 14px}details.words-here dd p{margin:2px 0}
 ol.issues{list-style:none;padding:0;margin:0}ol.issues>li{margin:0 0 22px}.fnum{color:var(--muted);font-weight:700;margin-right:4px}.walk-in{margin:10px 0;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}.walk-in h5{margin:0 0 6px;font-size:15px}.focus{margin:0 0 8px}.focus figcaption{font-size:13px;color:var(--muted);margin-bottom:4px}.concern{font-size:13px;margin:6px 0 0}details.tech summary{cursor:pointer}.walk{margin:8px 0}.walk summary{cursor:pointer;font-weight:600}.walk .problem,.wsteps .problem{font-weight:600}
 .tools button,.ctx button,button.walk-btn,button.flow-btn,button.why-btn{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 button.walk-btn{margin-left:8px;font-size:13px}button.why-btn{min-height:28px;padding:0 8px;font-size:12px;margin-left:6px}button.flow-btn{font-size:13px;min-height:28px}
@@ -1682,6 +1796,7 @@ all('svg.sm').forEach(function(svg){
 });
 d.addEventListener('click',function(e){
   var t=e.target;if(!t.closest){return;}
+  var tm=t.closest('.tm[aria-controls]');if(tm){openTerm(tm);return;}
   var g=t.closest('g.node,g.edge-row,g.edge'),dfn=t.closest('dfn.term'),w=t.closest('button.walk-btn'),nf=t.closest('button.flow-btn'),ex=t.closest('button.why-btn');
   if(g){var m=g.closest('[data-mid],[data-fmid]'),mid=m&&(m.getAttribute('data-mid')||m.getAttribute('data-fmid'));
     if(g.classList.contains('node')){explainState(mid,g.getAttribute('data-state'),g);}else{explainEdge(mid,g.getAttribute('data-n'),g,m);}return;}
@@ -1693,8 +1808,29 @@ d.addEventListener('click',function(e){
 d.addEventListener('keydown',function(e){
   if(e.key!=='Enter'&&e.key!==' '){return;}
   var t=e.target;if(!t.closest){return;}
-  var g=t.closest('g.node,g.edge-row,g.edge'),dfn=t.closest('dfn.term');
+  var g=t.closest('g.node,g.edge-row,g.edge'),dfn=t.closest('dfn.term'),tm=t.closest('.tm[aria-controls]');
+  if(tm){e.preventDefault();openTerm(tm);return;}
   if(g||dfn){e.preventDefault();(g||dfn).dispatchEvent(new MouseEvent('click',{bubbles:true}));}
+});
+// A word in an issue card a reader may not know: pressing it opens its meaning right under its sentence, in the text
+// (not over it); pressing it again closes it. The meaning comes from the card's own "Words used here" list.
+var tmSeq=0;
+function openTerm(t){
+  var x=d.getElementById(t.getAttribute('aria-controls'));if(!x){return;}
+  var on=t.getAttribute('aria-expanded')!=='true';
+  x.hidden=!on;t.setAttribute('aria-expanded',on?'true':'false');
+}
+all('article.finding .tm[data-tm]').forEach(function(t){
+  var src=d.getElementById(t.getAttribute('data-tm')),dd=src&&src.nextElementSibling;if(!dd){return;}
+  var x=mk('span',null,'tm-x');x.id=t.getAttribute('data-tm')+'-open'+(++tmSeq);x.hidden=true;
+  var head=mk('span',null,'tm-head');head.appendChild(mk('strong',src.firstChild.textContent.trim()));
+  var lab=src.querySelector('.tm-src');if(lab){head.appendChild(d.createTextNode(' '));head.appendChild(lab.cloneNode(true));}
+  x.appendChild(head);
+  all('p',dd).forEach(function(p){var line=mk('span',null,'tm-line '+p.className);Array.prototype.forEach.call(p.childNodes,function(n){line.appendChild(n.cloneNode(true));});x.appendChild(line);});
+  var blk=t.closest('p,dd,li,h4')||t.parentNode;
+  if(blk.tagName==='H4'){blk.parentNode.insertBefore(x,blk.nextSibling);}else{blk.appendChild(x);}
+  t.setAttribute('role','button');t.setAttribute('tabindex','0');t.setAttribute('aria-expanded','false');t.setAttribute('aria-controls',x.id);
+  t.title='What “'+t.textContent+'” means';
 });
 all('dfn.term').forEach(function(x){x.setAttribute('tabindex','0');x.setAttribute('role','button');
   x.setAttribute('aria-label',x.textContent+': press Enter for the meaning');});
