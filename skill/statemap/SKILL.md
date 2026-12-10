@@ -432,7 +432,9 @@ own capability.
   findings (counts at Overview, cards at Working, stale and promoted ones at Full).
 - `<name>.tasks.md`: confirmed and uncertain findings as a checklist, most severe first,
   each with where, what to do, and the verifier's reasoning.
-- `<name>.style.json`: the presentation sidecar.
+- `<name>.style.json`: the presentation sidecar. It is copied from the default once and then kept, so it sets the
+  colours of the built-in drawing (the one shown with scripting off) for that bundle; the live viewer keeps its own
+  palette. A copy made by an older version keeps the older colours: delete it to take the current default.
 
 The report opens with **Since the last scan** (from `history/`; see section 1).
 

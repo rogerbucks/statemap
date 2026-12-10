@@ -15,7 +15,7 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from . import delta, plain
+from . import delta, geom, plain
 from . import terms as termlib
 from .checks import statuses
 from .model import event_key
@@ -146,11 +146,33 @@ class Ctx:
 
 
 # ---------- diagram ----------
+#
+# The built-in drawing: shown with scripting off, and before the live viewer builds. Stages are boxes in columns, left
+# to right from the start; every path is an arrow with its number. Every word wraps (never cut short), and every number
+# and block of words is placed in clear space beside its own line, clear of every box, number, word and other line. If
+# something cannot be placed, the drawing is spread out and laid out again.
 
-def _bez(p0, p1, p2, p3, t):
-    u = 1 - t
-    return (u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0],
-            u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1])
+NODE_FS, LABEL_FS, NUM_FS, FLAG_FS = 12, 11, 10, 10  # px: a stage's name, a path's words, its number, a problem word
+NODE_LH, LABEL_LH = 15, 13  # px between lines of a stage's name, and of a path's words
+NODE_CHARS, LABEL_CHARS = 22, 24  # wrap widths, in characters
+NODE_H_MIN, NODE_W_MIN, RING = 34, 70, 4  # a stage's smallest box, and how far a problem ring sits outside it
+PORT_GAP = 12.0  # px between lines leaving or meeting the same side of a box
+DOT_ROOM = 12.0  # px from a start dot's middle to the nearest line beside it
+CLEAR = 4.0  # px the layout keeps between unrelated things (the check asks for at least 2)
+NEAR = 16.0  # px: a block of words is at most this far from its own line
+SPREADS = 8  # how many times the drawing may be spread out before it gives up on a block of words
+SOFT_SEVERITIES = ("low", "info")  # quiet: the soft fill stays, the outline and a ring take the severity grey
+
+
+def _shares(lo: float = 0.08, hi: float = 0.92, step: float = 0.04) -> list[float]:
+    """Places along a line to try, from its middle outwards."""
+    out, k = [0.5], 1
+    while True:
+        a, b = 0.5 - k * step, 0.5 + k * step
+        if a < lo and b > hi:
+            return out
+        out += [x for x in (a, b) if lo <= x <= hi]
+        k += 1
 
 
 def too_busy(m: dict[str, Any], ctx: Ctx) -> bool:
@@ -158,27 +180,13 @@ def too_busy(m: dict[str, Any], ctx: Ctx) -> bool:
     return len(m["transitions"]) > ctx.style["diagram"].get("max_edges", 14)
 
 
-def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = None, sid: str | None = None,
-               on_path: set[str] | None = None) -> str | None:
-    """Draw a machine. Every path gets a number that matches the plain list under the drawing, ends are spread
-    along the node so arrows do not pile up, and a path that cannot run between neighbouring columns (a way back,
-    a jump over a column, or a move inside one column) goes round through the empty lanes, never behind a node."""
-    d = ctx.style["diagram"]
-    states = m["states"]
-    if not states:
-        return None
-    if len(states) > d["max_states"]:
-        warn(f"{m['id']}: {len(states)} states is too many to draw; the report shows its transition list instead")
-        return None
-    if too_busy(m, ctx):
-        warn(f"{m['id']}: {len(m['transitions'])} paths is too many to draw readably; the report shows its path list instead")
-        return None
-    ids = [s["id"] for s in states]
+def _ranks(m: dict[str, Any]) -> tuple[dict[str, int], list[str]]:
+    ids = [s["id"] for s in m["states"]]
     adj: dict[str, list[str]] = defaultdict(list)
     for t in m["transitions"]:
         if t["from"] != "*":
             adj[t["from"]].append(t["to"])
-    start = [i for i in m.get("initial", []) if i in ids] or [s["id"] for s in states if s["kind"] == "initial"]
+    start = [i for i in m.get("initial", []) if i in ids] or [s["id"] for s in m["states"] if s["kind"] == "initial"]
     rank: dict[str, int] = {}
     queue = deque()
     for s in start:
@@ -193,51 +201,412 @@ def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = Non
     unreached_rank = (max(rank.values()) + 1) if rank else 0
     for s in ids:
         rank.setdefault(s, unreached_rank)
-    columns: dict[int, list[str]] = defaultdict(list)
-    for s in ids:
-        columns[rank[s]].append(s)
-    h, cw = d["node_height"], d["char_width"]
-    label_edges = len(m["transitions"]) <= d["label_edges_up_to"]
-    gap = d["rank_gap"] + (80 if label_edges else 0)  # room between columns for a label to sit on the arrow, clear of the boxes
-    labels = {s["id"]: plain.state_name(s) for s in states}
-    width_of = {s: max(70, int(len(labels[s]) * cw) + 24) for s in ids}
-    pos: dict[str, tuple[float, float, float]] = {}
-    col_x: dict[int, tuple[float, float]] = {}
-    x = 44.0
-    max_rows = 0
-    for r in sorted(columns):
-        col = columns[r]
-        colw = max(width_of[s] for s in col)
-        for i, s in enumerate(col):
-            pos[s] = (x + (colw - width_of[s]) / 2, 30 + i * (h + d["row_gap"]), width_of[s])
-        col_x[r] = (x, x + colw)
-        max_rows = max(max_rows, len(col))
-        x += colw + gap
-    nodes_bottom = 30 + max_rows * (h + d["row_gap"]) - d["row_gap"]
+    return rank, start
+
+
+class _Plan:
+    """One try at laying out a drawing, at a given spread. Coordinates are worked out first, then drawn."""
+
+    def __init__(self, m: dict[str, Any], ctx: Ctx, drawn: list[tuple[int, dict[str, Any]]], rank: dict[str, int],
+                 start: list[str], label_edges: bool, spread: int):
+        d = ctx.style["diagram"]
+        self.m, self.ctx, self.drawn, self.rank = m, ctx, drawn, rank
+        self.failed: list[str] = []
+        states = m["states"]
+        ids = [s["id"] for s in states]
+        columns: dict[int, list[str]] = defaultdict(list)
+        for s in ids:
+            columns[rank[s]].append(s)
+        self.cols = [columns[r] for r in sorted(columns)]
+        col_of = {s: i for i, col in enumerate(self.cols) for s in col}
+        self.col_of = col_of
+
+        def kind_of(t):
+            if t["from"] == t["to"]:
+                return "self"
+            a, b = col_of[t["from"]], col_of[t["to"]]
+            return "forward" if b == a + 1 else ("gutter" if a == b else "lane")
+        self.kind = {n: kind_of(t) for n, t in drawn}
+
+        # Where lines meet the side of a box. Moves between the same two stages in neighbouring columns share one
+        # stem at each end and part only in the gap between (as the live viewer draws them on one shared line).
+        def stem(n, t, role):
+            if self.kind[n] == "forward":
+                return ("fw", t["to"] if role == "out" else t["from"])
+            return ("own", n)
+        self.stem = stem
+        sides: dict[tuple[str, str], set] = defaultdict(set)
+        for n, t in drawn:
+            k = self.kind[n]
+            if k != "self":
+                sides[(t["from"], "r")].add(stem(n, t, "out"))
+                sides[(t["to"], "r" if k == "gutter" else "l")].add(stem(n, t, "in"))
+        for s in start:
+            sides[(s, "l")].add(("start",))
+        ports = Counter({sid_: max(len(sides[(sid_, "r")]), len(sides[(sid_, "l")])) for sid_ in ids})
+        # Each stage's box: its name wrapped, and the problem word inside it when it has one.
+        self.node: dict[str, dict[str, Any]] = {}
+        # Each path's words, wrapped: the problem word first when it has one.
+        self.lines: dict[int, list[tuple[str, int, str]]] = {}
+        for n, t in drawn:
+            sev = ctx.edge_flags.get((m["id"], t["id"]))
+            lines = [(f"▲ {sev}", FLAG_FS, "fl")] if sev else []
+            if label_edges:
+                lines += [(ln, LABEL_FS, "el") for ln in geom.wrap(plain.edge_short(t, m, 10_000), LABEL_CHARS)]
+            self.lines[n] = lines
+        loops = Counter(t["from"] for _, t in drawn if t["from"] == t["to"])
+        # Ways back into the same stage are small arcs, half along the top of its box and half along the bottom, far
+        # enough apart that each one's words fit beside it.
+        loop_step: dict[str, float] = defaultdict(lambda: 40.0)
+        loop_room: dict[str, float] = defaultdict(float)
+        for n, t in drawn:
+            if t["from"] == t["to"]:
+                ls = self.lines[n]
+                bw = max((geom.text_w(x, fs, c == "fl") for x, fs, c in ls), default=0)
+                loop_step[t["from"]] = max(loop_step[t["from"]], bw + 14 + 4 * spread, 40 + 4 * spread)
+                loop_room[t["from"]] = max(loop_room[t["from"]], 44 + 6 * spread + len(ls) * LABEL_LH)
+        self.loop_step = loop_step
+        for s in states:
+            sev = ctx.state_flags.get((m["id"], s["id"]))
+            lines = [(ln, NODE_FS) for ln in geom.wrap(plain.state_name(s), NODE_CHARS)]
+            if sev:
+                lines.append((f"▲ {sev}", FLAG_FS))
+            w = max(NODE_W_MIN, max(geom.text_w(ln, fs, ln.startswith("▲")) for ln, fs in lines) + 24,
+                    loop_step[s["id"]] * ((loops.get(s["id"], 0) + 1) // 2) + 16)  # wide enough for its ways back into itself, side by side
+            # Tall enough that the lines leaving or meeting one side keep PORT_GAP apart; their numbers and words go out
+            # in the gaps between columns, which widen when they need more room, so the box never stretches for them.
+            # A start stage keeps the middle of its left side for its start dot, with the lines coming in above and below.
+            ins = len(sides[(s["id"], "l")]) - 1 if s["id"] in start else 0
+            h = max(NODE_H_MIN, len(lines) * NODE_LH + 14, (ports[s["id"]] + 1) * PORT_GAP,
+                    2 * (DOT_ROOM + PORT_GAP * ((ins + 1) // 2)) if ins else 0)
+            self.node[s["id"]] = {"s": s, "sev": sev, "lines": lines, "w": w, "h": h, "pad": RING if sev else 0,
+                                  "loops": loops.get(s["id"], 0)}
+
+        # Upright tracks in each gap between columns (gap i is right of column i; gap -1 is the left margin), so no
+        # two lines run on top of each other: moves inside a column and ways back leave on the left of a gap, ways
+        # into the next column arrive on its right.
+        ts = 12 + 4 * spread
+        lefts: dict[int, list[int]] = defaultdict(list)
+        rights: dict[int, list[int]] = defaultdict(list)
+        lanes = [n for n, _ in drawn if self.kind[n] == "lane"]
+        for n, t in drawn:
+            if self.kind[n] == "gutter":
+                lefts[col_of[t["from"]]].append(n)
+        for n, t in drawn:
+            if self.kind[n] == "lane":
+                lefts[col_of[t["from"]]].append(n)
+                rights[col_of[t["to"]] - 1].append(n)
+        base = d["rank_gap"] + (80 if label_edges else 0) + 40 * spread
+        margin = 30 + 22 + ts * len(rights[-1])  # room for the start dot and any ways back into the first column
+        x = margin
+        self.col_x: dict[int, tuple[float, float]] = {}
+        self.track_out: dict[int, float] = {}
+        self.track_in: dict[int, float] = {}
+        self.zone: dict[int, tuple[float, float]] = {}
+        for i, col in enumerate(self.cols):
+            colw = max(self.node[s]["w"] + 2 * self.node[s]["pad"] for s in col)
+            self.col_x[i] = (x, x + colw)
+            for s in col:
+                nd = self.node[s]
+                nd["x"] = x + (colw - nd["w"]) / 2
+            last = i == len(self.cols) - 1
+            fanned = sum(1 for n, t in drawn if self.kind[n] == "forward" and col_of[t["from"]] == i)
+            # A wide fan of lines into the next column needs room to bend gently out and back in.
+            need = 14 + ts * len(lefts[i]) + 14 + ts * len(rights[i]) + (0 if last else 70 + min(160, 10 * max(0, fanned - 3)))
+            gap = max(need, 40) if last else max(base, need)
+            for k, n in enumerate(lefts[i]):
+                self.track_out[n] = x + colw + 14 + ts * k
+            # The middle of the gap, clear of its upright tracks, is where lines into the next column bend.
+            self.zone[i] = (x + colw + (14 + ts * len(lefts[i]) if lefts[i] else 0),
+                            x + colw + gap - (14 + ts * len(rights[i]) if rights[i] else 0))
+            x += colw + gap
+            for k, n in enumerate(rights[i]):
+                self.track_in[n] = x - 14 - ts * k
+        for k, n in enumerate(rights[-1]):
+            self.track_in[n] = self.col_x[0][0] - 30 - ts * k
+
+        row_gap = d["row_gap"] + 8 * spread
+        bottom = 0.0
+        for col in self.cols:
+            y = 20.0
+            for s in col:
+                nd = self.node[s]
+                y += loop_room[s] + nd["pad"]
+                nd["y"] = y
+                y += nd["h"] + nd["pad"] + (loop_room[s] if nd["loops"] > 1 else 0)
+                bottom = max(bottom, y)
+                y += row_gap
+        for nd in self.node.values():
+            p = nd["pad"]
+            nd["box"] = (nd["x"] - p, nd["y"] - p, nd["x"] + nd["w"] + p, nd["y"] + nd["h"] + p)
+            nd["cy"] = nd["y"] + nd["h"] / 2
+
+        # Ports: where each line leaves or meets a box, spread along its side in the order of the other end, ways
+        # round the bottom lowest, so lines leave and arrive apart and cross as little as possible.
+        lane_rank = {n: i for i, n in enumerate(lanes)}
+        right: dict[str, list[tuple[float, int, str]]] = defaultdict(list)
+        left: dict[str, list[tuple[float, int, str]]] = defaultdict(list)
+        for n, t in drawn:
+            k = self.kind[n]
+            a, b = self.node[t["from"]], self.node[t["to"]]
+            if k == "forward":
+                right[t["from"]].append((b["cy"], n, "out"))
+                left[t["to"]].append((a["cy"], n, "in"))
+            elif k == "gutter":
+                right[t["from"]].append((b["cy"], n, "out"))
+                right[t["to"]].append((a["cy"], n, "in"))
+            elif k == "lane":
+                right[t["from"]].append((1e9 + lane_rank[n], n, "out"))
+                left[t["to"]].append((1e9 + lane_rank[n], n, "in"))
+        self.port: dict[tuple[int, str], float] = {}
+        initial = set(start)
+        tr = dict(drawn)
+        for side, table in (("r", right), ("l", left)):
+            for s, ends in table.items():
+                nd = self.node[s]
+                ends.sort()
+                groups: list[tuple] = []  # one port per stem, in the order of the ends
+                for _, n, role in ends:
+                    if stem(n, tr[n], role) not in groups:
+                        groups.append(stem(n, tr[n], role))
+                if side == "l" and s in initial:  # the middle of the left side is the start dot's: half above it, half below
+                    up = len(groups) // 2
+                    ys = [nd["cy"] - DOT_ROOM - PORT_GAP * (up - 1 - i) for i in range(up)] + \
+                         [nd["cy"] + DOT_ROOM + PORT_GAP * i for i in range(len(groups) - up)]
+                else:
+                    ys = [nd["y"] + nd["h"] * (i + 1) / (len(groups) + 1) for i in range(len(groups))]
+                at = dict(zip(groups, ys))
+                for _, n, role in ends:
+                    self.port[(n, role)] = at[stem(n, tr[n], role)]
+        self.start = [s for s in start if s in self.node]
+
+        # Lines into the next column leave their boxes close together, then fan out to a level stretch of their own
+        # in the middle of the gap, where their numbers and words sit; so the box never has to stretch. Neighbouring
+        # stretches are far enough apart for a block of words to sit plainly nearer its own line than the next one.
+        self.mid_y: dict[int, float] = {}
+        by_gap: dict[int, list[tuple[float, float, int]]] = defaultdict(list)
+        for n, t in drawn:
+            if self.kind[n] == "forward":
+                y1, y2 = self.port[(n, "out")], self.port[(n, "in")]
+                by_gap[col_of[t["from"]]].append(((y1 + y2) / 2, y1, n))
+        for ends in by_gap.values():
+            ends.sort()
+            tallest = max(len(self.lines[n]) for _, _, n in ends) * LABEL_LH
+            fan = (tallest + 22.0 if tallest else 22.0) + 8 * spread
+            # Each as near its own middle as it can be while keeping FAN below the one before: the closest fit, found by
+            # pooling neighbours that would be too close and centring each pool on where its members wanted to be.
+            pools: list[list[float]] = []  # [sum of (want - k * fan), count]
+            for k, (want, _, _) in enumerate(ends):
+                pools.append([want - k * fan, 1])
+                while len(pools) > 1 and pools[-2][0] / pools[-2][1] > pools[-1][0] / pools[-1][1]:
+                    last = pools.pop()
+                    pools[-1][0] += last[0]
+                    pools[-1][1] += last[1]
+            k = 0
+            for total, count in pools:
+                for _ in range(int(count)):
+                    self.mid_y[ends[k][2]] = total / count + k * fan
+                    k += 1
+
+        # Routes. Each is a list of commands, so the drawing can be moved as a whole at the end.
+        lane_gap = 12 + 6 * spread
+        lane_top = bottom + 22 + 6 * spread
+        self.route: dict[int, list[tuple]] = {}
+        loop_k: Counter = Counter()
+        for n, t in drawn:
+            a, b = self.node[t["from"]], self.node[t["to"]]
+            k = self.kind[n]
+            if k == "self":
+                j = loop_k[t["from"]]
+                loop_k[t["from"]] += 1
+                step = self.loop_step[t["from"]]
+                sx = a["box"][2] - 10 - step * (j // 2) - 22
+                ex = sx + 22
+                if j % 2 == 0:
+                    top = a["box"][1]
+                    self.route[n] = [("M", sx, top), ("C", sx - 4, top - 36, ex + 4, top - 36, ex, top - 2)]
+                else:
+                    bot = a["box"][3]
+                    self.route[n] = [("M", sx, bot), ("C", sx - 4, bot + 36, ex + 4, bot + 36, ex, bot + 2)]
+            elif k == "forward":
+                ca = col_of[t["from"]]
+                x1, y1 = a["box"][2], self.port[(n, "out")]
+                x2, y2 = b["box"][0] - 2, self.port[(n, "in")]
+                cs, ce = self.zone[ca]
+                ym = self.mid_y[n]
+                # How far along the gap a line takes to fan out, and to close in again: further the further it travels.
+                bend = min((ce - cs) * 0.35, max(36.0, 0.45 * max(abs(ym - y1), abs(ym - y2))))
+                r: list[tuple] = [("M", x1, y1)]
+                if cs - x1 > 0.5:
+                    r.append(("H", cs))
+                end = min(ce, x2 - 16)  # level for its last stretch, clear of a start dot beside the box
+                r.append(("C", cs + bend / 2, y1, cs + bend / 2, ym, cs + bend, ym))
+                r.append(("H", end - bend))
+                r.append(("C", end - bend / 2, ym, end - bend / 2, y2, end, y2))
+                if x2 - end > 0.5:
+                    r.append(("H", x2))
+                self.route[n] = r
+            elif k == "gutter":
+                y1, y2 = self.port[(n, "out")], self.port[(n, "in")]
+                gx = self.track_out[n]
+                self.route[n] = [("M", a["box"][2], y1), ("H", gx), ("V", y2), ("H", b["box"][2] + 2)]
+            else:
+                y1, y2 = self.port[(n, "out")], self.port[(n, "in")]
+                ly = lane_top + lane_gap * lane_rank[n]
+                self.route[n] = [("M", a["box"][2], y1), ("H", self.track_out[n]), ("V", ly), ("H", self.track_in[n]),
+                                 ("V", y2), ("H", b["box"][0] - 2)]
+        self.pts = {n: geom.path_points(self.d(n)) for n, _ in drawn}
+
+        # Fixed things: boxes, start dots, lines. Then the words, then the numbers, each in the first clear place.
+        self.rects: list[tuple[geom.Box, tuple]] = [(nd["box"], ("s", s)) for s, nd in self.node.items()]
+        for s in self.start:
+            nd = self.node[s]
+            cx = nd["box"][0] - 10
+            self.rects.append(((cx - 4.5, nd["cy"] - 4.5, cx + 4.5, nd["cy"] + 4.5), ("start", s)))
+        # Each path's number and words are placed together, the most hemmed-in paths first: a way back into the
+        # same stage, then moves inside a column, then ways round, then the rest.
+        self.badge: dict[int, tuple[float, float, float]] = {}
+        self.block: dict[int, dict[str, Any]] = {}
+        order = {"self": 0, "gutter": 1, "lane": 2, "forward": 3}
+        for n, _ in sorted(drawn, key=lambda x: (order[self.kind[x[0]]], x[0])):
+            self._place(n, self.lines[n])
+
+    def d(self, n: int, dx: float = 0.0, dy: float = 0.0) -> str:
+        out = []
+        for c in self.route[n]:
+            if c[0] in "ML":
+                out.append(f"{c[0]}{c[1] + dx:.1f} {c[2] + dy:.1f}")
+            elif c[0] == "H":
+                out.append(f"H{c[1] + dx:.1f}")
+            elif c[0] == "V":
+                out.append(f"V{c[1] + dy:.1f}")
+            else:
+                out.append("C" + " ".join(f"{v + (dx if i % 2 == 0 else dy):.1f}" for i, v in enumerate(c[1:])))
+        return " ".join(out)
+
+    def _ends(self, n: int) -> set[tuple]:
+        t = dict(self.drawn)[n]
+        return {("s", t["from"]), ("s", t["to"])}
+
+    def _clear(self, box: geom.Box, n: int, own_line: bool) -> bool:
+        if any(geom.box_gap(box, r) < CLEAR for r, _ in self.rects):
+            return False
+        for k, pts in self.pts.items():
+            if k == n and not own_line:
+                continue
+            if geom.line_hits(pts, geom.grow(box, CLEAR)):
+                return False
+        return True
+
+    def _badge_spots(self, n: int):
+        label = str(n)
+        bw = 18.0 if len(label) <= 2 else geom.text_w(label, NUM_FS, True) + 10
+        pts = self.pts[n]
+        total = geom.length(pts)
+        for f in _shares():
+            (x, y), _ = geom.at(pts, f)
+            if total * min(f, 1 - f) < 16:  # keep the number off the line's two ends
+                continue
+            yield (x, y, bw), (x - bw / 2, y - 9, x + bw / 2, y + 9)
+
+    def _place(self, n: int, lines: list[tuple[str, int, str]]) -> None:
+        """The first clear place for the number on its line that also leaves clear room for its words beside it."""
+        first = None
+        for spot, box in self._badge_spots(n):
+            first = first or (spot, box)
+            if not self._clear(box, n, own_line=False):
+                continue
+            self.rects.append((box, ("e", n)))
+            if not lines:
+                self.badge[n] = spot
+                return
+            blk = self._place_block(n, lines)
+            if blk is not None:
+                self.badge[n], self.block[n] = spot, blk
+                return
+            self.rects.pop()
+        if first is None:  # a line too short to carry a number away from its ends: its middle
+            (x, y), _ = geom.at(self.pts[n], 0.5)
+            first = ((x, y, 18.0), (x - 9, y - 9, x + 9, y + 9))
+        self.failed.append(f"path {n}'s number" + (" and words" if lines else ""))
+        self.badge[n] = first[0]
+        self.rects.append((first[1], ("e", n)))
+
+    def _place_block(self, n: int, lines: list[tuple[str, int, str]]) -> dict[str, Any] | None:
+        w = max(geom.text_w(s, fs, c == "fl") for s, fs, c in lines)
+        h = len(lines) * LABEL_LH
+        pts = self.pts[n]
+        for g in (5.0, 14.0):  # beside the line; failing that, far enough off it to clear its own number
+            for f in _shares(0.04, 0.96, 0.03):
+                (x, y), (ux, uy) = geom.at(pts, f)
+                if abs(ux) >= abs(uy):  # a level stretch: above or below, centred or to one side
+                    cands = [(x - w / 2, y - g - h, "middle"), (x - w / 2, y + g, "middle"), (x - w + 6, y - g - h, "end"),
+                             (x - 6, y - g - h, "start"), (x - w + 6, y + g, "end"), (x - 6, y + g, "start")]
+                else:  # an upright stretch: to the right or the left
+                    cands = [(x + g, y - h / 2, "start"), (x - g - w, y - h / 2, "end"), (x + g, y - h, "start"), (x + g, y, "start"),
+                             (x - g - w, y - h, "end"), (x - g - w, y, "end")]
+                # and, for a slanting stretch, off one corner, so the block clears the line on its way past
+                cands += [(x + g, y - g - h, "start"), (x - g - w, y + g, "end"), (x + g, y + g, "start"), (x - g - w, y - g - h, "end")]
+                for x0, y0, anchor in cands:  # the words line up on the side nearest their line
+                    box = (x0, y0, x0 + w, y0 + h)
+                    if not self._clear(box, n, own_line=True):
+                        continue
+                    if geom.line_box(pts, box) > NEAR:
+                        continue
+                    self.rects.append((box, ("e", n)))
+                    return {"box": box, "lines": lines, "anchor": anchor}
+        return None
+
+
+def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = None, sid: str | None = None,
+               on_path: set[str] | None = None) -> str | None:
+    """Draw a machine. Every path gets a number that matches the plain list under the drawing; ends are spread along
+    a box so arrows do not pile up; a path that cannot run between neighbouring columns (a way back, a jump over a
+    column, or a move inside one column) goes round through tracks of its own, never behind a box. Words wrap and are
+    never cut short, and sit in clear space beside their own line."""
+    d = ctx.style["diagram"]
+    states = m["states"]
+    if not states:
+        return None
+    if len(states) > d["max_states"]:
+        warn(f"{m['id']}: {len(states)} states is too many to draw; the report shows its transition list instead")
+        return None
+    if too_busy(m, ctx):
+        warn(f"{m['id']}: {len(m['transitions'])} paths is too many to draw readably; the report shows its path list instead")
+        return None
+    rank, start = _ranks(m)
     # A focused drawing keeps the whole machine's path numbers, so "path 4" means the same everywhere.
     numbered = [(numbers[t["id"]], t) for t in m["transitions"]] if numbers else list(enumerate(m["transitions"], 1))
-    drawn = [(n, t) for n, t in numbered if t["from"] != "*" and t["from"] in pos and t["to"] in pos]
+    ids = {s["id"] for s in states}
+    drawn = [(n, t) for n, t in numbered if t["from"] != "*" and t["from"] in ids and t["to"] in ids]
+    label_edges = len(m["transitions"]) <= d["label_edges_up_to"]
+    plan = None
+    for spread in range(SPREADS):
+        plan = _Plan(m, ctx, drawn, rank, start, label_edges, spread)
+        if not plan.failed:
+            break
+    if plan.failed:
+        warn(f"{m['id']}: could not find clear space for {', '.join(plan.failed)}; the numbered list below the drawing says it in words")
+    return _draw(m, ctx, plan, numbered, sid, on_path)
 
-    def kind_of(t):
-        a, b = rank[t["from"]], rank[t["to"]]
-        if t["from"] == t["to"]:
-            return "self"
-        return "forward" if b == a + 1 else "lane"
 
-    lanes = sum(1 for _, t in drawn if kind_of(t) == "lane")
-    side_loops = sum(1 for _, t in drawn if kind_of(t) == "lane" and rank[t["from"]] == rank[t["to"]])
-    lane_base = nodes_bottom + 22
-    total_w = int(x - gap + 60 + 8 * side_loops + ((gap / 2 + 20) if lanes - side_loops else 0))  # room for a way-back line leaving the last column
-    total_h = int(lane_base + 10 * lanes + 24)
-    out_n, in_n = defaultdict(int), defaultdict(int)  # ports along a node's edge, so arrows leave and arrive apart
-    out_i, in_i = defaultdict(int), defaultdict(int)
-    for _, t in drawn:
-        if kind_of(t) == "forward":
-            out_n[t["from"]] += 1
-            in_n[t["to"]] += 1
+def _draw(m: dict[str, Any], ctx: Ctx, plan: _Plan, numbered: list[tuple[int, dict[str, Any]]], sid: str | None,
+          on_path: set[str] | None) -> str:
+    states = m["states"]
+    # The whole drawing, moved so it starts a little in from the top left.
+    xs, ys = [], []
+    for box, _ in plan.rects:
+        xs += [box[0], box[2]]
+        ys += [box[1], box[3]]
+    for pts in plan.pts.values():
+        xs += [p[0] for p in pts]
+        ys += [p[1] for p in pts]
+    dx, dy = 12 - min(xs), 12 - min(ys)
+    total_w, total_h = int(max(xs) + dx + 12 + 0.999), int(max(ys) + dy + 12 + 0.999)
 
     sid = sid or ctx.anchor(m["id"])
-    flagged = [f"{plain.state_name(x[1])} ({sev})" for x, sev in ctx.state_flags.items() if x[0] == m["id"] and x[1] in ids] + \
+    ids = {s["id"] for s in states}
+    flagged = [f"{plain.stage_words(m, x[1])} ({sev})" for x, sev in ctx.state_flags.items() if x[0] == m["id"] and x[1] in ids] + \
               [f"path {n} ({ctx.edge_flags[(m['id'], t['id'])]})" for n, t in numbered if (m["id"], t["id"]) in ctx.edge_flags]
     desc = (f'{len(states)} stages and {len(m["transitions"])} paths between them, drawn left to right from the start. '
             + (("Open problems at: " + ", ".join(flagged) + ". ") if flagged else "No open problems on it. ")
@@ -245,25 +614,12 @@ def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = Non
     parts = [f'<svg class="sm" viewBox="0 0 {total_w} {total_h}" width="{total_w}" height="{total_h}" role="img" '
              f'aria-labelledby="{sid}-t {sid}-d"><title id="{sid}-t">Picture of {esc(plain.machine_title(m))}: its stages and the paths between them</title>'
              f'<desc id="{sid}-d">{esc(desc)}</desc>'
-             f'<defs><marker id="ah-{sid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
+             f'<defs><marker id="ah-{sid}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" '
+             'markerUnits="userSpaceOnUse" orient="auto-start-reverse">'
              '<path d="M1 1L9 5L1 9" fill="none" stroke="context-stroke" stroke-width="1.5"/></marker></defs>']
     edges = ctx.style["edges"]
-    lane_i = loop_i = 0
-    late: list[str] = []  # labels are drawn after the boxes so no box can cover one
-    placed: list[tuple[float, float]] = []
-
-    def place(cands: list[tuple[float, float]]) -> tuple[float, float]:
-        """The first spot on the path that is clear of every number already placed."""
-        x0, y0 = cands[0]
-        for c in cands + [(x0 + dx, y0 + dy) for dx in (20, -20, 40, -40) for dy in (0, 20, -20)]:
-            if all((c[0] - q[0]) ** 2 + (c[1] - q[1]) ** 2 >= 19 ** 2 for q in placed):
-                placed.append(c)
-                return c
-        placed.append(cands[0])
-        return cands[0]
-    for n, t in drawn:
-        ax, ay, aw = pos[t["from"]]
-        bx, by, bw = pos[t["to"]]
+    sts = states_of(m)
+    for n, t in plan.drawn:
         sev = ctx.edge_flags.get((m["id"], t["id"]))
         colour = ctx.sev_colour(sev) if sev else (edges["entry"] if t.get("entry") else edges["default"])
         dash = f' stroke-dasharray="{edges["inferred_dash"]}"' if t.get("sources") == ["inferred"] else ""
@@ -272,73 +628,69 @@ def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = Non
             width += 1.2
         elif on_path is not None:
             dash += ' opacity="0.45"'  # a neighbouring path, drawn for context only
-        kind = kind_of(t)
-        if kind == "self":
-            path = f"M{ax + aw - 14:.0f} {ay:.0f} C{ax + aw + 10:.0f} {ay - 26:.0f} {ax + aw + 26:.0f} {ay + 6:.0f} {ax + aw:.0f} {ay + h / 2:.0f}"
-            bxy = place([(ax + aw + 16, ay - 12 - 20 * k) for k in range(8)])
-        elif kind == "forward":
-            k, kn = out_i[t["from"]], out_n[t["from"]]
-            out_i[t["from"]] += 1
-            j, jn = in_i[t["to"]], in_n[t["to"]]
-            in_i[t["to"]] += 1
-            y1 = ay + h * (k + 1) / (kn + 1)
-            y2 = by + h * (j + 1) / (jn + 1)
-            x1, x2 = ax + aw, bx - 2
-            mx = (x1 + x2) / 2
-            path = f"M{x1:.0f} {y1:.0f} C{mx:.0f} {y1:.0f} {mx:.0f} {y2:.0f} {x2:.0f} {y2:.0f}"
-            bxy = place([_bez((x1, y1), (mx, y1), (mx, y2), (x2, y2), 0.84 - 0.06 * k) for k in range(12)])
-            room = int((x2 - x1 - 8) / 5.6)  # a label must fit in the gap between the two columns
-            if label_edges and room >= 8:
-                lx, ly = _bez((x1, y1), (mx, y1), (mx, y2), (x2, y2), 0.5)
-                late.append(f'<text x="{lx:.0f}" y="{ly - 7:.0f}" class="el" text-anchor="middle">{esc(plain.edge_short(t, m, min(24, room)))}</text>')
-        elif rank[t["from"]] == rank[t["to"]]:  # a move inside one column: out of the right side, round the gutter, back in
-            gx = col_x[rank[t["from"]]][1] + 18 + 8 * loop_i
-            loop_i += 1
-            y1, y2 = ay + h / 2, by + h / 2
-            x1, x2 = ax + aw, bx + bw
-            path = f"M{x1:.0f} {y1:.0f} H{gx:.0f} V{y2:.0f} H{x2 + 2:.0f}"
-            bxy = place([(gx, y1 + (y2 - y1) * f) for f in (0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6)])
-        else:  # a way back, or a jump over a column: down to a lane under everything, along, and up
-            lane_y = lane_base + 10 * lane_i
-            lane_i += 1
-            y1, y2 = ay + h / 2, by + h / 2
-            x1, x2 = ax + aw, bx - 2
-            g1 = col_x[rank[t["from"]]][1] + gap / 2 - 14 + 10 * (lane_i % 4)
-            g2 = max(8 + 6 * (lane_i % 4), col_x[rank[t["to"]]][0] - gap / 2 + 14 - 10 * (lane_i % 4))
-            path = f"M{x1:.0f} {y1:.0f} H{g1:.0f} V{lane_y:.0f} H{g2:.0f} V{y2:.0f} H{x2:.0f}"
-            bxy = place([(g1, y) for y in [min(lane_y - 12, y1 + 16 + 20 * k) for k in range(12)]])
-        tip = f"{n}. {plain.edge_sentence(t, m, states_of(m)).replace('**', '')}" + (f" ({t['guard']})" if t.get("guard") else "")
-        parts.append(f'<g class="edge" data-n="{n}"><title>{esc(tip)}</title><path d="{path}" fill="none" stroke="{colour}" stroke-linejoin="round" '
+        tip = f"{n}. {plain.edge_sentence(t, m, sts).replace('**', '')}" + (f" ({t['guard']})" if t.get("guard") else "")
+        parts.append(f'<g class="edge" data-n="{n}" data-f="{esc(t["from"])}" data-t="{esc(t["to"])}"><title>{esc(tip)}</title>'
+                     f'<path d="{plan.d(n, dx, dy)}" fill="none" stroke="{colour}" stroke-linejoin="round" '
                      f'stroke-width="{width}"{dash} marker-end="url(#ah-{sid})"/>')
-        bx0, by0 = bxy
-        parts.append(f'<circle cx="{bx0:.0f}" cy="{by0:.0f}" r="9" fill="{DIAGRAM_BG}" stroke="{colour}" stroke-width="{2 if sev else 1.2}"/>'
-                     f'<text x="{bx0:.0f}" y="{by0 + 3.5:.0f}" class="en" text-anchor="middle">{n}</text>')
-        if sev:  # a shape and a word as well as the colour
-            parts.append(f'<text x="{bx0:.0f}" y="{by0 - 13:.0f}" class="fl" text-anchor="middle" fill="{colour}">▲ {esc(sev)}</text>')
-        parts.append("</g>")
+        bx, by, bw = plan.badge[n]
+        bx, by = bx + dx, by + dy
+        sw = 2 if sev else 1.2
+        if bw <= 18:
+            parts.append(f'<circle cx="{bx:.1f}" cy="{by:.1f}" r="9" fill="{DIAGRAM_BG}" stroke="{colour}" stroke-width="{sw}"/>')
+        else:
+            parts.append(f'<rect class="badge" x="{bx - bw / 2:.1f}" y="{by - 9:.1f}" width="{bw:.1f}" height="18" rx="9" '
+                         f'fill="{DIAGRAM_BG}" stroke="{colour}" stroke-width="{sw}"/>')
+        parts.append(f'<text x="{bx:.1f}" y="{by + 3.5:.1f}" class="en" font-size="{NUM_FS}" text-anchor="middle">{n}</text></g>')
     kinds = ctx.style["state_kinds"]
-    initial = set(start)
     for s in states:
-        x0, y0, w = pos[s["id"]]
+        nd = plan.node[s["id"]]
+        x0, y0, w, h = nd["x"] + dx, nd["y"] + dy, nd["w"], nd["h"]
         k = kinds.get(s["kind"], kinds["normal"])
-        sev = ctx.state_flags.get((m["id"], s["id"]))
+        sev = nd["sev"]
+        soft = not sev or sev in SOFT_SEVERITIES
+        # A low or info problem stays quiet: the stage keeps its pale fill and dark words, and the severity grey shows
+        # in its outline and an outer ring. A medium or worse problem fills the box with its colour, words in white. Either
+        # way the outline takes the severity colour, so it can never say a different severity (or "done"); the kind still
+        # shows in a dashed or double outline.
+        fill = k["fill"] if soft else ctx.sev_colour(sev)
+        words = k["text"] if soft else "#FFFFFF"
         stroke = ctx.sev_colour(sev) if sev else k["stroke"]
         sw = max(2.5, k.get("stroke_width", 2)) if sev else k.get("stroke_width", 2)
         outline = k.get("outline", "solid")  # the kind shows in the outline as well as the fill: never colour alone
         dash = ' stroke-dasharray="6 4"' if outline == "dashed" else ""
         tip = f"{plain.state_name(s)}: {plain.STATE_KIND_PLAIN.get(s['kind'], s['kind'])}" + (f" · name in the code: {s['id']}" if s["id"] != plain.state_name(s) else "") \
             + (f" · trust {s['trust']}" if s.get("trust") else "") + (f" · requires {s['requires']}" if s.get("requires") else "") + (f" · open problem: {sev}" if sev else "")
-        parts.append(f'<g class="node" data-state="{esc(s["id"])}"><title>{esc(tip)}</title>'
-                     f'<rect x="{x0:.0f}" y="{y0:.0f}" width="{w}" height="{h}" rx="6" fill="{k["fill"]}" stroke="{stroke}" stroke-width="{sw}"{dash}/>'
-                     + (f'<rect x="{x0 + 4:.0f}" y="{y0 + 4:.0f}" width="{w - 8}" height="{h - 8}" rx="3" fill="none" stroke="{stroke}" stroke-width="1.5"/>'
-                        if outline == "double" else "") +
-                     f'<text x="{x0 + w / 2:.0f}" y="{y0 + h / 2 + 4:.0f}" text-anchor="middle" fill="{k["text"]}" class="nl">{esc(labels[s["id"]])}</text>')
-        if sev:
-            parts.append(f'<text x="{x0 + w:.0f}" y="{y0 - 4:.0f}" class="fl" text-anchor="end" fill="{ctx.sev_colour(sev)}">▲ {esc(sev)}</text>')
-        if s["id"] in initial:
-            parts.append(f'<circle cx="{x0 - 10:.0f}" cy="{y0 + h / 2:.0f}" r="4.5" fill="{kinds["initial"]["stroke"]}"/>')
+        parts.append(f'<g class="node{" sev-" + esc(sev) if sev else ""}" data-state="{esc(s["id"])}"><title>{esc(tip)}</title>'
+                     f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{w:.1f}" height="{h}" rx="6" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{dash}/>')
+        if outline == "double":
+            inner = "#FFFFFF" if not soft else stroke
+            parts.append(f'<rect x="{x0 + 4:.1f}" y="{y0 + 4:.1f}" width="{w - 8:.1f}" height="{h - 8}" rx="3" fill="none" stroke="{inner}" stroke-width="1.5"/>')
+        if sev:  # a problem: an outer ring as well as the colour, and its word inside the box
+            parts.append(f'<rect class="sev-ring" x="{x0 - RING:.1f}" y="{y0 - RING:.1f}" width="{w + 2 * RING:.1f}" height="{h + 2 * RING}" rx="8" '
+                         f'fill="none" stroke="{ctx.sev_colour(sev)}" stroke-width="1.5"/>')
+        cy = y0 + h / 2
+        top = cy - len(nd["lines"]) * NODE_LH / 2
+        for i, (ln, fs) in enumerate(nd["lines"]):
+            cls = "fl" if fs == FLAG_FS and ln.startswith("▲") else "nl"
+            parts.append(f'<text x="{x0 + w / 2:.1f}" y="{top + NODE_LH * i + NODE_LH * 0.72:.1f}" text-anchor="middle" '
+                         f'font-size="{fs}" fill="{words}" class="{cls}">{esc(ln)}</text>')
         parts.append("</g>")
-    parts.extend(late)
+        if s["id"] in plan.start:
+            parts.append(f'<g class="start" data-state="{esc(s["id"])}"><circle cx="{nd["box"][0] - 10 + dx:.1f}" cy="{nd["cy"] + dy:.1f}" r="4.5" '
+                         f'fill="{kinds["initial"]["stroke"]}"/></g>')
+    for n, t in plan.drawn:  # words last, so no box can cover them
+        blk = plan.block.get(n)
+        if not blk:
+            continue
+        sev = ctx.edge_flags.get((m["id"], t["id"]))
+        b, anchor = blk["box"], blk["anchor"]
+        tx = {"start": b[0], "middle": (b[0] + b[2]) / 2, "end": b[2]}[anchor] + dx
+        y0 = b[1] + dy
+        parts.append(f'<g class="elab" data-n="{n}">')
+        for i, (ln, fs, cls) in enumerate(blk["lines"]):
+            fill = f' fill="{ctx.sev_colour(sev)}"' if cls == "fl" else ""
+            parts.append(f'<text x="{tx:.1f}" y="{y0 + LABEL_LH * i + 10:.1f}" class="{cls}" font-size="{fs}" text-anchor="{anchor}"{fill}>{esc(ln)}</text>')
+        parts.append("</g>")
     parts.append("</svg>")
     return "".join(parts)
 
@@ -1345,10 +1697,13 @@ def full(ctx: Ctx, paths: dict[str, Path]) -> str:
               'An arrow that goes round below or beside the boxes is a way back, a jump over a column, or a move inside one column: it never runs behind a box.</li>'
               f'<li><span style="color:{style["edges"]["entry"]}"><strong>Purple arrow</strong></span> = a path that something outside the code starts (an entry point). '
               '<strong>Dashed arrow</strong> = guessed, not seen in the code. “Any stage” in a list means the path can happen from wherever it is.</li>'
-              '<li><strong>A thick coloured outline, a coloured arrow and a ▲ with a severity word</strong> mark an open problem in the same place; colour is never the only cue. '
+              '<li><strong>An open problem</strong> is marked by a ▲ with its severity word, an outer ring round the stage, and a coloured arrow; colour is never the only cue. '
+              'A <strong>medium, high or critical</strong> problem fills its stage in the severity colour, with white words. '
+              'A <strong>low or info</strong> problem stays quiet: the stage keeps its pale fill, with a grey outline and a grey outer ring. '
               'There are no lines without an arrowhead: every line is a path, apart from the dotted lines to the dark boxes described below.</li>'
               '<li><strong>In the live drawing</strong> (when scripts run), stages are <strong>filled circles</strong> with their names inside. '
-              'A circle with a <strong>second ring</strong> is an end: no path leaves it. A problem colours the circle and adds an outer ring. '
+              'A circle with a <strong>second ring</strong> is an end: no path leaves it. A medium, high or critical problem fills the circle in its colour and adds an outer ring; '
+              'a low or info one leaves it pale, with a grey outline and outer ring. '
               'Each path is its own line with <strong>its words written along it</strong>; “Numbers only” shows just the numbers. '
               '<strong>Dark boxes</strong> are parts whose inside is not drawn there, named above the box: an <em>outside system</em>, '
               'a <em>sub-process</em> (press it to go to its own drawing), or code that was <em>not read</em>. '
@@ -1458,7 +1813,7 @@ ol.paths{margin:4px 0 8px;padding-left:34px}ol.paths li{margin:4px 0}.cat{margin
 .warnline{color:var(--warn)}.legend{font-size:13px}.sw{border:1px solid;border-radius:4px;padding:0 6px;margin-right:4px}
 .machine{border-top:1px solid var(--rule);padding-top:6px;margin-top:14px}.machine h4{margin:6px 0}.layerhead{border-left:5px solid;padding-left:8px}
 .diagram{overflow-x:auto;padding:6px}svg.sm{max-width:none;font-family:FONT}.nl{font-size:12px}
-.el{font-size:11px;fill:DIAGRAMTEXT;text-anchor:start;paint-order:stroke;stroke:DIAGRAMBG;stroke-width:3px}.en{font-size:10px;font-weight:700;fill:DIAGRAMTEXT}.fl{font-size:10px;font-weight:700}
+.el{font-size:11px;fill:DIAGRAMTEXT}.en{font-size:10px;font-weight:700;fill:DIAGRAMTEXT}.fl{font-size:10px;font-weight:700}
 .star{font-size:13px}table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}
 th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertical-align:top}
 .opps{margin-top:34px;border:2px dashed OPPACCENT;border-radius:12px;padding:4px 18px 12px}
