@@ -17,6 +17,7 @@ from typing import Any
 
 from . import delta, plain
 from .checks import statuses
+from .model import event_key
 from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn, write_text
 
 SEVERITIES = SEVERITY_ORDER
@@ -52,13 +53,32 @@ def slug(text: str) -> str:
     return "m-" + re.sub(r"[^A-Za-z0-9_]+", "-", text).strip("-").lower()
 
 
+XML_BAD = re.compile("[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]")
+
+
+def xml_clean(text: str) -> str:
+    """Drop the control characters an SVG picture cannot hold, so a saved drawing always opens."""
+    return XML_BAD.sub("", text)
+
+
+READ_STATUSES = ("new", "changed", "unchanged")
+
+
 class Ctx:
-    def __init__(self, model: dict[str, Any], style: dict[str, Any], link_template: str):
+    def __init__(self, model: dict[str, Any], style: dict[str, Any], link_template: str,
+                 inventory: list[dict[str, Any]] | None = None):
         self.model = model
+        # The inventory's files, when the run has one: which were read, and why the others were not.
+        self.inventory = inventory or []
+        self.unread = {f["path"]: str(f.get("reason") or f.get("status") or "not read")
+                       for f in self.inventory if f.get("path") and f.get("status") not in READ_STATUSES}
+        self.dotted = {re.sub(r"\.[^./]+$", "", f["path"]).replace("/", "."): f["path"] for f in self.inventory if f.get("path")}
         self.style = style
         self.repo = Path(model["repo"])
         self.link_template = link_template
         self.walks: dict[str, list[dict[str, Any]]] = {}
+        self.host_ids: set[str] = set()
+        self._anchors: dict[str, str] | None = None
         self.by_machine: dict[str, list[dict]] = defaultdict(list)
         self.state_flags: dict[tuple[str, str], str] = {}
         self.edge_flags: dict[tuple[str, str], str] = {}
@@ -77,6 +97,33 @@ class Ctx:
                     self.state_flags[key] = f["severity"]
                 if key not in self.edge_flags or sev_rank(f["severity"]) < sev_rank(self.edge_flags[key]):
                     self.edge_flags[key] = f["severity"]
+
+    def anchor(self, mid: str) -> str:
+        """The page id of a machine's section. Machine ids that slug alike (Auth.Login, auth-login) get their own, in the
+        model's order, so a sub-process box or a link always reaches the right drawing."""
+        if self._anchors is None:
+            self._anchors = {}
+            taken: set[str] = set()
+            for m in self.model.get("machines", []):
+                if m["id"] in self._anchors:
+                    continue
+                base = a = slug(m["id"])
+                n = 1
+                while a in taken:
+                    n += 1
+                    a = f"{base}-{n}"
+                taken.add(a)
+                self._anchors[m["id"]] = a
+        return self._anchors.get(mid) or slug(mid)
+
+    def host_id(self, base: str) -> str:
+        """A page id for a drawing, never the same twice (machine ids that slug alike still get their own)."""
+        hid, n = base, 1
+        while hid in self.host_ids:
+            n += 1
+            hid = f"{base}-{n}"
+        self.host_ids.add(hid)
+        return hid
 
     def url(self, ev: dict[str, Any]) -> str:
         abs_path = (self.repo / ev["file"]).as_posix()
@@ -188,7 +235,7 @@ def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = Non
             out_n[t["from"]] += 1
             in_n[t["to"]] += 1
 
-    sid = sid or slug(m["id"])
+    sid = sid or ctx.anchor(m["id"])
     flagged = [f"{plain.state_name(x[1])} ({sev})" for x, sev in ctx.state_flags.items() if x[0] == m["id"] and x[1] in ids] + \
               [f"path {n} ({ctx.edge_flags[(m['id'], t['id'])]})" for n, t in numbered if (m["id"], t["id"]) in ctx.edge_flags]
     desc = (f'{len(states)} stages and {len(m["transitions"])} paths between them, drawn left to right from the start. '
@@ -407,7 +454,7 @@ def interaction_data(ctx: Ctx) -> str:
     """What the page script needs to explain things on click and to walk a path: all computed here, in plain words,
     so the wording is tested and the script only displays it. JSON inside a script tag the browser never runs."""
     machines: dict[str, Any] = {}
-    slug_of = {m["id"]: slug(m["id"]) for m in ctx.model["machines"]}
+    slug_of = {m["id"]: ctx.anchor(m["id"]) for m in ctx.model["machines"]}
     for m in ctx.model["machines"]:
         if not m["states"]:
             continue
@@ -473,14 +520,14 @@ def focus_parts(f: dict[str, Any], ctx: Ctx) -> list[tuple[dict[str, Any], set[s
         if not m:
             continue
         on_path = {m["transitions"][st["n"] - 1]["id"] for st in steps if st.get("n")}
+        ids = {s["id"] for s in m["states"]}
         core = {st["state"] for st in steps if st.get("state")}
         for t in m["transitions"]:
             if t["id"] in on_path:
                 core.update({t["from"], t["to"]})
         subj = f.get("subject", "")
-        ids = {s["id"] for s in m["states"]}
         core.update(x for x in re.split(r"[|,:#@]", subj) if x in ids)
-        core.discard("*")
+        core &= ids  # a stage the machine does not declare cannot be drawn
         if not core:
             continue
         keep = set(core)
@@ -499,17 +546,164 @@ VIEWER_JS = (Path(__file__).with_name("viewer.js")).read_text(encoding="utf-8")
 VIEWER_CSS = (Path(__file__).with_name("viewer.css")).read_text(encoding="utf-8")
 
 
+CHANNEL_WORDS = {"http": "Web clients (HTTP)", "queue": "Message queue", "cli": "Person at the command line",
+                 "ui": "Person using the screen", "cron": "Timer", "external": "Something outside the code", "db": "Database",
+                 "handoff": "Hand-off", "signal": "Signal", "call": "Caller"}
+OUT_CHANNELS = {"external", "http", "queue", "cli", "ui", "db"}  # a message on these with no receiver leaves the system
+# A message on these with no sender in the code read came from beyond the system's edge. A call or signal with no
+# sender is not drawn: it is more likely code inside that was missed or a dead path, which the findings report.
+EDGE_CHANNELS = {"http", "queue"}
+
+
+def _some(names: list[str]) -> str:
+    names = list(dict.fromkeys(n for n in names if n))
+    return ", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _plain_line(text: str) -> str:
+    """One plain sentence: no code marks, only the first sentence."""
+    text = re.sub(r"[`*]", "", text or "").strip()
+    return re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+
+
+def _callee(event: str, ctx: Ctx) -> tuple[str, str] | None:
+    """Where a call with no receiver in the model goes: code that was not read, code not in the repo, or (None) a
+    file that was read, which makes it a helper with no states of its own."""
+    if not ctx.inventory or "." not in event:
+        return None
+    mod = event.rsplit(".", 1)[0]
+    hits = [p for d, p in ctx.dotted.items()
+            if d == mod or d.endswith("." + mod) or d == mod + ".__init__" or d.endswith("." + mod + ".__init__")]
+    if not hits:
+        return ("absent", mod)
+    unread = [p for p in hits if p in ctx.unread]
+    return ("unread", unread[0]) if len(unread) == len(hits) else None
+
+
+def black_boxes(m: dict[str, Any], ctx: Ctx, nums: dict[str, int]) -> list[dict[str, Any]]:
+    """The parts a machine's paths touch whose inside is not drawn here: outside systems that start a path or take
+    what one sends, sub-processes a stage is expanded by (drawn elsewhere), and code the review did not read.
+    Each is tied to the numbers of the paths it touches, or for a sub-process to its stage."""
+    if m.get("generated") or m["id"] == "architecture:system":  # the system view draws the outside as a stage already
+        return []
+    model = ctx.model
+    events = model.get("events", {})
+    context = {e: c for c in (model.get("mission") or {}).get("context", []) for e in c.get("events", [])}
+    sts = states_of(m)
+    acc: dict[tuple, dict[str, Any]] = {}
+
+    def note(key: tuple, kind: str, name: str, way: str, n: int, event: str | None, purpose: str | None = None) -> dict[str, Any]:
+        """One box per outside part, whichever way its paths run: what starts a path and what a path sends to it."""
+        b = acc.setdefault(key, {"kind": kind, "name": name, "purpose": purpose, "in": [], "out": [], "sends": [], "gets": []})
+        if n not in b[way]:
+            b[way].append(n)
+        if event and event not in b["sends" if way == "in" else "gets"]:
+            b["sends" if way == "in" else "gets"].append(event)
+        return b
+
+    for t in m["transitions"]:
+        if t["from"] == "*" or t["from"] not in sts or t["id"] not in nums:
+            continue
+        n = nums[t["id"]]
+        ch = t.get("channel") or "internal"
+        key = event_key(ch, t["event"])
+        senders = events.get(key, {}).get("emitters", [])
+        if key in context:
+            c = context[key]
+            note(("ctx", c["id"]), "outside", c["id"], "in", n, t["event"], _plain_line(c.get("text", "")))
+        elif t.get("entry"):
+            way = ch if ch != "internal" else "external"
+            note(("chan", way), "outside", CHANNEL_WORDS.get(way, way), "in", n, t["event"])
+        elif ch in EDGE_CHANNELS and not senders and not t.get("registered"):
+            # Nothing in the code read sends this: it may come from outside, or from code that was not read.
+            note(("chan", ch), "outside", CHANNEL_WORDS.get(ch, ch), "in", n, t["event"])["unknown"] = True
+        for e in t.get("emits", []):
+            ech = e.get("channel", "signal")
+            ekey = event_key(ech, e["event"])
+            if events.get(ekey, {}).get("consumers"):
+                continue
+            if ekey in context:
+                c = context[ekey]
+                note(("ctx", c["id"]), "outside", c["id"], "out", n, e["event"], _plain_line(c.get("text", "")))
+            elif ech == "call":
+                where = _callee(e["event"], ctx)
+                if where and where[0] == "unread":
+                    note(("unread", where[1]), "unread", where[1], "out", n, None, ctx.unread[where[1]])
+                elif where:
+                    note(("absent", where[1]), "unread", where[1], "out", n, None, "its code is not in the repo")
+            elif ech in OUT_CHANNELS:
+                note(("chan", ech), "outside", CHANNEL_WORDS.get(ech, ech), "out", n, e["event"])
+        for ev in t.get("evidence", []):
+            if ev.get("file") in ctx.unread:
+                note(("unread", ev["file"]), "unread", ev["file"], "out", n, None, ctx.unread[ev["file"]])
+    out: list[dict[str, Any]] = []
+    for b in acc.values():
+        if b["purpose"]:
+            purpose = b["purpose"]
+        else:  # what it sends and what it is sent, each said once; an unknown sender is said once too
+            parts = (["sends " + _some(b["sends"])] if b["sends"] else []) + (["receives " + _some(b["gets"])] if b["gets"] else [])
+            purpose = "; ".join(parts)
+            if b.get("unknown"):  # the name still says what kind of thing it is
+                purpose = "sender not found in the code read; " + purpose
+        out.append({"kind": b["kind"], "name": b["name"], "purpose": purpose, "in": sorted(b["in"]), "out": sorted(b["out"])})
+    by_id = {x["id"]: x for x in model.get("machines", [])}
+    subs: dict[str, dict[str, Any]] = {}  # one box per sub-process, however many stages it expands
+    for link in model.get("links", []):
+        if link.get("type") != "refines" or not link.get("resolved") or not str(link.get("from", "")).startswith(m["id"] + "@"):
+            continue
+        st = link["from"].split("@", 1)[1]
+        tid = re.split(r"[#@]", str(link.get("to", "")), maxsplit=1)[0]
+        target = by_id.get(tid)
+        if st not in sts or not target or st in subs.get(tid, {}).get("states", []):
+            continue
+        if tid not in subs:
+            box = {"kind": "sub", "name": plain.machine_title(target), "purpose": _plain_line(plain.summary_of(target, model)),
+                   "state": st, "states": [], "in": [], "out": []}
+            if target.get("layer") in ctx.style["layers"]:  # its section is on the page: the box leads there
+                box["href"] = "#" + ctx.anchor(tid)
+            subs[tid] = box
+            out.append(box)
+        box = subs[tid]
+        box["states"].append(st)
+        box["in"] = sorted(set(box["in"]) | {nums[t["id"]] for t in m["transitions"] if t["to"] == st and t["id"] in nums})
+        box["out"] = sorted(set(box["out"]) | {nums[t["id"]] for t in m["transitions"] if t["from"] == st and t["id"] in nums})
+    # Two sub-processes with the same title are told apart by their module, so no two boxes read alike.
+    titles = Counter(b["name"] for b in out)
+    for tid, box in subs.items():
+        if titles[box["name"]] > 1:
+            mod = tid.split(":", 1)[0]
+            box["name"] = f'{mod.rsplit(".", 1)[-1]}: {box["name"]}'
+    if len({b["name"] for b in subs.values()}) < len(subs):
+        for tid, box in subs.items():
+            box["name"] = f'{tid.split(":", 1)[0]}: {box["name"].split(": ", 1)[-1]}'
+    c = xml_clean
+    for i, b in enumerate(out, 1):
+        b["id"] = f"b{i}"
+        b["name"], b["purpose"] = c(b["name"]), c(b["purpose"])
+        if "state" in b:
+            b["state"] = c(b["state"])
+            b["states"] = [c(x) for x in b["states"]]
+    return out
+
+
 def viewer_data(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = None, path: list[int] | None = None) -> dict[str, Any]:
     """What the drawing component needs for one machine (or the part of one an issue is about)."""
     nums = numbers or {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
     sts = states_of(m)
     start = [i for i in m.get("initial", []) if i in sts] or [s["id"] for s in m["states"] if s["kind"] == "initial"]
+    c = xml_clean
+    # An end is a stage with no way out in the whole machine, not only in the part drawn here.
+    whole = next((x for x in ctx.model.get("machines", []) if x["id"] == m["id"]), m)
+    leaves = {t["from"] for t in whole["transitions"] if t["to"] != t["from"]}
+    anywhere = any(t["from"] == "*" for t in whole["transitions"])
     return {
-        "title": plain.machine_title(m), "start": start, "path": path,
-        "states": [{"id": s["id"], "name": plain.state_name(s), "kind": s["kind"], "sev": ctx.state_flags.get((m["id"], s["id"]))}
+        "title": c(plain.machine_title(m)), "start": [c(i) for i in start], "path": path,
+        "states": [{"id": c(s["id"]), "name": c(plain.state_name(s)), "kind": s["kind"], "sev": ctx.state_flags.get((m["id"], s["id"])),
+                    "end": s["kind"] == "terminal" or (not anywhere and s["id"] not in leaves)}
                    for s in m["states"]],
-        "edges": [{"n": nums[t["id"]], "f": t["from"], "t": t["to"], "label": plain.edge_short(t, m, 999),
-                   "sentence": plain.edge_sentence(t, m, sts).replace("**", ""), "sev": ctx.edge_flags.get((m["id"], t["id"])),
+        "boxes": black_boxes(m, ctx, nums),
+        "edges": [{"n": nums[t["id"]], "f": c(t["from"]), "t": c(t["to"]), "label": c(plain.edge_short(t, m, 999)),
+                   "sentence": c(plain.edge_sentence(t, m, sts).replace("**", "")), "sev": ctx.edge_flags.get((m["id"], t["id"])),
                    "inferred": t.get("sources") == ["inferred"]}
                   for t in m["transitions"] if t["from"] != "*"],
     }
@@ -535,14 +729,18 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
         sid = f'{slug(f["id"])}-{i}'
         svg = layout_svg(sub, ctx, numbers=nums, sid=sid, on_path=on_path or None)
         name = esc(plain.machine_title(m))
-        link = f'<a href="#{slug(m["id"])}" class="muted lvl-f">whole machine</a>'
+        link = f'<a href="#{ctx.anchor(m["id"])}" class="muted lvl-f">whole machine</a>'
         fallback = (f'<div class="diagram" tabindex="0" aria-label="Part of {name}, scrolls sideways">{svg}</div>' if svg
                     else '<p class="muted">The steps below say it in words.</p>')
-        data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
         fmid = f'data-fmid="{esc(m["id"])}"'
+        if sub["states"]:
+            data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
+            drawing = viewer_host(data, ctx.host_id("v-" + sid), fallback, fmid)
+        else:  # nothing to draw: keep the plain fallback rather than an empty viewer
+            drawing = f'<div {fmid}>{fallback}</div>'
         blocks.append(f'<figure class="focus"><figcaption>Where it happens in <strong>{name}</strong>: the stages involved, '
                       f'the path to the problem in blue (or in its problem colour), nearby paths in grey. {link}</figcaption>'
-                      f'{viewer_host(data, "v-" + sid, fallback, fmid)}</figure>')
+                      f'{drawing}</figure>')
     return "".join(blocks)
 
 
@@ -555,7 +753,7 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     done = " done" if status in DONE else ""
     ruled = status == "rejected"
     p = plain.plain_finding(f, ctx.model)
-    mlink = f' · <a href="#{slug(f["machine"])}">machine {esc(f["machine"])}</a>' if f.get("machine") else ""
+    mlink = f' · <a href="#{ctx.anchor(f["machine"])}">machine {esc(f["machine"])}</a>' if f.get("machine") else ""
     text = finding_text(f, ctx)
     head = (f'<article class="finding sev-{f["severity"]}{done}{" ruled" if ruled else ""} lvl-w" id="{esc(f["id"])}" '
             f'data-sev="{esc(f["severity"])}" data-group="{status_group(status)}" data-text="{esc((text + " " + f["check"] + " " + (f.get("machine") or "")).lower())}">'
@@ -1001,13 +1199,13 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
     else:
         fallback = ""
     if m["states"] and len(m["transitions"]) <= ctx.style["diagram"].get("viewer_max_edges", 160):
-        drawing = viewer_host(viewer_data(m, ctx), "v-" + slug(m["id"]), fallback, "")
+        drawing = viewer_host(viewer_data(m, ctx), ctx.host_id("v-" + ctx.anchor(m["id"])), fallback, "")
     else:
         drawing = fallback
     internal = f' <span class="pill ghost">{term("internal helper")}</span>' if m.get("kind") == "function" and plain.is_internal(m["id"]) else ""
     text = " ".join([plain.machine_title(m), m["id"], plain.summary_of(m, ctx.model)]).lower()
-    return (f'<section class="machine lvl-f" id="{slug(m["id"])}" data-mid="{esc(m["id"])}" aria-labelledby="{slug(m["id"])}-h" data-text="{esc(text)}">'
-            f'<h4 id="{slug(m["id"])}-h"><span class="pill" style="background:{layer["colour"]}">{esc(layer["label"])}</span> '
+    return (f'<section class="machine lvl-f" id="{ctx.anchor(m["id"])}" data-mid="{esc(m["id"])}" aria-labelledby="{ctx.anchor(m["id"])}-h" data-text="{esc(text)}">'
+            f'<h4 id="{ctx.anchor(m["id"])}-h"><span class="pill" style="background:{layer["colour"]}">{esc(layer["label"])}</span> '
             f'{esc(plain.machine_title(m))}{internal}</h4>'
             f'<p class="msum">{md(plain.summary_of(m, ctx.model))}</p><p class="mstart"><strong>What starts it:</strong> {md(plain.starts_text(m, ctx.model))}</p>'
             f'<p class="muted tech">Name in the code <code>{esc(m["id"])}</code> · {esc(plain.KIND_PLAIN.get(m["kind"], m["kind"]))} · '
@@ -1026,11 +1224,17 @@ def full(ctx: Ctx, paths: dict[str, Path]) -> str:
               '<li><strong>A green dot</strong> to the left of a box marks where it starts.</li>'
               '<li><strong>Arrows are paths</strong>: a move from one stage to another. Each has a <strong>number in a circle</strong>; '
               'the numbered list under the picture says in words, “From this stage, if this is true, it goes to that stage.” '
-              'An arrow that loops round below or beside the boxes is a way back, a jump over a column, or a move inside one column: it never runs behind a box.</li>'
+              'An arrow that goes round below or beside the boxes is a way back, a jump over a column, or a move inside one column: it never runs behind a box.</li>'
               f'<li><span style="color:{style["edges"]["entry"]}"><strong>Purple arrow</strong></span> = a path that something outside the code starts (an entry point). '
               '<strong>Dashed arrow</strong> = guessed, not seen in the code. “Any stage” in a list means the path can happen from wherever it is.</li>'
               '<li><strong>A thick coloured outline, a coloured arrow and a ▲ with a severity word</strong> mark an open problem in the same place; colour is never the only cue. '
-              'There are no lines without an arrowhead: every line is a path.</li>'
+              'There are no lines without an arrowhead: every line is a path, apart from the dotted lines to the dark boxes described below.</li>'
+              '<li><strong>In the live drawing</strong> (when scripts run), stages are <strong>filled circles</strong> with their names inside. '
+              'A circle with a <strong>second ring</strong> is an end: no path leaves it. A problem colours the circle and adds an outer ring. '
+              'Each path is its own line with <strong>its words written along it</strong>; “Numbers only” shows just the numbers. '
+              '<strong>Dark boxes</strong> are parts whose inside is not drawn there, named above the box: an <em>outside system</em>, '
+              'a <em>sub-process</em> (press it to go to its own drawing), or code that was <em>not read</em>. '
+              'Their dotted lines say which paths they touch.</li>'
               '<li>Hover a box or an arrow for a short description.</li></ul></div>')
     out = [f'<section id="full"><h2 class="lvl-f">Machines</h2>{legend}']
     order = list(style["layers"])
@@ -1094,7 +1298,7 @@ a:focus-visible,summary:focus-visible,main:focus-visible,button:focus-visible,in
 #alt-o:focus-visible~nav label[for=alt-o],#alt-w:focus-visible~nav label[for=alt-w],#alt-f:focus-visible~nav label[for=alt-f]{outline:3px solid var(--focus);outline-offset:2px}
 .banner{background:var(--banner-bg);color:var(--banner-fg);padding:6px 16px;font-size:13px}
 header,main{max-width:1200px;margin:0 auto;padding:0 20px}header{max-width:none;padding:0}header .wrap{max-width:1200px;margin:0 auto;padding:0 20px}
-main{display:block;overflow-wrap:anywhere}main:focus{outline:none}
+main{display:block;overflow-wrap:anywhere}header{overflow-wrap:anywhere}main:focus{outline:none}
 h1{font-weight:600;margin:18px 0 4px}h2{margin-top:28px;border-bottom:1px solid var(--line);padding-bottom:4px}
 h3.kind{border-left:6px solid;padding-left:8px}
 .alt{position:absolute;opacity:0}
@@ -1150,18 +1354,29 @@ dfn.term{font-style:normal;border-bottom:1px dotted currentColor}
 ol.issues{list-style:none;padding:0;margin:0}ol.issues>li{margin:0 0 22px}.fnum{color:var(--muted);font-weight:700;margin-right:4px}.walk-in{margin:10px 0;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}.walk-in h5{margin:0 0 6px;font-size:15px}.focus{margin:0 0 8px}.focus figcaption{font-size:13px;color:var(--muted);margin-bottom:4px}.concern{font-size:13px;margin:6px 0 0}details.tech summary{cursor:pointer}.walk{margin:8px 0}.walk summary{cursor:pointer;font-weight:600}.walk .problem,.wsteps .problem{font-weight:600}
 .tools button,.ctx button,button.walk-btn,button.flow-btn,button.why-btn{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 button.walk-btn{margin-left:8px;font-size:13px}button.why-btn{min-height:28px;padding:0 8px;font-size:12px;margin-left:6px}button.flow-btn{font-size:13px;min-height:28px}
-.ctx{position:fixed;z-index:8;right:12px;bottom:12px;width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);color:var(--fg);border:2px solid var(--line);border-radius:12px;padding:8px 14px 10px;box-shadow:0 4px 18px rgba(0,0,0,.28)}
+.ctx{position:fixed;z-index:60;right:12px;bottom:12px;width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);color:var(--fg);border:2px solid var(--line);border-radius:12px;padding:8px 14px 10px;box-shadow:0 4px 18px rgba(0,0,0,.28)}
 .ctx[hidden]{display:none}.ctx h2{font-size:18px;margin:6px 0;border:0;padding:0}.ctx h3{font-size:15px;margin:10px 0 2px}.ctx-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
-.ctx ul,.ctx ol{margin:4px 0;padding-left:20px}.ctx-foot{font-size:12px;margin:8px 0 0}.wcap{font-size:16px;font-weight:600;margin:6px 0}.walkbar{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.ctx ul,.ctx ol{margin:4px 0;padding-left:20px}.ctx-foot{font-size:12px;margin:8px 0 0}.ctx-acts{display:flex;gap:6px;flex:none}.ctx .ctx-grip,.ctx .ctx-min{display:none}
 .wsteps li[aria-current=step]{background:var(--rule);border-radius:4px}
 @media (max-width:640px){nav.alts{position:static}html{scroll-padding-top:1rem}}
 @media (min-width:1100px){body.ctx-open{padding-right:430px}}
 @media (max-width:1099px){.ctx{left:12px;right:12px;width:auto;max-height:55vh}body.ctx-open{padding-bottom:58vh}}
+@media (max-width:639.98px),(pointer:coarse){
+ html .ctx,html .smv .ctx.ctx-in-view{position:fixed;z-index:70;left:0;right:0;top:auto;bottom:0;width:auto;min-height:0;height:50vh;max-height:none;border-radius:14px 14px 0 0;border-width:2px 0 0;padding:0 14px 10px;overflow:auto}
+ html .smv.smv-flowing .ctx.ctx-in-view{bottom:0}
+ html body .ctx[data-sheet=min],html .smv .ctx.ctx-in-view[data-sheet=min]{height:64px;overflow:hidden}
+ html body .ctx[data-sheet=full],html .smv .ctx.ctx-in-view[data-sheet=full]{height:calc(100vh - 8px);height:calc(100dvh - 8px)}
+ .ctx .ctx-grip{display:block;position:sticky;top:0;z-index:1;width:calc(100% + 28px);min-height:26px;margin:0 -14px 2px;padding:0;border:0;border-radius:0;background:var(--card);cursor:ns-resize;touch-action:none}
+ .ctx .ctx-grip::before{content:"";display:block;width:44px;height:5px;margin:0 auto;border-radius:3px;background:var(--line)}
+ .ctx .ctx-min{display:inline-block}
+ body.ctx-open{padding-bottom:52vh}
+}
 svg.js-i g.node,svg.js-i g.edge{cursor:pointer}g.node:focus-visible,g.edge:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 svg.sm .hl-done path{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .hl-now path{stroke:HLCOL!important;stroke-width:3.6!important}
 svg.sm .hl-problem path{stroke:PROBLEMCOL!important;stroke-width:3.8!important}
 svg.sm path.hit{stroke:transparent!important}svg.sm .edge-row.hl-done>rect,svg.sm .edge-row.hl-now>rect{fill:HLCOL!important}svg.sm .edge-row.hl-problem>rect{fill:PROBLEMCOL!important}svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
 svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
+svg.sm .node.hl-done circle.hl-ring,svg.sm .node.hl-now circle.hl-ring{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem circle.hl-ring{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .edge-row.hl-done text.w,svg.sm .edge-row.hl-now text.w{fill:HLCOL!important;font-weight:600}svg.sm .edge-row.hl-problem text.w{fill:PROBLEMCOL!important;font-weight:600}
 .tok{fill:HLCOL;stroke:#fff;stroke-width:1.5}
 li.hl-done,li.hl-now,li.hl-problem,tr.hl-done,tr.hl-now,tr.hl-problem{border-left:4px solid var(--focus);background:var(--rule)}
 a.hl-ev{outline:3px solid var(--focus);outline-offset:2px;background:var(--rule)}
@@ -1252,7 +1467,7 @@ function setAll(open){
 }
 d.getElementById('expand').addEventListener('click',function(){setAll(true);});
 d.getElementById('collapse').addEventListener('click',function(){setAll(false);});
-/* ---- explanations on click, and the walk ---- */
+/* ---- explanations on click, and the flow ---- */
 var DATA={machines:{},findings:{},terms:{}};
 try{DATA=JSON.parse(d.getElementById('sm-data').textContent);}catch(e){}
 var motion=window.matchMedia?window.matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
@@ -1262,53 +1477,83 @@ function esc1(x){return String(x).split('"').join('');}
 function sec(mid){return d.querySelector('[data-mid="'+esc1(mid)+'"]');}
 var panel=mk('aside','','ctx');panel.id='ctx';panel.hidden=true;
 panel.setAttribute('role','complementary');panel.setAttribute('aria-labelledby','ctx-h');
-panel.innerHTML='<div class="ctx-head"><h2 id="ctx-h" tabindex="-1"></h2><button type="button" id="ctx-x">Close</button></div>'+
+panel.innerHTML='<button type="button" class="ctx-grip" id="ctx-grip" aria-label="Height of this explanation: drag, or press to step between small, half and full height"></button>'+
+ '<div class="ctx-head"><h2 id="ctx-h" tabindex="-1"></h2><span class="ctx-acts"><button type="button" id="ctx-min" class="ctx-min" aria-expanded="true">Minimise</button>'+
+ '<button type="button" id="ctx-x">Close</button></span></div>'+
  '<div id="ctx-body"></div>'+
- '<div id="ctx-walk" hidden><div class="walkbar" role="group" aria-label="Walk-through controls">'+
- '<button type="button" id="w-back">Back</button><button type="button" id="w-play">Play</button>'+
- '<button type="button" id="w-next">Next</button><button type="button" id="w-restart">Restart</button></div>'+
- '<p id="w-count" class="muted"></p><p id="w-cap" class="wcap" role="status" aria-live="polite"></p>'+
- '<p class="muted" id="w-note"></p><ol id="w-steps" class="wsteps"></ol></div>'+
  '<p class="muted ctx-foot">Press Escape to close this box.</p>';
 d.body.appendChild(panel);
-var pH=d.getElementById('ctx-h'),pB=d.getElementById('ctx-body'),pW=d.getElementById('ctx-walk'),
-    bPlay=d.getElementById('w-play'),wCap=d.getElementById('w-cap'),wCount=d.getElementById('w-count'),wSteps=d.getElementById('w-steps');
-var cur=null,timer=null,playing=false,lastTrigger=null,hlEv=[];
+var pH=d.getElementById('ctx-h'),pB=d.getElementById('ctx-body'),grip=d.getElementById('ctx-grip'),pMin=d.getElementById('ctx-min');
+var cur=null,flowScope=null,lastTrigger=null,hlEv=[];
+function flowing(){return !!(window.SMV&&SMV.flowActive&&SMV.flowActive());}
 function clearHL(keepEv){
   all('.hl-done,.hl-now,.hl-problem').forEach(function(e){e.classList.remove('hl-done','hl-now','hl-problem');});
   all('.tok').forEach(function(e){e.parentNode.removeChild(e);});
   if(!keepEv){hlEv.forEach(function(e){e.classList.remove('hl-ev');});hlEv=[];}
 }
-function stopTimer(){playing=false;if(timer){clearTimeout(timer);timer=null;}bPlay.textContent=motion.matches?'Show whole path':'Play';}
-function openPanel(title,trigger){
+/* On a phone the explanation is a sheet from the bottom: small, half or full height, by dragging its grip or pressing it. */
+function sheet(s){
+  panel.setAttribute('data-sheet',s);panel.style.height='';
+  pMin.textContent=s==='min'?'Open':'Minimise';pMin.setAttribute('aria-expanded',s==='min'?'false':'true');
+}
+var sheetDrag=null,sheetSkip=false;
+grip.addEventListener('pointerdown',function(e){sheetDrag={id:e.pointerId,y:e.clientY,moved:false};try{grip.setPointerCapture(e.pointerId);}catch(x){}});
+grip.addEventListener('pointermove',function(e){
+  if(!sheetDrag||sheetDrag.id!==e.pointerId){return;}
+  if(Math.abs(e.clientY-sheetDrag.y)>4){sheetDrag.moved=true;}
+  if(sheetDrag.moved){panel.style.height=Math.max(56,Math.min(window.innerHeight-8,window.innerHeight-e.clientY))+'px';}
+});
+function sheetUp(e){
+  if(!sheetDrag||sheetDrag.id!==e.pointerId){return;}
+  var moved=sheetDrag.moved,H=window.innerHeight,h=H-e.clientY;sheetDrag=null;
+  if(moved){sheetSkip=true;sheet(h<H*0.3?'min':h>H*0.75?'full':'half');}
+}
+grip.addEventListener('pointerup',sheetUp);grip.addEventListener('pointercancel',sheetUp);
+grip.addEventListener('click',function(){
+  if(sheetSkip){sheetSkip=false;return;}
+  var s=panel.getAttribute('data-sheet');sheet(s==='min'?'half':s==='half'?'full':'min');
+});
+pMin.addEventListener('click',function(){sheet(panel.getAttribute('data-sheet')==='min'?'half':'min');});
+function openPanel(title,trigger,inWrap){
   var tg=trigger||d.activeElement;if(panel.hidden||!panel.contains(tg)){lastTrigger=tg;}
-  stopTimer();clearHL();cur=null;
-  pH.textContent=title;pB.textContent='';pW.hidden=true;panel.hidden=false;d.body.classList.add('ctx-open');pH.focus();
+  // From a flow's step, or in full screen, the explanation opens inside the drawing's view.
+  var fh=inWrap||(window.SMV&&SMV.fullHost?SMV.fullHost():null);
+  if(fh){if(panel.parentNode!==fh){fh.appendChild(panel);}panel.classList.add('ctx-in-view');panel.setAttribute('data-home',inWrap?'view':'full');d.body.classList.remove('ctx-open');}
+  else{panel.classList.remove('ctx-in-view');if(panel.parentNode!==d.body){d.body.appendChild(panel);}d.body.classList.add('ctx-open');}
+  if(flowing()){SMV.pauseFlow();}else{clearHL();}  // a flow keeps its marks while one of its parts is explained
+  sheet('half');
+  pH.textContent=title;pB.textContent='';panel.hidden=false;pH.focus();
 }
 function closePanel(){
   if(panel.hidden){return;}
-  stopTimer();clearHL();cur=null;panel.hidden=true;d.body.classList.remove('ctx-open');
+  if(!flowing()){clearHL();}
+  panel.hidden=true;d.body.classList.remove('ctx-open');
   if(lastTrigger&&d.body.contains(lastTrigger)){try{lastTrigger.focus();}catch(e){}}
 }
 d.getElementById('ctx-x').addEventListener('click',closePanel);
-d.addEventListener('keydown',function(e){if(e.key==='Escape'&&!panel.hidden){closePanel();}});
+d.addEventListener('keydown',function(e){if(e.key==='Escape'&&!panel.hidden){closePanel();e.preventDefault();}});
 
-function explainState(mid,sid,trigger){
-  var s=sec(mid),m=s&&DATA.machines[s.id];if(!m||!m.ex[sid]){return;}
-  var x=m.ex[sid];openPanel('Stage: '+x.title,trigger);
+function stateBody(m,sid){
+  var x=m.ex[sid];
   pB.appendChild(mk('p',x.what));pB.appendChild(mk('h3','How it gets here'));pB.appendChild(ul(x.before));
   pB.appendChild(mk('h3','What happens next'));pB.appendChild(ul(x.next));
   pB.appendChild(mk('p','Part of: '+m.title,'muted'));
 }
-function explainEdge(mid,n,trigger){
-  var s=sec(mid),m=s&&DATA.machines[s.id];if(!m){return;}
-  var t=m.tr.filter(function(x){return x.n===+n;})[0];if(!t){return;}
-  openPanel('Path '+n,trigger);
+function edgeBody(m,t){
   pB.appendChild(mk('p',t.s));
   pB.appendChild(mk('h3','How it gets to '+(t.f==='*'?'this point':'“'+(m.ex[t.f]?m.ex[t.f].title:t.f)+'”')));
   pB.appendChild(ul(t.f==='*'?['This path can happen from any stage.']:(m.ex[t.f]?m.ex[t.f].before:['This stage is not declared in the code.'])));
   pB.appendChild(mk('h3','What happens next, from “'+(m.ex[t.t]?m.ex[t.t].title:t.t)+'”'));pB.appendChild(ul(m.ex[t.t]?m.ex[t.t].next:['This stage is not declared in the code.']));
-  mark({m:mid,n:+n,state:t.t},'hl-now');
+}
+function explainState(mid,sid,trigger){
+  var s=sec(mid),m=s&&DATA.machines[s.id];if(!m||!m.ex[sid]){return;}
+  openPanel('Stage: '+m.ex[sid].title,trigger);stateBody(m,sid);
+}
+function explainEdge(mid,n,trigger,at){
+  var s=sec(mid),m=s&&DATA.machines[s.id];if(!m){return;}
+  var t=m.tr.filter(function(x){return x.n===+n;})[0];if(!t){return;}
+  openPanel('Path '+n,trigger);edgeBody(m,t);
+  if(!flowing()){mark({m:mid,n:+n,state:t.t},'hl-now',at);}
 }
 function explainCond(mid,n,el){
   var s=sec(mid),m=s&&DATA.machines[s.id],t=m&&m.tr.filter(function(x){return x.n===+n;})[0];if(!t){return;}
@@ -1328,21 +1573,28 @@ function explainTerm(key,trigger){
   if(g){var a=mk('a','See all the words used in this report');a.href='#term-'+key.split(' ').join('-');
     a.addEventListener('click',function(){var p=g.closest('details');if(p){p.open=true;}});pB.appendChild(a);}
 }
-function mark(step,cls){
-  var s=sec(step.m);if(!s){return;}
-  if(window.SMV){all('.smv-host',s).forEach(function(h){SMV.ensure(h);});}
+// Where a step is drawn: in the card or section the flow was started from if it has that machine, else its own section.
+function where(step){
+  if(!step||!step.m){return null;}
+  var h=flowScope&&flowScope.querySelector('[data-fmid="'+esc1(step.m)+'"]');
+  return h||sec(step.m);
+}
+function hostOf(r){return r?(r.classList.contains('smv-host')?r:r.querySelector('.smv-host')):null;}
+function mark(step,cls,at){
+  var s=at||where(step);if(!s){return;}
+  if(window.SMV){(s.classList.contains('smv-host')?[s]:all('.smv-host',s)).forEach(function(h){SMV.ensure(h);});}
   if(step.n){all('[data-n="'+step.n+'"],[data-ns~="'+step.n+'"]',s).forEach(function(e){e.classList.add(cls);});}
   if(step.state){all('.node',s).forEach(function(g){if(g.getAttribute('data-state')===step.state){g.classList.add(cls);}});}
 }
 function animateEdge(step){
-  var s=sec(step.m);if(!s||!step.n||motion.matches){return;}
+  var s=where(step);if(!s||!step.n||motion.matches){return;}
   var g=s.querySelector('g.edge[data-ns~="'+step.n+'"]')||s.querySelector('g.edge[data-n="'+step.n+'"]'),p=g&&g.querySelector('path:not(.hit)');
   if(!p||!p.getTotalLength||!p.animate){return;}
-  var len=p.getTotalLength(),svg=p.ownerSVGElement;
+  var len=p.getTotalLength(),svg=p.ownerSVGElement,home=(p.closest&&p.closest('.smv-view'))||svg;
   p.style.strokeDasharray=len;
   var a=p.animate([{strokeDashoffset:len},{strokeDashoffset:0}],{duration:1100,easing:'linear'});
   a.onfinish=function(){p.style.strokeDasharray='';};
-  var tok=d.createElementNS('http://www.w3.org/2000/svg','circle');tok.setAttribute('r','5');tok.setAttribute('class','tok');svg.appendChild(tok);
+  var tok=d.createElementNS('http://www.w3.org/2000/svg','circle');tok.setAttribute('r','5');tok.setAttribute('class','tok');tok.setAttribute('pointer-events','none');home.appendChild(tok);
   var t0=null;
   function frame(ts){
     if(!tok.parentNode){return;}
@@ -1353,73 +1605,70 @@ function animateEdge(step){
   }
   requestAnimationFrame(frame);
 }
+// Mark the steps so far (the last one as now, or as the problem), with each one's section revealed before its drawing is built.
 function draw(i,animate){
-  clearHL(true);cur.i=i;
+  if(!cur){return;}
+  clearHL(true);
+  for(var q=0;q<=i;q++){var sq=where(cur.steps[q]);if(sq){reveal(sq);}}
   for(var k=0;k<=i;k++){var st=cur.steps[k];mark(st,k===i?(st.problem?'hl-problem':'hl-now'):'hl-done');}
-  var step=cur.steps[i];
-  if(!step){wCap.textContent='';wCount.textContent='Press Play or Next to start.';}
-  else{
-    wCap.textContent=step.caption;wCount.textContent='Step '+(i+1)+' of '+cur.steps.length+(step.problem?' (the problem)':'');
-    var s=sec(step.m);
-    if(s){reveal(s);if(animate){s.scrollIntoView({behavior:motion.matches?'auto':'smooth',block:'center'});}animateEdge(step);}
-  }
-  all('li',wSteps).forEach(function(li,j){if(j===i){li.setAttribute('aria-current','step');}else{li.removeAttribute('aria-current');}});
+  var step=cur.steps[i],s=where(step);
+  if(s&&!hostOf(s)){s.scrollIntoView({behavior:motion.matches?'auto':'smooth',block:'center'});}  // no drawing to play in: bring the words into view
+  if(step&&animate){animateEdge(step);}
+  if(cur.list){all('li',cur.list).forEach(function(li,j){if(j===i){li.setAttribute('aria-current','step');}else{li.removeAttribute('aria-current');}});}
   hlEv.forEach(function(e){e.classList.add('hl-ev');});
 }
-function startWalk(title,steps,intro,trigger,evidenceEls){
-  openPanel(title,trigger);
-  if(intro){pB.appendChild(intro);}
-  cur={steps:steps,i:-1};pW.hidden=false;wSteps.textContent='';
-  steps.forEach(function(st){wSteps.appendChild(mk('li',st.caption,st.problem?'problem':''));});
-  d.getElementById('w-note').textContent=motion.matches?
-    'Your device asks for less motion, so nothing moves: Show whole path marks every step at once, and Next or Back go one step at a time.':
-    'Nothing moves until you press Play. You can pause at any time.';
+function explainStep(i,el,wrap){
+  if(!cur||!cur.steps[i]){return;}
+  var st=cur.steps[i],s=st.m?sec(st.m):null,m=s&&DATA.machines[s.id];
+  openPanel('Step '+(i+1)+' of '+cur.steps.length,el,wrap);
+  var t=m&&st.n?m.tr.filter(function(x){return x.n===+st.n;})[0]:null;
+  // A plain step says no more than its path does; a problem step adds only the problem, as the path's own sentence follows.
+  var cap=String(st.caption||''),k=t?cap.indexOf('The problem:'):-1;if(k>0){cap=cap.slice(k);}
+  if(st.problem||!t){pB.appendChild(mk('p',cap,'fwhat'));}
+  if(t){edgeBody(m,t);}else if(m&&st.state&&m.ex[st.state]){stateBody(m,st.state);}
+}
+// A flow plays inside the drawing (see the viewer): it starts by itself, and this page says what each step marks.
+function startWalk(title,steps,scope,trigger,evidenceEls){
+  if(!window.SMV||!SMV.flow||!steps.length){return;}
+  SMV.stopFlow();closePanel();
+  flowScope=scope;cur={steps:steps,list:scope?scope.querySelector('ol.wsteps'):null};
   hlEv=evidenceEls||[];
-  if(steps.length){draw(steps.length-1,true);}else{draw(-1,false);}
+  SMV.flow({title:title,steps:steps,trigger:trigger,
+    hostFor:function(i){return hostOf(where(steps[i]));},
+    show:function(i){draw(i,true);},
+    explain:explainStep,
+    clear:function(){if(cur&&cur.list){all('li',cur.list).forEach(function(li){li.removeAttribute('aria-current');});}cur=null;flowScope=null;clearHL();}});
 }
-function next(){if(!cur){return;}if(cur.i<cur.steps.length-1){draw(cur.i+1,true);}}
-function tick(){
-  if(!playing){return;}
-  if(cur.i>=cur.steps.length-1){stopTimer();return;}
-  draw(cur.i+1,true);
-  if(cur.i>=cur.steps.length-1){stopTimer();return;}
-  timer=setTimeout(tick,2600);
-}
-d.getElementById('w-next').addEventListener('click',function(){stopTimer();next();});
-d.getElementById('w-back').addEventListener('click',function(){stopTimer();if(cur&&cur.i>0){draw(cur.i-1,true);}else if(cur){draw(-1,false);}});
-d.getElementById('w-restart').addEventListener('click',function(){stopTimer();if(cur){draw(-1,false);}});
-bPlay.addEventListener('click',function(){
-  if(!cur){return;}
-  if(motion.matches){stopTimer();draw(cur.steps.length-1,true);return;}
-  if(playing){stopTimer();return;}
-  playing=true;bPlay.textContent='Pause';
-  if(cur.i>=cur.steps.length-1){draw(-1,false);}
-  timer=setTimeout(tick,200);
-});
-stopTimer();
 
 function explainFinding(fid,trigger){
   var f=DATA.findings[fid];if(!f){return;}
-  var card=d.getElementById(fid),intro=d.createElement('div');
-  intro.appendChild(mk('p',f.h,'fwhat'));
-  if(f.ruled){intro.appendChild(mk('p','Ruled out: '+f.reason));}
+  var card=d.getElementById(fid),evs=card?all('a.ev',card):[];
+  if(!f.ruled&&f.steps.length){startWalk('How this happens',f.steps,card,trigger,evs);return;}
+  openPanel('Finding',trigger);
+  pB.appendChild(mk('p',f.h,'fwhat'));
+  if(f.ruled){pB.appendChild(mk('p','Ruled out: '+f.reason));}
   else{
     [['Why it matters',f.why],['If it is not fixed',f.impact],['What to do',f.todo],['How sure we are',f.sure]].forEach(function(r){
-      intro.appendChild(mk('h3',r[0]));intro.appendChild(mk('p',r[1]));});
+      pB.appendChild(mk('h3',r[0]));pB.appendChild(mk('p',r[1]));});
   }
   if(f.ev.length){
-    intro.appendChild(mk('h3','Where in the code'));var u=mk('ul');
-    f.ev.forEach(function(e){var li=mk('li'),a=mk('a',e.t);a.href=e.h;li.appendChild(a);u.appendChild(li);});intro.appendChild(u);
+    pB.appendChild(mk('h3','Where in the code'));var u=mk('ul');
+    f.ev.forEach(function(e){var li=mk('li'),a=mk('a',e.t);a.href=e.h;li.appendChild(a);u.appendChild(li);});pB.appendChild(u);
   }
-  var evs=card?all('a.ev',card):[];
-  if(f.ruled||!f.steps.length){openPanel('Finding',trigger);pB.appendChild(intro);hlEv=evs;hlEv.forEach(function(e){e.classList.add('hl-ev');});return;}
-  startWalk('How this happens',f.steps,intro,trigger,evs);
+  hlEv=evs;hlEv.forEach(function(e){e.classList.add('hl-ev');});
 }
 function normalFlow(mid,trigger){
   var s=sec(mid),m=s&&DATA.machines[s.id];if(!m||!m.normal.length){return;}
-  var p=mk('p','The shortest way from the start to a proper finish: what it looks like when all goes well. Compare it with a problem walk.');
-  startWalk('Normal flow: '+m.title,m.normal,p,trigger,[]);
+  startWalk('Normal flow: '+m.title,m.normal,s,trigger,[]);
 }
+// What a drawing's own "Show the flow" control plays: the problem's steps in a finding's card, the normal flow in a machine's section.
+window.SMV_HOOKS={flowFor:function(host){
+  var card=host.closest('article.finding'),f=card&&DATA.findings[card.id];
+  if(f&&!f.ruled&&f.steps.length){return function(t){explainFinding(card.id,t);};}
+  var ms=host.closest('.machine'),m=ms&&DATA.machines[ms.id];
+  if(m&&m.normal.length){return function(t){normalFlow(ms.getAttribute('data-mid'),t);};}
+  return null;
+}};
 
 /* ---- make the drawings, lists, cards and words clickable ---- */
 all('svg.sm').forEach(function(svg){
@@ -1435,7 +1684,7 @@ d.addEventListener('click',function(e){
   var t=e.target;if(!t.closest){return;}
   var g=t.closest('g.node,g.edge-row,g.edge'),dfn=t.closest('dfn.term'),w=t.closest('button.walk-btn'),nf=t.closest('button.flow-btn'),ex=t.closest('button.why-btn');
   if(g){var m=g.closest('[data-mid],[data-fmid]'),mid=m&&(m.getAttribute('data-mid')||m.getAttribute('data-fmid'));
-    if(g.classList.contains('node')){explainState(mid,g.getAttribute('data-state'),g);}else{explainEdge(mid,g.getAttribute('data-n'),g);}return;}
+    if(g.classList.contains('node')){explainState(mid,g.getAttribute('data-state'),g);}else{explainEdge(mid,g.getAttribute('data-n'),g,m);}return;}
   if(dfn){explainTerm(dfn.getAttribute('data-term'),dfn);return;}
   if(w){explainFinding(w.getAttribute('data-f'),w);return;}
   if(nf){normalFlow(nf.getAttribute('data-m'),nf);return;}
@@ -1521,7 +1770,15 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     if not paths["style"].exists():
         shutil.copyfile(STYLE_FILE, paths["style"])
     style = _with_defaults(read_json(paths["style"]))
-    ctx = Ctx(model, style, link_template)
+    inventory = None
+    inv_path = out / "inventory.json"
+    if inv_path.exists():
+        try:
+            loaded = read_json(inv_path)
+            inventory = loaded.get("files") if isinstance(loaded, dict) and isinstance(loaded.get("files"), list) else None
+        except (OSError, ValueError):
+            warn("inventory.json could not be read: the drawings show no boxes for code that was not read")
+    ctx = Ctx(model, style, link_template, inventory)
     sev_borders = "".join(f".sev-{k}{{border-left-color:{v['colour']}}}" for k, v in style["severity"].items())
     css = CSS.replace("FONT", style["font"]).replace("MONO", style["mono"]).replace("SEVBORDERS", sev_borders)
     css = css.replace("OPPACCENT", style["opportunity"]["accent"]).replace("LIGHTVARS", _vars("light")).replace("DARKVARS", _vars("dark"))

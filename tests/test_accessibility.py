@@ -321,17 +321,18 @@ class RenderedReport(unittest.TestCase):
         self.assertIn("svg.setAttribute('role','group')", js, "the drawing must stop being an image so its parts can be reached")
         self.assertIn('class="term" data-term=', self.raw)
 
-    def test_the_walk_is_off_until_asked_pausable_stepwise_and_has_a_reduced_motion_fallback(self):
+    def test_the_flow_plays_inside_the_drawing_pausable_stepwise_and_has_a_reduced_motion_fallback(self):
         js = self.script()
-        self.assertEqual(js.count("playing=true"), 1, "motion starts only in the Play handler")
-        for needle in ("matchMedia('(prefers-reduced-motion: reduce)')", "Show whole path", "Nothing moves until you press Play",
-                       "bPlay.textContent='Pause'", "id=\"w-back\"".replace("\\", ""), 'id="w-next"', 'id="w-restart"',
-                       "aria-current", 'role="status" aria-live="polite"', 'aria-label="Walk-through controls"'):
+        for needle in ("matchMedia('(prefers-reduced-motion: reduce)')", "SMV.flow({", "explain:explainStep", "aria-current"):
+            self.assertIn(needle, js)
+        for needle in ("playing: !reduced()", "flowGo(reduced() ? cfg.steps.length - 1 : 0)", "'Pause the flow'", "'Back one step'",
+                       "'Next step'", "'Stop the flow'", "setAttribute('role', 'progressbar')", "setAttribute('aria-live', 'polite')",
+                       "Your device asks for less motion, so the whole path is marked at once"):
             self.assertIn(needle, js)
         self.assertRegex(self.raw, r"@media \(prefers-reduced-motion:reduce\)\{\*\{animation:none!important;transition:none!important")
         self.assertNotRegex(js, r"setInterval|loop|iterations")
-        self.assertIn("stopTimer();next();", js, "stepping stops auto-play")
-        self.assertIn("if(cur.i>=cur.steps.length-1){stopTimer();return;}", js, "a walk ends by itself instead of looping")
+        self.assertIn("if (flow.i >= last) { flow.playing = false; }", js, "a flow ends by itself instead of starting over")
+        self.assertIn("function flowStep(d) {\n    if (!flow) { return; }\n    flow.playing = false;", js, "stepping stops it playing")
 
     def test_highlight_colours_meet_contrast_on_the_drawing(self):
         self.need(render.HL, render.DIAGRAM_BG, 3, "walked path")
