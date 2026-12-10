@@ -99,18 +99,34 @@ def read_json_checked(path: Path, hint: str, keys: tuple[str, ...] = ()) -> Any:
 
 
 def write_json(path: Path, data: Any) -> None:
-    write_text(path, json.dumps(data, indent=2, sort_keys=False, ensure_ascii=False) + "\n")
+    # Owner-only, as these files have always been written: they hold the model and the review's records.
+    write_text(path, json.dumps(data, indent=2, sort_keys=False, ensure_ascii=False) + "\n", mode=0o600)
 
 
-def write_text(path: Path, text: str) -> None:
-    """Write a whole file in one step: a failed or interrupted write leaves the old file, never a cut-off one."""
+def _umask_mode() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+def write_text(path: Path, text: str, mode: int | None = None) -> None:
+    """Write a whole file in one step: a failed or interrupted write leaves the old file, never a cut-off one.
+
+    The file gets `mode` if given; otherwise it keeps the mode of the file it replaces, or the usual mode a new
+    file would get, so a report stays as readable as it was when written in place."""
     tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        if mode is None:
+            try:
+                mode = path.stat().st_mode & 0o777
+            except OSError:
+                mode = _umask_mode()
         # A temp file of its own, so two writers of the same path never share one half-written file.
         fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
+        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException as exc:
         if tmp:

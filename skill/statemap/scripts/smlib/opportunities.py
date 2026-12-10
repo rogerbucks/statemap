@@ -75,7 +75,10 @@ def promoted(out: Path, strict: bool = False) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     try:
-        rows = read_json(path).get("promoted", [])
+        doc = read_json(path)
+        if strict and not (isinstance(doc, dict) and "promoted" in doc):
+            raise ValueError("no 'promoted' list")
+        rows = doc.get("promoted", [])
         if not isinstance(rows, list) or not all(isinstance(r, dict) and "id" in r for r in rows):
             raise ValueError("'promoted' is not a list of records with ids")
         return rows

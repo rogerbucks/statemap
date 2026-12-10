@@ -728,7 +728,7 @@ def summary_block(out: Path, model: dict[str, Any], component: str) -> str:
     """The component summary as a fenced block. A summary too long for the brief is cut, and the whole of it
     is written beside the briefs, so the reader is told where the rest is instead of working from part of it."""
     text = component_summary(model, component)
-    if len(text) <= FENCE_CAP:
+    if len(text.replace("~~~", "~ ~ ~")) <= FENCE_CAP:  # measured as fence() will measure it
         return fence(text)
     full = out / "briefs" / f"summary-{safe_word(component)}.txt"
     write_text(full, text)

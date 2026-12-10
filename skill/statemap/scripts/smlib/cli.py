@@ -67,6 +67,8 @@ def cmd_init(args, out: Path) -> int:
         cfg["repo"] = str(repo)
         if args.name:
             cfg["name"] = args.name
+        elif not isinstance(cfg.get("name"), str) or not cfg["name"].strip():
+            cfg["name"] = repo.name  # a missing or broken name falls back as a new review's would
     else:
         cfg = copy.deepcopy(DEFAULT_CONFIG)
         cfg.update(repo=str(repo), name=args.name or repo.name)
@@ -1087,7 +1089,7 @@ def main(argv: list[str] | None = None) -> int:
     out = out_dir(args.out)
     handler = globals()[f"cmd_{args.cmd}"]
     try:
-        if args.cmd == "init" and not out.exists():
+        if args.cmd == "init" and not out.exists() and Path(args.repo).expanduser().is_dir():
             try:  # made before the lock, so two first `init`s into one new folder meet at the same lock
                 out.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
