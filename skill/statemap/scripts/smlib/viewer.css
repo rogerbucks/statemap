@@ -1,0 +1,22 @@
+.smv{border:1px solid #DADCE0;border-radius:10px;background:#FAFAF9;overflow:hidden;color:#202124}
+.smv-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;border-bottom:1px solid #E3E5E8;background:#FFFFFF}
+.smv-btn{font:inherit;font-size:13px;line-height:1;padding:7px 10px;min-height:30px;border:1px solid #DADCE0;border-radius:6px;background:#FFFFFF;color:#202124;cursor:pointer}
+.smv-btn:hover{background:#F1F3F4}.smv-btn:focus-visible,.smv-find:focus-visible,.smv-port:focus-visible{outline:2px solid #1A56DB;outline-offset:1px}
+.smv-btn.on{background:#1A56DB;border-color:#1A56DB;color:#FFFFFF}
+.smv-find{font:inherit;font-size:13px;padding:6px 9px;min-height:30px;border:1px solid #DADCE0;border-radius:6px;width:150px;background:#FFFFFF;color:#202124}
+.smv-port{position:relative;overflow:hidden;cursor:grab;touch-action:pan-x pan-y;background:#FAFAF9}
+.smv-port.dragging{cursor:grabbing}
+.smv-port svg.smv-svg{display:block}
+.smv-status{font-size:12.5px;color:#5F6368;padding:0 10px;min-height:0}
+.smv-status:not(:empty){padding:5px 10px;border-top:1px solid #E3E5E8;background:#FFFFFF}
+.smv-mini{position:absolute;right:8px;bottom:8px;background:#FFFFFF;border:1px solid #DADCE0;border-radius:6px;padding:3px;box-shadow:0 1px 4px rgba(0,0,0,.12);cursor:pointer;line-height:0}
+.smv-mini[hidden]{display:none}
+.smv-svg .edge,.smv-svg .node,.smv-svg .smv-label{cursor:pointer;transition:opacity .15s}
+.smv-svg.smv-hover .edge:not(.smv-near),.smv-svg.smv-hover .node:not(.smv-near),.smv-svg.smv-hover .smv-label:not(.smv-near){opacity:.28}
+.smv-svg .node.smv-hit rect:first-of-type{stroke:#1A56DB;stroke-width:3}
+.smv-svg .node:focus-visible rect:first-of-type,.smv-svg .edge:focus-visible path:last-of-type{stroke:#1A56DB;stroke-width:3}
+.smv-svg g:focus{outline:none}
+.smv.smv-full,.smv:fullscreen{position:fixed;inset:0;z-index:50;border-radius:0;display:flex;flex-direction:column}
+.smv.smv-full .smv-port,.smv:fullscreen .smv-port{flex:1;height:auto!important;touch-action:none}
+@media (prefers-reduced-motion:reduce){.smv-svg .edge,.smv-svg .node,.smv-svg .smv-label{transition:none}}
+@media print{.smv-bar,.smv-mini,.smv-status{display:none}.smv-port{height:auto!important;overflow:visible}}

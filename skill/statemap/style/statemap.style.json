@@ -5,55 +5,55 @@
   "mono": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
   "state_kinds": {
     "initial": {
-      "fill": "#E1F5EE",
-      "stroke": "#0F6E56",
-      "text": "#04342C",
+      "fill": "#FFFFFF",
+      "stroke": "#3C4043",
+      "text": "#202124",
       "label": "Initial"
     },
     "normal": {
-      "fill": "#F1EFE8",
-      "stroke": "#6F6E69",
-      "text": "#2C2C2A",
+      "fill": "#FFFFFF",
+      "stroke": "#80868B",
+      "text": "#202124",
       "label": "Normal"
     },
     "wait": {
-      "fill": "#FAEEDA",
-      "stroke": "#854F0B",
-      "text": "#412402",
+      "fill": "#F1F3F4",
+      "stroke": "#80868B",
+      "text": "#202124",
       "label": "Waiting"
     },
     "terminal": {
-      "fill": "#D3D1C7",
-      "stroke": "#444441",
-      "text": "#2C2C2A",
+      "fill": "#F1F3F4",
+      "stroke": "#5F6368",
+      "text": "#202124",
       "label": "Terminal"
     },
     "error": {
-      "fill": "#FCEBEB",
-      "stroke": "#A32D2D",
-      "text": "#501313",
+      "fill": "#FCE8E6",
+      "stroke": "#B3261E",
+      "text": "#5C0F0A",
       "label": "Error"
     }
   },
   "severity": {
     "critical": {
-      "colour": "#A32D2D",
+      "colour": "#B3261E",
       "label": "Critical"
     },
     "high": {
-      "colour": "#B8420F",
+      "colour": "#C2410C",
       "label": "High"
     },
     "medium": {
-      "colour": "#8A5A0B",
+      "colour": "#9A5B00",
       "label": "Medium"
     },
     "low": {
-      "colour": "#1F5FA8",
+      "colour": "#5F6368",
       "label": "Low"
     },
     "info": {
-      "colour": "#5F5E5A",
+      "colour": "#6E7378",
       "label": "Info"
     }
   },
@@ -120,9 +120,11 @@
     }
   },
   "edges": {
-    "default": "#6F6E69",
+    "default": "#5F6368",
     "inferred_dash": "5 4",
-    "entry": "#534AB7"
+    "entry": "#3C4043",
+    "focus": "#1A56DB",
+    "faded": "#C4C7CC"
   },
   "diagram": {
     "node_height": 34,
@@ -131,7 +133,8 @@
     "char_width": 7.2,
     "max_states": 60,
     "label_edges_up_to": 6,
-    "max_edges": 14
+    "max_edges": 14,
+    "viewer_max_edges": 160
   },
   "mission_status": {
     "met": {
