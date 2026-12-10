@@ -52,6 +52,14 @@ def slug(text: str) -> str:
     return "m-" + re.sub(r"[^A-Za-z0-9_]+", "-", text).strip("-").lower()
 
 
+XML_BAD = re.compile("[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]")
+
+
+def xml_clean(text: str) -> str:
+    """Drop the control characters an SVG picture cannot hold, so a saved drawing always opens."""
+    return XML_BAD.sub("", text)
+
+
 class Ctx:
     def __init__(self, model: dict[str, Any], style: dict[str, Any], link_template: str):
         self.model = model
@@ -59,6 +67,7 @@ class Ctx:
         self.repo = Path(model["repo"])
         self.link_template = link_template
         self.walks: dict[str, list[dict[str, Any]]] = {}
+        self.host_ids: set[str] = set()
         self.by_machine: dict[str, list[dict]] = defaultdict(list)
         self.state_flags: dict[tuple[str, str], str] = {}
         self.edge_flags: dict[tuple[str, str], str] = {}
@@ -77,6 +86,15 @@ class Ctx:
                     self.state_flags[key] = f["severity"]
                 if key not in self.edge_flags or sev_rank(f["severity"]) < sev_rank(self.edge_flags[key]):
                     self.edge_flags[key] = f["severity"]
+
+    def host_id(self, base: str) -> str:
+        """A page id for a drawing, never the same twice (machine ids that slug alike still get their own)."""
+        hid, n = base, 1
+        while hid in self.host_ids:
+            n += 1
+            hid = f"{base}-{n}"
+        self.host_ids.add(hid)
+        return hid
 
     def url(self, ev: dict[str, Any]) -> str:
         abs_path = (self.repo / ev["file"]).as_posix()
@@ -473,14 +491,14 @@ def focus_parts(f: dict[str, Any], ctx: Ctx) -> list[tuple[dict[str, Any], set[s
         if not m:
             continue
         on_path = {m["transitions"][st["n"] - 1]["id"] for st in steps if st.get("n")}
+        ids = {s["id"] for s in m["states"]}
         core = {st["state"] for st in steps if st.get("state")}
         for t in m["transitions"]:
             if t["id"] in on_path:
                 core.update({t["from"], t["to"]})
         subj = f.get("subject", "")
-        ids = {s["id"] for s in m["states"]}
         core.update(x for x in re.split(r"[|,:#@]", subj) if x in ids)
-        core.discard("*")
+        core &= ids  # a stage the machine does not declare cannot be drawn
         if not core:
             continue
         keep = set(core)
@@ -504,12 +522,13 @@ def viewer_data(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = No
     nums = numbers or {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
     sts = states_of(m)
     start = [i for i in m.get("initial", []) if i in sts] or [s["id"] for s in m["states"] if s["kind"] == "initial"]
+    c = xml_clean
     return {
-        "title": plain.machine_title(m), "start": start, "path": path,
-        "states": [{"id": s["id"], "name": plain.state_name(s), "kind": s["kind"], "sev": ctx.state_flags.get((m["id"], s["id"]))}
+        "title": c(plain.machine_title(m)), "start": [c(i) for i in start], "path": path,
+        "states": [{"id": c(s["id"]), "name": c(plain.state_name(s)), "kind": s["kind"], "sev": ctx.state_flags.get((m["id"], s["id"]))}
                    for s in m["states"]],
-        "edges": [{"n": nums[t["id"]], "f": t["from"], "t": t["to"], "label": plain.edge_short(t, m, 999),
-                   "sentence": plain.edge_sentence(t, m, sts).replace("**", ""), "sev": ctx.edge_flags.get((m["id"], t["id"])),
+        "edges": [{"n": nums[t["id"]], "f": c(t["from"]), "t": c(t["to"]), "label": c(plain.edge_short(t, m, 999)),
+                   "sentence": c(plain.edge_sentence(t, m, sts).replace("**", "")), "sev": ctx.edge_flags.get((m["id"], t["id"])),
                    "inferred": t.get("sources") == ["inferred"]}
                   for t in m["transitions"] if t["from"] != "*"],
     }
@@ -538,11 +557,15 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
         link = f'<a href="#{slug(m["id"])}" class="muted lvl-f">whole machine</a>'
         fallback = (f'<div class="diagram" tabindex="0" aria-label="Part of {name}, scrolls sideways">{svg}</div>' if svg
                     else '<p class="muted">The steps below say it in words.</p>')
-        data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
         fmid = f'data-fmid="{esc(m["id"])}"'
+        if sub["states"]:
+            data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
+            drawing = viewer_host(data, ctx.host_id("v-" + sid), fallback, fmid)
+        else:  # nothing to draw: keep the plain fallback rather than an empty viewer
+            drawing = f'<div {fmid}>{fallback}</div>'
         blocks.append(f'<figure class="focus"><figcaption>Where it happens in <strong>{name}</strong>: the stages involved, '
                       f'the path to the problem in blue (or in its problem colour), nearby paths in grey. {link}</figcaption>'
-                      f'{viewer_host(data, "v-" + sid, fallback, fmid)}</figure>')
+                      f'{drawing}</figure>')
     return "".join(blocks)
 
 
@@ -999,7 +1022,7 @@ def machine_section(m: dict[str, Any], ctx: Ctx) -> str:
     else:
         fallback = ""
     if m["states"] and len(m["transitions"]) <= ctx.style["diagram"].get("viewer_max_edges", 160):
-        drawing = viewer_host(viewer_data(m, ctx), "v-" + slug(m["id"]), fallback, "")
+        drawing = viewer_host(viewer_data(m, ctx), ctx.host_id("v-" + slug(m["id"])), fallback, "")
     else:
         drawing = fallback
     internal = f' <span class="pill ghost">{term("internal helper")}</span>' if m.get("kind") == "function" and plain.is_internal(m["id"]) else ""
@@ -1148,7 +1171,7 @@ dfn.term{font-style:normal;border-bottom:1px dotted currentColor}
 ol.issues{list-style:none;padding:0;margin:0}ol.issues>li{margin:0 0 22px}.fnum{color:var(--muted);font-weight:700;margin-right:4px}.walk-in{margin:10px 0;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}.walk-in h5{margin:0 0 6px;font-size:15px}.focus{margin:0 0 8px}.focus figcaption{font-size:13px;color:var(--muted);margin-bottom:4px}.concern{font-size:13px;margin:6px 0 0}details.tech summary{cursor:pointer}.walk{margin:8px 0}.walk summary{cursor:pointer;font-weight:600}.walk .problem,.wsteps .problem{font-weight:600}
 .tools button,.ctx button,button.walk-btn,button.flow-btn,button.why-btn{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 button.walk-btn{margin-left:8px;font-size:13px}button.why-btn{min-height:28px;padding:0 8px;font-size:12px;margin-left:6px}button.flow-btn{font-size:13px;min-height:28px}
-.ctx{position:fixed;z-index:8;right:12px;bottom:12px;width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);color:var(--fg);border:2px solid var(--line);border-radius:12px;padding:8px 14px 10px;box-shadow:0 4px 18px rgba(0,0,0,.28)}
+.ctx{position:fixed;z-index:60;right:12px;bottom:12px;width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);color:var(--fg);border:2px solid var(--line);border-radius:12px;padding:8px 14px 10px;box-shadow:0 4px 18px rgba(0,0,0,.28)}
 .ctx[hidden]{display:none}.ctx h2{font-size:18px;margin:6px 0;border:0;padding:0}.ctx h3{font-size:15px;margin:10px 0 2px}.ctx-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
 .ctx ul,.ctx ol{margin:4px 0;padding-left:20px}.ctx-foot{font-size:12px;margin:8px 0 0}.wcap{font-size:16px;font-weight:600;margin:6px 0}.walkbar{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .wsteps li[aria-current=step]{background:var(--rule);border-radius:4px}
@@ -1280,6 +1303,9 @@ function clearHL(keepEv){
 function stopTimer(){playing=false;if(timer){clearTimeout(timer);timer=null;}bPlay.textContent=motion.matches?'Show whole path':'Play';}
 function openPanel(title,trigger){
   var tg=trigger||d.activeElement;if(panel.hidden||!panel.contains(tg)){lastTrigger=tg;}
+  var fh=window.SMV&&SMV.fullHost?SMV.fullHost():null;  // in full screen the explanation opens inside the drawing's view
+  if(fh){if(panel.parentNode!==fh){fh.appendChild(panel);}panel.classList.add('ctx-in-full');}
+  else if(panel.parentNode!==d.body){panel.classList.remove('ctx-in-full');d.body.appendChild(panel);}
   stopTimer();clearHL();cur=null;
   pH.textContent=title;pB.textContent='';pW.hidden=true;panel.hidden=false;d.body.classList.add('ctx-open');pH.focus();
 }
@@ -1336,11 +1362,11 @@ function animateEdge(step){
   var s=sec(step.m);if(!s||!step.n||motion.matches){return;}
   var g=s.querySelector('g.edge[data-ns~="'+step.n+'"]')||s.querySelector('g.edge[data-n="'+step.n+'"]'),p=g&&g.querySelector('path:not(.hit)');
   if(!p||!p.getTotalLength||!p.animate){return;}
-  var len=p.getTotalLength(),svg=p.ownerSVGElement;
+  var len=p.getTotalLength(),svg=p.ownerSVGElement,home=(p.closest&&p.closest('.smv-view'))||svg;
   p.style.strokeDasharray=len;
   var a=p.animate([{strokeDashoffset:len},{strokeDashoffset:0}],{duration:1100,easing:'linear'});
   a.onfinish=function(){p.style.strokeDasharray='';};
-  var tok=d.createElementNS('http://www.w3.org/2000/svg','circle');tok.setAttribute('r','5');tok.setAttribute('class','tok');svg.appendChild(tok);
+  var tok=d.createElementNS('http://www.w3.org/2000/svg','circle');tok.setAttribute('r','5');tok.setAttribute('class','tok');tok.setAttribute('pointer-events','none');home.appendChild(tok);
   var t0=null;
   function frame(ts){
     if(!tok.parentNode){return;}
@@ -1353,6 +1379,7 @@ function animateEdge(step){
 }
 function draw(i,animate){
   clearHL(true);cur.i=i;
+  for(var q=0;q<=i;q++){var sq=sec(cur.steps[q].m);if(sq){reveal(sq);}}
   for(var k=0;k<=i;k++){var st=cur.steps[k];mark(st,k===i?(st.problem?'hl-problem':'hl-now'):'hl-done');}
   var step=cur.steps[i];
   if(!step){wCap.textContent='';wCount.textContent='Press Play or Next to start.';}

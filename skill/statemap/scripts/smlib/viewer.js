@@ -46,10 +46,12 @@
   }
 
   /* ---------- layout ---------- */
+  // Ids come from the code under review, so tables keyed by them must not inherit anything ("constructor", "__proto__").
+  function dict() { return Object.create(null); }
   // Items are boxes and points along long paths. Ranks run along the main axis (u); order within a rank across it (v).
   function layout(g, opts) {
     var LR = opts.dir !== 'TB', numbersOnly = opts.labels === 'numbers';
-    var items = {}, order = [];
+    var items = dict(), order = [];
     function add(it) { items[it.id] = it; order.push(it); return it; }
     var startIds = g.start.filter(function (s) { return g.states.some(function (x) { return x.id === s; }); });
     if (startIds.length) { add({ id: '\u0000start', kind: 'startdot', w: 14, h: 14 }); }
@@ -60,6 +62,7 @@
       var h = lines.length * LINE_H + 2 * PAD_Y + (tag ? 15 : 0);
       add({ id: s.id, kind: s.kind || 'normal', sev: s.sev, name: s.name, lines: lines, tag: tag, w: w, h: h, rings: [] });
     });
+    if (!order.length) { return { boxes: [], edges: [], w: 32, h: 32, crossings: 0 }; }
     var edges = [];
     // One label per line, a row per path on it: badge, wording, and the problem tag where there is one.
     function labelFor(list) {
@@ -88,7 +91,7 @@
     function worst(list) {
       return list.reduce(function (m, e) { return e.sev && (!m || SEV_RANK[e.sev] < SEV_RANK[m]) ? e.sev : m; }, null);
     }
-    var groups = {}, gorder = [];
+    var groups = dict(), gorder = [];
     g.edges.forEach(function (e) {  // paths between the same two stages share one line
       if (!items[e.f] || !items[e.t]) { return; }
       var k = e.f + '\u0001' + e.t;
@@ -105,15 +108,19 @@
     });
     startIds.forEach(function (s, i) { edges.push({ e: { n: 0, start: true }, lab: null, f: '\u0000start', t: s }); });
     // Room above a box for a path that rings back to the same stage.
+    // The label also takes room along the flow (it is centred on the box), so its rank is as thick as the label.
     order.forEach(function (it) {
-      it.ringH = 0;
-      (it.rings || []).forEach(function (l) { it.ringH = Math.max(it.ringH, (LR ? l.lab.h : l.lab.w) + 22); });
+      it.ringH = 0; it.ringU = 0;
+      (it.rings || []).forEach(function (l) {
+        it.ringH = Math.max(it.ringH, (LR ? l.lab.h : l.lab.w) + 22);
+        it.ringU = Math.max(it.ringU, LR ? l.lab.w : l.lab.h);
+      });
     });
 
     // 1. Break cycles: depth-first from the start; a path back to a stage on the current route is drawn reversed.
-    var outs = {}; order.forEach(function (it) { outs[it.id] = []; });
+    var outs = dict(); order.forEach(function (it) { outs[it.id] = []; });
     edges.forEach(function (ed) { outs[ed.f].push(ed); });
-    var state = {};
+    var state = dict();
     function dfs(root) {
       var stack = [[root, 0]]; state[root] = 1;
       while (stack.length) {
@@ -128,12 +135,12 @@
     order.forEach(function (it) { if (!state[it.id]) { dfs(it.id); } });
 
     // 2. Layers: longest path from the sources, so every path runs forward one layer or more.
-    var layer = {}, indeg = {};
+    var layer = dict(), indeg = dict();
     order.forEach(function (it) { indeg[it.id] = 0; });
     edges.forEach(function (ed) { indeg[ed.rev ? ed.f : ed.t]++; });
     var queue = order.filter(function (it) { return !indeg[it.id]; }).map(function (it) { return it.id; });
     queue.forEach(function (id) { layer[id] = 0; });
-    var fwd = {}; order.forEach(function (it) { fwd[it.id] = []; });
+    var fwd = dict(); order.forEach(function (it) { fwd[it.id] = []; });
     edges.forEach(function (ed) { fwd[ed.rev ? ed.t : ed.f].push(ed.rev ? ed.f : ed.t); });
     while (queue.length) {
       var id = queue.shift();
@@ -161,7 +168,7 @@
       var chain = [items[a]];
       for (var r = ra + 1; r < rb; r++) {
         var isLabel = r === ra + 1 && ed.lab;
-        var d = { id: 'd' + chains.length + '_' + r, kind: isLabel ? 'label' : 'dummy', w: isLabel ? ed.lab.w : 0,
+        var d = { id: '\u0000d' + chains.length + '_' + r, kind: isLabel ? 'label' : 'dummy', w: isLabel ? ed.lab.w : 0,
                   h: isLabel ? ed.lab.h : 2, ed: ed, ringH: 0 };
         put(d, r); chain.push(d);
       }
@@ -170,7 +177,7 @@
     for (var ri = 0; ri < ranks.length; ri++) { ranks[ri] = ranks[ri] || []; }
 
     // 4. Order within each rank to cut crossings: barycentre sweeps, keeping the best, then neighbour swaps.
-    var up = {}, down = {};
+    var up = dict(), down = dict();
     function key(it) { return it.id; }
     chains.forEach(function (ch) {
       for (var i = 0; i + 1 < ch.length; i++) {
@@ -330,7 +337,7 @@
     });
     var uPos = [], u = 0;
     for (var r3 = 0; r3 < ranks.length; r3++) {
-      var thick = ranks[r3].reduce(function (m, itm) { return Math.max(m, su(itm)); }, 0);
+      var thick = ranks[r3].reduce(function (m, itm) { return Math.max(m, su(itm), itm.ringU || 0); }, 0);
       uPos[r3] = { start: u, size: thick };
       u += thick + (gapSize[r3] || 30);
     }
@@ -370,8 +377,11 @@
       if (lbl) { var c = P(lbl.u, lbl.v); owner.labelAt = { x: c[0], y: c[1] }; }
     });
     var boxes = order.map(function (itm) {
-      var c = P(itm.u, boxV(itm));
-      return { it: itm, x: c[0] - itm.w / 2, y: c[1] - itm.h / 2, cx: c[0], cy: c[1] };
+      var c = P(itm.u, boxV(itm)), bx = c[0] - itm.w / 2, by = c[1] - itm.h / 2;
+      (itm.rings || []).forEach(function (lp) {  // where the label of a path back into this stage sits
+        lp.at = LR ? { x: c[0], y: by - 16 - lp.lab.h / 2 - 2 } : { x: bx + itm.w + 16 + 2 + lp.lab.w / 2, y: c[1] };
+      });
+      return { it: itm, x: bx, y: by, cx: c[0], cy: c[1] };
     });
     var size = P(u - (gapSize[ranks.length - 1] || 30), maxV);
     var W = LR ? size[0] + M : (maxV - minV) + 2 * M, H = LR ? (maxV - minV) + 2 * M : size[1] + M;
@@ -418,7 +428,7 @@
       el('path', { d: 'M0.5 1 L9 5 L0.5 9 Z', fill: colour }, m);
       return 'url(#' + id + ')';
     }
-    var markers = {};
+    var markers = dict();
     function arrow(colour) { if (!markers[colour]) { markers[colour] = marker(uid + '-a' + Object.keys(markers).length, colour); } return markers[colour]; }
     var view = el('g', { 'class': 'smv-view' }, svg);
     var lineLayer = el('g', {}, view), labelLayer = el('g', {}, view), boxLayer = el('g', {}, view);
@@ -502,11 +512,11 @@
         if (opts.dir !== 'TB') {
           var x1 = b.x + it.w * 0.62, x2 = b.x + it.w * 0.38, top = b.y - 16;
           d = 'M' + x1 + ' ' + b.y + ' C' + x1 + ' ' + top + ' ' + x2 + ' ' + top + ' ' + x2 + ' ' + b.y;
-          lx = b.cx; ly = top - lp.lab.h / 2 - 2;
+          lx = lp.at.x; ly = lp.at.y;
         } else {
           var y1 = b.y + it.h * 0.35, y2 = b.y + it.h * 0.65, xr = b.x + it.w, out = xr + 16;
           d = 'M' + xr + ' ' + y1 + ' C' + out + ' ' + y1 + ' ' + out + ' ' + y2 + ' ' + xr + ' ' + y2;
-          lx = out + 2 + lp.lab.w / 2; ly = b.cy;
+          lx = lp.at.x; ly = lp.at.y;
         }
         el('path', { d: d, fill: 'none', stroke: st.colour, 'stroke-width': st.width, 'marker-end': arrow(st.colour) }, lg);
         drawLabel(labelLayer, { lab: lp.lab, e: lp.e }, lx, ly, st, lg);
@@ -516,22 +526,26 @@
   }
 
   /* ---------- the component ---------- */
-  var instances = [];
+  var instances = [], seq = 0, globalsOn = false;
+  var XML_BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;  // cannot appear in a saved SVG picture
   function button(bar, label, title, fn) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'smv-btn'; b.textContent = label; b.title = title; b.setAttribute('aria-label', title);
     b.addEventListener('click', fn); bar.appendChild(b); return b;
   }
+  function settle(p) { if (p && p.then) { p.then(null, function () {}); } }  // a refused promise is not an error to show
 
   function Viewer(host) {
-    var g = JSON.parse(host.getAttribute('data-g'));
+    var g = JSON.parse(host.getAttribute('data-g'), function (k, v) { return typeof v === 'string' ? v.replace(XML_BAD, '') : v; });
     var self = this, big = g.edges.length > 24 || g.states.length > 18;
-    var opts = { dir: 'auto', labels: big ? 'numbers' : 'full', path: g.path || null, uid: host.id || ('smv' + instances.length) };
+    // The marker ids of each drawing must differ from every other drawing's: a counter, not the page id.
+    var opts = { dir: 'auto', labels: big ? 'numbers' : 'full', path: g.path || null, uid: 'smv' + (seq++) };
     opts.pathStates = new Set();
     if (g.path) {
       g.edges.forEach(function (e) { if (g.path.indexOf(e.n) >= 0) { opts.pathStates.add(e.f); opts.pathStates.add(e.t); } });
     }
     var focusOn = null, scale = 1, tx = 0, ty = 0, lay = null, svg = null;
+    var laidOut = false, touched = false, printing = false, lastW = 0, lastH = 0;
     var wrapEl = document.createElement('div'); wrapEl.className = 'smv';
     var bar = document.createElement('div'); bar.className = 'smv-bar'; bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', 'Controls for the drawing of ' + g.title);
@@ -572,20 +586,35 @@
       say(picking ? 'Pick a stage to focus on.' : '');
     });
     var picking = false;
+    function guestsHome() {  // an explanation opened in full screen goes back to the page when full screen ends
+      var g = wrapEl.querySelector('.ctx-in-full');
+      if (g) { g.classList.remove('ctx-in-full'); document.body.appendChild(g); }
+    }
+    function fullByClass() { if (!wrapEl.classList.toggle('smv-full')) { guestsHome(); } setTimeout(fit, 60); }
+    this.isFull = function () { return document.fullscreenElement === wrapEl || wrapEl.classList.contains('smv-full'); };
+    this.wrap = wrapEl;
     button(bar, 'Full screen', 'Show the drawing full screen', function () {
-      if (document.fullscreenElement) { document.exitFullscreen(); return; }
-      if (wrapEl.requestFullscreen) { wrapEl.requestFullscreen().then(function () { setTimeout(fit, 60); }); }
-      else { wrapEl.classList.toggle('smv-full'); setTimeout(fit, 60); }
+      if (document.fullscreenElement === wrapEl) { settle(document.exitFullscreen()); return; }
+      if (wrapEl.classList.contains('smv-full')) { fullByClass(); return; }
+      var asked = null;
+      try { asked = wrapEl.requestFullscreen ? wrapEl.requestFullscreen() : null; } catch (err) { asked = null; }
+      if (asked && asked.then) { asked.then(function () { setTimeout(fit, 60); }, fullByClass); }  // refused (an iframe, say): fill the page instead
+      else if (!asked) { fullByClass(); }
     });
     button(bar, 'Download', 'Download this drawing as an SVG picture', function () {
-      var copy = svg.cloneNode(true);
-      copy.setAttribute('xmlns', NS);
+      var copy = svg.cloneNode(true);  // the whole drawing at its own size, not the part in view
+      copy.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
+      copy.setAttribute('width', lay.w); copy.setAttribute('height', lay.h);
       copy.querySelector('.smv-view').removeAttribute('transform');
+      copy.querySelectorAll('.tok').forEach(function (n) { n.parentNode.removeChild(n); });
       copy.setAttribute('style', 'font-family:' + FONT + ';background:#fff');
+      var xml = new XMLSerializer().serializeToString(copy).replace(XML_BAD, '');
+      var url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
       var a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([copy.outerHTML], { type: 'image/svg+xml' }));
+      a.href = url;
       a.download = (g.title || 'state-machine').replace(/[^\w.-]+/g, '-') + '.svg';
       document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 0);
     });
 
     function say(s) { status.textContent = s; }
@@ -601,6 +630,27 @@
       var w = host.clientWidth || 700, h = Math.max(220, Math.min(window.innerHeight * 0.72, 760));
       return Math.min(w / l.w, h / l.h, 1);
     }
+    // Highlights (a walk, an explained path) live on the drawing's elements; a rebuild carries them across.
+    var HL = ['hl-done', 'hl-now', 'hl-problem'];
+    var HL_KINDS = [['node', 'data-state'], ['edge', 'data-n'], ['edge-row', 'data-n'], ['smv-label', 'data-ns']];
+    function saveHL() {
+      var out = [];
+      if (!svg) { return out; }
+      HL_KINDS.forEach(function (k) {
+        svg.querySelectorAll('g.' + k[0]).forEach(function (n) {
+          var cls = HL.filter(function (c) { return n.classList.contains(c); });
+          if (cls.length) { out.push({ kind: k[0], attr: k[1], val: n.getAttribute(k[1]), cls: cls }); }
+        });
+      });
+      return out;
+    }
+    function restoreHL(list) {
+      list.forEach(function (h) {
+        svg.querySelectorAll('g.' + h.kind).forEach(function (n) {
+          if (n.getAttribute(h.attr) === h.val) { h.cls.forEach(function (c) { n.classList.add(c); }); }
+        });
+      });
+    }
     function build() {
       FONT = getComputedStyle(host).fontFamily || FONT;
       var sub = subGraph();
@@ -609,18 +659,23 @@
         opts.dir = scaleFor(tb) > scaleFor(lr) * 1.15 && scaleFor(tb) >= READABLE ? 'TB' : 'LR';
         setDirBtn();
       }
-      lay = layout(sub, opts);
+      var made = layout(sub, opts), fresh = draw(sub, made, opts), marked = saveHL();
+      lay = made; laidOut = false;
       if (svg) { svg.remove(); }
-      svg = draw(sub, lay, opts);
+      svg = fresh;
       svg.style.fontFamily = FONT;
       view.insertBefore(svg, mini);
+      restoreHL(marked);
       buildMini();
       say((focusOn ? 'Focused on one stage and its neighbours. ' : '') +
           (lay.crossings ? 'Lines cross in ' + lay.crossings + ' place' + (lay.crossings > 1 ? 's' : '') + '. ' : ''));
     }
     function portSize() { return { w: view.clientWidth, h: view.clientHeight }; }
+    function shown() { return view.clientWidth > 0 && view.clientHeight > 0; }  // a hidden section has no size to fit
     function apply() {
       var p = portSize();
+      if (!p.w || !p.h || printing) { return; }
+      laidOut = true; lastW = p.w; lastH = p.h;
       // Keep at least part of the drawing in view.
       tx = Math.min(p.w - 40, Math.max(40 - lay.w * scale, tx));
       ty = Math.min(p.h - 40, Math.max(40 - lay.h * scale, ty));
@@ -637,8 +692,11 @@
       if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = h + 'px'; }
     }
     function opening() {  // the whole drawing if it fits readably; else readable, from the start, with the minimap
-      sizePort();
-      var p = portSize(), f = Math.min(p.w / lay.w, p.h / lay.h, 1);
+      if (!shown()) { return; }
+      touched = false; sizePort();
+      var p = portSize();
+      if (!p.w || !p.h) { return; }
+      var f = Math.min(p.w / lay.w, p.h / lay.h, 1);
       if (f >= READABLE) { fit(); return; }
       scale = READABLE;
       var st = svg.querySelector('.smv-start') || svg.querySelector('g.node rect');
@@ -648,19 +706,30 @@
       apply();
     }
     function fit() {
-      sizePort();
+      if (!shown()) { return; }
+      touched = false; sizePort();
       var p = portSize();
+      if (!p.w || !p.h) { return; }
       var s = Math.min(p.w / lay.w, p.h / lay.h, 1.25);
       scale = s; tx = (p.w - lay.w * s) / 2; ty = (p.h - lay.h * s) / 2; apply();
     }
     function setScale(s, centre, at) {
       var p = portSize(), ax = at ? at[0] : p.w / 2, ay = at ? at[1] : p.h / 2;
+      if (!p.w || !p.h) { return; }
+      touched = true;
       s = Math.max(0.15, Math.min(4, s));
       tx = ax - (ax - tx) * (s / scale); ty = ay - (ay - ty) * (s / scale); scale = s;
       if (centre === true && s === 1) { tx = Math.min(tx, 0) ; }
       apply();
     }
     function zoomBy(f, at) { setScale(scale * f, false, at); }
+    // The port's size changed: a drawing never laid out (it was hidden) opens now; one the reader has not moved refits;
+    // one they have zoomed or panned keeps its place and only takes the new size.
+    function resized() {
+      var p = portSize();
+      if (!p.w || !p.h || (p.w === lastW && p.h === lastH && laidOut)) { return; }
+      if (!laidOut || !touched) { opening(); } else { apply(); }
+    }
 
     /* minimap: shown when the drawing is bigger than the view */
     var miniSvg = null, miniBox = null;
@@ -669,6 +738,10 @@
       miniSvg = svg.cloneNode(true);
       miniSvg.removeAttribute('class');
       miniSvg.querySelectorAll('[tabindex]').forEach(function (n) { n.removeAttribute('tabindex'); n.removeAttribute('role'); });
+      // The copy is only a map: it must not look like stages and paths to the page's click handlers.
+      miniSvg.querySelectorAll('g.node,g.edge,g.edge-row').forEach(function (n) {
+        n.removeAttribute('class'); n.removeAttribute('data-state'); n.removeAttribute('data-n'); n.removeAttribute('data-ns');
+      });
       miniSvg.setAttribute('aria-hidden', 'true');
       miniSvg.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
       miniSvg.querySelector('.smv-view').removeAttribute('transform');
@@ -687,8 +760,10 @@
       miniBox.setAttribute('width', p.w / scale); miniBox.setAttribute('height', p.h / scale);
     }
     mini.addEventListener('click', function (e) {
+      e.stopPropagation();  // moving about the map is not asking for an explanation
       var r = miniSvg.getBoundingClientRect(), p = portSize();
       var x = (e.clientX - r.left) / r.width * lay.w, y = (e.clientY - r.top) / r.height * lay.h;
+      touched = true;
       tx = p.w / 2 - x * scale; ty = p.h / 2 - y * scale; apply();
     });
 
@@ -720,6 +795,7 @@
       var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 4) { return; }
       if (!drag.moved) { drag.moved = true; view.setPointerCapture(e.pointerId); view.classList.add('dragging'); }
+      touched = true;
       tx = drag.tx + dx; ty = drag.ty + dy; apply();
     });
     function endDrag(e) {
@@ -751,10 +827,10 @@
       else if (k === '-' || k === '_') { zoomBy(0.8); }
       else if (k === '0') { fit(); }
       else if (k === '1') { setScale(1); }
-      else if (k === 'ArrowLeft') { tx += step; apply(); }
-      else if (k === 'ArrowRight') { tx -= step; apply(); }
-      else if (k === 'ArrowUp') { ty += step; apply(); }
-      else if (k === 'ArrowDown') { ty -= step; apply(); }
+      else if (k === 'ArrowLeft') { touched = true; tx += step; apply(); }
+      else if (k === 'ArrowRight') { touched = true; tx -= step; apply(); }
+      else if (k === 'ArrowUp') { touched = true; ty += step; apply(); }
+      else if (k === 'ArrowDown') { touched = true; ty -= step; apply(); }
       else { return; }
       e.preventDefault();
     });
@@ -786,32 +862,95 @@
     });
     function centreOn(node) {
       var r = node.querySelector('rect'), p = portSize();
+      if (!p.w || !p.h) { return; }
       var x = +r.getAttribute('x') + +r.getAttribute('width') / 2, y = +r.getAttribute('y') + +r.getAttribute('height') / 2;
       if (scale < 0.8) { scale = 1; }
+      touched = true;
       tx = p.w / 2 - x * scale; ty = p.h / 2 - y * scale; apply();
     }
-    document.addEventListener('fullscreenchange', function () {
-      if (document.fullscreenElement === wrapEl) { view.style.height = ''; }
-      setTimeout(fit, 60);
-    });
-    window.addEventListener('resize', function () { if (svg) { fit(); } });
 
-    host.innerHTML = '';
-    host.appendChild(wrapEl);
-    host.classList.add('smv-ready');
-    build(); opening();
+    // What the page-wide handlers (below) ask of this drawing.
+    var wasFull = false;
+    this.fullChanged = function () {  // only the drawing that entered or left full screen refits
+      var now = document.fullscreenElement === wrapEl;
+      if (now === wasFull) { return; }
+      wasFull = now;
+      if (now) { view.style.height = ''; } else { guestsHome(); }
+      setTimeout(fit, 60);
+    };
+    this.exitFull = function () {
+      if (document.fullscreenElement === wrapEl && document.exitFullscreen) { settle(document.exitFullscreen()); }
+      if (wrapEl.classList.contains('smv-full')) { wrapEl.classList.remove('smv-full'); guestsHome(); setTimeout(fit, 60); }
+    };
+    this.forPrint = function (on) {  // on paper the whole drawing shows, not the part in view
+      printing = on;
+      if (!svg || !lay) { return; }
+      if (on) {
+        svg.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
+        svg.setAttribute('width', lay.w); svg.setAttribute('height', lay.h);
+        svg.querySelector('.smv-view').removeAttribute('transform');
+        wrapEl.classList.add('smv-printing');
+      } else { wrapEl.classList.remove('smv-printing'); apply(); }
+    };
+    this.resized = resized;
+
+    // Nothing on the page changes until the drawing has been built: a failure leaves the plain fallback as it was.
+    build();
+    var fallback = Array.prototype.slice.call(host.childNodes);
+    try {
+      host.textContent = '';
+      host.appendChild(wrapEl);
+      host.classList.add('smv-ready');
+      opening();
+    } catch (err) {
+      host.textContent = '';
+      fallback.forEach(function (n) { host.appendChild(n); });
+      host.classList.remove('smv-ready');
+      throw err;
+    }
+    if (window.ResizeObserver) { new ResizeObserver(function () { resized(); }).observe(view); }
     this.host = host; this.svg = function () { return svg; };
     instances.push(this);
+    installGlobals();
+  }
+
+  // One handler each for the whole page, however many drawings it holds.
+  function installGlobals() {
+    if (globalsOn) { return; }
+    globalsOn = true;
+    document.addEventListener('fullscreenchange', function () { instances.forEach(function (i) { i.fullChanged(); }); });
+    window.addEventListener('beforeprint', function () { instances.forEach(function (i) { i.forPrint(true); }); });
+    window.addEventListener('afterprint', function () { instances.forEach(function (i) { i.forPrint(false); }); });
+    if (!window.ResizeObserver) {  // no observer: one throttled handler, which skips drawings whose size did not change
+      var queued = false;
+      window.addEventListener('resize', function () {
+        if (queued) { return; }
+        queued = true;
+        requestAnimationFrame(function () { queued = false; instances.forEach(function (i) { i.resized(); }); });
+      });
+    }
+  }
+
+  function make(h) {
+    if (!h || h.classList.contains('smv-ready') || h.classList.contains('smv-failed')) { return; }
+    try { new Viewer(h); }
+    catch (err) {  // keep the plain fallback; never take the rest of the page down
+      h.classList.add('smv-failed');
+      if (window.console && console.error) { console.error('statemap viewer:', err); }
+    }
   }
 
   function start(root) {
-    var hosts = (root || document).querySelectorAll('.smv-host:not(.smv-ready)');
-    if (!('IntersectionObserver' in window)) { hosts.forEach(function (h) { new Viewer(h); }); return; }
+    var hosts = (root || document).querySelectorAll('.smv-host:not(.smv-ready):not(.smv-failed)');
+    if (!('IntersectionObserver' in window)) { hosts.forEach(make); return; }
     var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (en) { if (en.isIntersecting && !en.target.classList.contains('smv-ready')) { io.unobserve(en.target); new Viewer(en.target); } });
+      entries.forEach(function (en) { if (en.isIntersecting) { io.unobserve(en.target); make(en.target); } });
     }, { rootMargin: '400px' });
     hosts.forEach(function (h) { io.observe(h); });
   }
-  window.SMV = { start: start, ensure: function (h) { if (h && !h.classList.contains('smv-ready')) { new Viewer(h); } }, layout: layout };
+  window.SMV = { start: start, ensure: make,
+                 exitFull: function () { instances.forEach(function (i) { i.exitFull(); }); },
+                 fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
+                 layout: layout };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
 })();
