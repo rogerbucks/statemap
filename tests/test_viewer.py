@@ -1861,5 +1861,67 @@ class QuickTooltip(unittest.TestCase):
         self.assertGreaterEqual(contrast("#FFFFFF", "#202124"), 4.5)
 
 
+
+SEV_HARNESS = r"""
+global.window = {};
+function Node(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.textContent = ''; }
+Node.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+Node.prototype.appendChild = function (n) { this.kids.push(n); return n; };
+global.document = { readyState: 'complete', querySelectorAll: function () { return []; },
+  createElementNS: function (ns, tag) { return new Node(tag); },
+  createElement: function () { return { getContext: function () { return { font: '', measureText: function (t) { return { width: t.length * 7 }; } }; } }; } };
+require(process.argv[process.argv.length - 1]);
+var g = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+var svg = window.SMV.draw(g, window.SMV.layout(g, { dir: 'LR', labels: 'full' }), { uid: 'x', labels: 'full' });
+var out = {};
+(function walk(n) {
+  if (n.tag === 'g' && /\bnode\b/.test(n.attrs['class'] || '')) {
+    var o = { rings: [], text: [] };
+    n.kids.forEach(function (k) {
+      if (k.tag === 'circle' && k.attrs['class'] === 'body') { o.fill = k.attrs.fill; o.stroke = k.attrs.stroke; }
+      if (k.tag === 'circle' && k.attrs['class'] === 'sev-ring') { o.rings.push(k.attrs.stroke); }
+      if (k.tag === 'text') { o.text.push(k.attrs.fill); }
+    });
+    o.label = n.attrs['aria-label'];
+    out[n.attrs['data-state']] = o;
+  }
+  n.kids.forEach(walk);
+})(svg);
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(NODE, "needs node to draw the picture")
+class QuietSeverities(unittest.TestCase):
+    """A low or info problem on a stage stays quiet beside the pale stages; medium and worse keep the strong fill."""
+
+    def test_low_and_info_keep_the_soft_tint_and_show_the_severity_in_the_outline_and_ring(self):
+        sevs = ["low", "info", "medium", "high", "critical", None]
+        names = [f"s_{x or 'none'}" for x in sevs]
+        g = graph(names, [(a, b, "next") for a, b in zip(names, names[1:])])
+        for st, sev in zip(g["states"], sevs):
+            st["sev"] = sev
+        done = subprocess.run([NODE, "-e", SEV_HARNESS, str(VIEWER)], input=json.dumps(g), capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout)
+        grey = {"low": "#5F6368", "info": "#6E7378"}
+        for sev in ("low", "info"):
+            o = got[f"s_{sev}"]
+            self.assertEqual(o["fill"], "#E6ECF7", f"a {sev} stage keeps the soft-tint fill")
+            self.assertEqual(set(o["text"]), {"#1B2547"}, f"a {sev} stage keeps its dark words")
+            self.assertEqual(o["stroke"], grey[sev], f"a {sev} stage's outline is in the severity grey")
+            self.assertEqual(o["rings"], [grey[sev]], "and the ring says it without colour alone")
+            self.assertIn("open problem: " + sev, o["label"])
+        for sev, colour in (("medium", "#9A5B00"), ("high", "#C2410C"), ("critical", "#B3261E")):
+            o = got[f"s_{sev}"]
+            self.assertEqual(o["fill"], colour, f"a {sev} stage keeps its strong fill")
+            self.assertEqual(set(o["text"]), {"#FFFFFF"})
+            self.assertEqual(o["rings"], [colour])
+        plain_stage = got["s_none"]
+        self.assertEqual((plain_stage["fill"], plain_stage["stroke"], plain_stage["rings"]), ("#E6ECF7", "#2B3A67", []))
+        self.assertGreaterEqual(contrast("#5F6368", "#E6ECF7"), 3.0, "the low outline stands out from the soft tint")
+        self.assertGreaterEqual(contrast("#6E7378", "#E6ECF7"), 3.0, "the info outline stands out from the soft tint")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,8 +11,10 @@ import re
 import shutil
 import unittest
 
+import fallback_geometry
+
 from helpers import ROOT, gold_out, machine, model, run
-from smlib import plain, render
+from smlib import geom, plain, render
 from smlib.checks import CHECKS, LIFECYCLE
 
 QUESTIONS = ["Why it matters", "If it is not fixed", "Where in the code", "What to do", "How sure we are"]
@@ -363,6 +365,43 @@ class Walks(unittest.TestCase):
         self.assertFalse(any(s.get("end") for s in steps[:-1]))
         self.assertEqual(plain.normal_flow(machine("x:y", ["a"], [], initial=["a"])), [])
 
+    def labelled(self):
+        m = self.build()
+        words = {"done": "the working copy has been deleted", "stuck": "waiting on a reply that never comes",
+                 "island": "kept apart from the rest", "mid": "halfway there"}
+        for s in m["states"]:
+            if s["id"] in words:
+                s["label"] = words[s["id"]]
+        return m, words
+
+    def test_every_caption_names_a_stage_in_the_same_words_as_the_drawing(self):
+        m, words = self.labelled()
+        drawn = {s["name"] for s in render.viewer_data(m, Drawings().ctx(m))["states"]}
+        self.assertTrue(set(words.values()) <= drawn, "the drawing uses the plain labels")
+        end = plain.normal_flow(m)[-1]["caption"]
+        self.assertEqual(end, "It finishes in “the working copy has been deleted”.")
+        captions = [
+            plain.walk_for_finding(self.finding("dead-end-state", "stuck", m), model(m), "It cannot move on.")[-1]["caption"],
+            plain.walk_for_finding(self.finding("unreachable-state", "island", m), model(m), "Nothing leads here.")[0]["caption"],
+        ]
+        self.assertIn("“waiting on a reply that never comes”", captions[0])
+        self.assertIn("“kept apart from the rest”", captions[1])
+        # A move from a stage nothing reaches names that stage by its label too.
+        m["transitions"].append({"id": "t9", "from": "island", "to": "done", "event": "z", "channel": "internal", "sources": ["code"]})
+        cap = plain.walk_for_finding(self.finding("unhandled-failure", "t9", m), model(m), "Nothing handles it.")[0]["caption"]
+        self.assertIn("“kept apart from the rest”", cap)
+        for c in captions + [end, cap]:
+            for code_name in ("island", "stuck", "“done”"):
+                self.assertNotIn(code_name, c, "a stage named by its code name, not the words the drawing shows")
+
+    def test_finding_sentences_name_stages_by_their_plain_labels(self):
+        m, _ = self.labelled()
+        f = self.finding("dead-end-state", "stuck", m)
+        self.assertEqual(plain._values(f, model(m))["state"], "waiting on a reply that never comes")
+        f = self.finding("unhandled-failure", "t2", m)
+        v = plain._values(f, model(m))
+        self.assertEqual((v["t_from"], v["t_to"]), ("halfway there", "waiting on a reply that never comes"))
+
     def test_a_stage_explains_how_you_get_there_and_what_happens_next(self):
         m = self.build()
         ex = plain.state_explain(m, "mid")
@@ -374,7 +413,8 @@ class Walks(unittest.TestCase):
 
 
 class Geometry(unittest.TestCase):
-    """The drawing itself: nothing off the canvas, no number hidden under another, no label under a box."""
+    """The built-in drawing (shown with scripting off, and before the live viewer builds), checked by measuring it:
+    nothing off the canvas, nothing touching anything it is not part of, every word whole and beside its own line."""
 
     def svgs(self):
         out = gold_out()
@@ -383,46 +423,122 @@ class Geometry(unittest.TestCase):
             raw = next(out.glob("*.report.html")).read_text()
         finally:
             shutil.rmtree(out, ignore_errors=True)
-        return re.findall(r"<svg class=\"sm\".*?</svg>", raw, re.S)
+        return fallback_geometry.SVG_RE.findall(raw)
 
-    @staticmethod
-    def parts(svg):
-        w, h = map(float, re.search(r'viewBox="0 0 (\d+) (\d+)"', svg).groups())
-        circles = [(float(x), float(y)) for x, y in re.findall(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="9"', svg)]
-        rects = [tuple(map(float, r)) for r in re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"', svg)]
-        labels = [(float(x), float(y), t) for x, y, t in re.findall(r'<text x="(-?[\d.]+)" y="([\d.]+)" class="el" text-anchor="middle">([^<]*)</text>', svg)]
-        nums = [float(n) for p in re.findall(r'<path d="(M[^"]*)"', svg.split("</defs>")[1]) for n in re.findall(r"-?\d+\.?\d*", p)]
-        return w, h, circles, rects, labels, nums
+    def assertClean(self, svg):
+        self.assertEqual(fallback_geometry.problems(svg), [])
 
-    def test_the_fixture_drawings_stay_on_the_canvas_with_clear_numbers_and_labels(self):
+    def test_the_fixture_drawings_pass_the_geometry_check(self):
         svgs = self.svgs()
         self.assertTrue(svgs)
         for svg in svgs:
-            w, h, circles, rects, labels, nums = self.parts(svg)
-            self.assertTrue(all(-1 <= n <= max(w, h) + 1 for n in nums), "a path runs off the canvas")
-            for i, a in enumerate(circles):
-                for b in circles[i + 1:]:
-                    self.assertGreaterEqual(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5, 17, "two path numbers overlap")
-            for x, y, text in labels:
-                half = len(html.unescape(text)) * 5.6 / 2
-                self.assertGreaterEqual(x - half, 0)
-                self.assertLessEqual(x + half, w)
-                for rx, ry, rw, rh in rects:
-                    self.assertFalse(rx < x + half and rx + rw > x - half and ry < y and ry + rh > y - 11, f"label {text!r} sits on a box")
-            if labels:
-                self.assertGreater(svg.index('class="el"'), svg.rindex("<rect"), "labels are drawn after the boxes")
+            self.assertClean(svg)
+            self.assertNotIn("…", "".join(re.findall(r"<text[^>]*>([^<]*)</text>", svg)), "a word cut short")
 
-    def test_a_busy_synthetic_machine_keeps_numbers_apart_and_lanes_on_the_canvas(self):
+    def test_a_busy_synthetic_machine_is_clean_too(self):
         m = Drawings().plan_like()
         m["transitions"] += [{"id": f"s{i}", "from": "a", "to": "a", "event": f"s{i}"} for i in range(2)]
         m["transitions"] += [{"id": f"b{i}", "from": "shown", "to": "start", "event": f"b{i}"} for i in range(3)]
-        d = Drawings()
-        svg = render.layout_svg(m, d.ctx(m))
-        w, h, circles, rects, labels, nums = self.parts(svg)
-        self.assertTrue(all(-1 <= n <= max(w, h) + 1 for n in nums))
-        for i, a in enumerate(circles):
-            for b in circles[i + 1:]:
-                self.assertGreaterEqual(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5, 17)
+        svg = render.layout_svg(m, Drawings().ctx(m))
+        self.assertClean(svg)
+
+    def long_words(self):
+        name = "a stage whose name is far too long to fit on a single line of any sensible box"
+        states = ["start", "middle_stage", "end"]
+        ts = [{"from": "start", "to": "middle_stage", "event": "go",
+               "label": "the courier says the parcel has been handed over at the door and signed for by someone"},
+              {"from": "middle_stage", "to": "middle_stage", "event": "again",
+               "label": "the same step is tried once more after a short wait because the other side was busy"},
+              {"from": "middle_stage", "to": "end", "event": "done", "label": "every part has been checked and nothing is left to do"},
+              {"from": "end", "to": "start", "event": "reset", "label": "someone asks to start the whole thing again from the very top"}]
+        m = machine("x:long", states, ts, initial=["start"])
+        m["states"][1]["label"] = name
+        return m, name
+
+    def test_long_words_wrap_and_are_never_cut(self):
+        m, name = self.long_words()
+        svg = render.layout_svg(m, Drawings().ctx(m))
+        self.assertClean(svg)
+        texts = [html.unescape(t) for t in re.findall(r"<text[^>]*>([^<]*)</text>", svg)]
+        self.assertFalse([t for t in texts if "…" in t], "nothing is cut short with an ellipsis")
+        self.assertEqual(" ".join(t for t in texts if t in name), name, "the stage's whole name is in its box, over several lines")
+        for label in [t["label"] for t in m["transitions"]]:
+            self.assertIn(label, " ".join(texts), "every path's words are there in full")
+        self.assertTrue(all(len(t) <= 24 for t in texts if t in name), "the name wraps at a sensible width")
+
+    def test_no_code_path_cuts_a_label_short(self):
+        src = (ROOT / "skill/statemap/scripts/smlib/render.py").read_text()
+        drawing = src[src.index("# ---------- diagram ----------"):src.index("def term(")]
+        self.assertNotIn("…", drawing.replace('"…"', ""), "the built-in drawing never cuts words with an ellipsis")
+        self.assertNotIn("edge_short(t, m, min(", drawing)
+
+    def test_problem_stages_low_and_info_stay_quiet_medium_and_worse_are_filled(self):
+        sevs = ["low", "info", "medium", "high", "critical"]
+        states = [f"s_{x}" for x in sevs] + ["s_none"]
+        m = machine("x:sev", states, [{"from": a, "to": b, "event": "e"} for a, b in zip(states, states[1:])], initial=["s_low"])
+        ctx = Drawings().ctx(m)
+        for sev in sevs:
+            ctx.state_flags[(m["id"], f"s_{sev}")] = sev
+        svg = render.layout_svg(m, ctx)
+        self.assertClean(svg)
+        soft = ctx.style["state_kinds"]["normal"]
+        for sev in sevs:
+            node = re.search(rf'<g class="node sev-{sev}" data-state="s_{sev}">.*?</g>', svg).group(0)
+            body = re.search(r"<rect [^>]*>", node).group(0)
+            colour = ctx.sev_colour(sev)
+            self.assertIn('class="sev-ring"', node, "a ring, not colour alone")
+            self.assertRegex(node, rf'class="sev-ring"[^>]*stroke="{colour}"')
+            self.assertIn(f"▲ {sev}</text>", node, "and the word")
+            if sev in ("low", "info"):
+                self.assertIn(f'fill="{soft["fill"]}"', body, f"a {sev} stage keeps the soft tint")
+                self.assertIn(f'stroke="{colour}"', body, f"a {sev} stage's outline is the severity grey")
+                self.assertNotIn('fill="#FFFFFF"', node)
+            else:
+                self.assertIn(f'fill="{colour}"', body, f"a {sev} stage is filled with its colour")
+                self.assertIn(f'stroke="{colour}"', body, f"a {sev} stage's outline is its severity colour, never another")
+                self.assertIn('fill="#FFFFFF"', node)
+
+    def test_a_flagged_stage_of_another_kind_is_outlined_in_its_severity_not_its_kind_colour(self):
+        m = machine("x:kinds", ["a", "b"], [{"from": "a", "to": "b", "event": "e"}], initial=["a"])
+        m["states"][0]["kind"], m["states"][1]["kind"] = "initial", "error"
+        ctx = Drawings().ctx(m)
+        ctx.state_flags[(m["id"], "a")], ctx.state_flags[(m["id"], "b")] = "high", "medium"
+        svg = render.layout_svg(m, ctx)
+        for sid, sev in (("a", "high"), ("b", "medium")):
+            body = re.search(rf'data-state="{sid}"><title>[^<]*</title>(<rect [^>]*>)', svg).group(1)
+            self.assertIn(f'stroke="{ctx.sev_colour(sev)}"', body)
+
+    def test_the_legend_explains_the_quiet_low_and_info_treatment(self):
+        out = gold_out()
+        try:
+            self.assertEqual(run(out, "render"), 0)
+            raw = next(out.glob("*.report.html")).read_text()
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+        legend = html.unescape(re.sub(r"<[^>]+>", "", re.search(r'<div class="lvl-f howto">.*?</div>', raw, re.S).group(0)))
+        for words in ("A low or info problem stays quiet: the stage keeps its pale fill, with a grey outline and a grey outer ring",
+                      "a low or info one leaves it pale, with a grey outline and outer ring",
+                      "A medium, high or critical problem fills its stage in the severity colour"):
+            self.assertTrue(words in legend, words)
+        self.assertFalse("A thick coloured outline" in legend)
+
+    def test_many_moves_between_two_stages_share_a_stem_and_do_not_stretch_the_box(self):
+        moves = [{"id": f"m{i}", "from": "a", "to": "b", "event": f"e{i}"} for i in range(8)]
+        moves += [{"id": f"c{i}", "from": "a", "to": "c", "event": f"c{i}"} for i in range(4)]
+        m = machine("x:many", ["a", "b", "c"], moves, initial=["a"])
+        svg = render.layout_svg(m, Drawings().ctx(m))
+        self.assertClean(svg)
+        for sid in ("a", "b", "c"):
+            h = float(re.search(rf'data-state="{sid}"><title>[^<]*</title><rect [^>]*height="([\d.]+)"', svg).group(1))
+            self.assertLessEqual(h, 48, f"stage {sid}'s box stays a normal height: its lines share stems, not a tall side")
+
+    def test_the_text_estimate_is_at_least_as_wide_as_the_page_draws_it(self):
+        # Widths measured in a browser with the page's own font (the system sans-serif), in px.
+        for s, size, bold, real in (("command", 12, False, 55.7), ("JSON", 12, False, 32.3), ("20", 10, True, 13.5),
+                                    ("WWW", 12, False, 34.9), ("88", 10, True, 14.2), ("88", 11, False, 14.2),
+                                    ("mmm", 11, False, 29.0), ("it", 11, False, 6.8), ("first", 11, False, 20.8)):
+            self.assertGreaterEqual(geom.text_w(s, size, bold), real, f"{s!r} at {size}px")
+        self.assertGreater(geom.text_w("20", 10, True), geom.text_w("20", 10), "bold counts wider")
 
 
 class Wording(unittest.TestCase):

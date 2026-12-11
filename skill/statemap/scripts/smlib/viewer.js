@@ -1473,8 +1473,10 @@
       }
       if (it.kind !== 'state') { return; }
       var quiet = onPath && !opts.pathStates.has(it.id);
-      // A plain stage is pale with a dark outline and dark words; a problem fills it with its colour, the words white.
-      var fill = it.sev ? C.sev[it.sev] : C.state, txt = it.sev ? '#FFFFFF' : C.stateText, edge = it.sev ? C.sev[it.sev] : C.stateLine;
+      // A plain stage is pale with a dark outline and dark words. A medium or worse problem fills it with its colour,
+      // the words white; a low or info one stays quiet: pale with dark words, its outline and ring in the severity grey.
+      var loud = it.sev && SEV_RANK[it.sev] <= SEV_RANK.medium;
+      var fill = loud ? C.sev[it.sev] : C.state, txt = loud ? '#FFFFFF' : C.stateText, edge = it.sev ? C.sev[it.sev] : C.stateLine;
       if (quiet) { fill = C.quietFill; txt = C.quietStateText; edge = C.quiet; }
       var extra = (it.end ? ', an end: no way out' : '') + (it.sev ? ', open problem: ' + it.sev : '');
       var grp = el('g', { 'class': 'node', 'data-state': it.id, 'data-name': it.name, tabindex: 0, role: 'button', 'aria-label': it.name + extra }, boxLayer);

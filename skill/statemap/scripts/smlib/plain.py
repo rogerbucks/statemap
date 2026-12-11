@@ -168,6 +168,15 @@ def state_name(s: dict[str, Any] | str) -> str:
     return humanise(s if isinstance(s, str) else (s.get("label") or s["id"]))
 
 
+def stage_words(m: dict[str, Any] | None, sid: str) -> str:
+    """A stage of a machine by its id, in the same words the drawing and the rest of the report use for it: its
+    plain label when it has one, else its id made readable."""
+    for s in (m or {}).get("states", []):
+        if s["id"] == sid:
+            return state_name(s)
+    return state_name(sid)
+
+
 def guard_plain(guard: str) -> str:
     """A condition turned into a readable one. Only safe rewrites: the original stays in the tooltip and the table."""
     g = " ".join(guard.split())
@@ -565,11 +574,11 @@ def _values(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
     tid = subj.split(":")[-1] if ":" in subj else subj
     if f["check"] == "undeclared-state-ref":
         t_id, _, end = subj.partition(":")
-        v["state"] = humanise(end)
+        v["state"] = stage_words(m, end)
         tid = t_id
     elif f["check"] in ("unreachable-state", "dead-end-state", "wait-without-timeout", "state-kind-conflict",
                         "ui-no-empty-state", "ui-dead-end-screen", "orphan-component"):
-        v["state"] = humanise(subj)
+        v["state"] = stage_words(m, subj)
     if f["check"] in ("mission-capability", "mission-invariant", "ui-friction") and ":" in subj:
         cid = subj.split(":", 1)[1]
         row = next((r for r in model.get("mission_status", []) if r["id"] == cid), None)
@@ -584,16 +593,16 @@ def _values(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
         if len(parts) == 3:
             v["file"], v["kind"], v["symbol"] = parts
     if f["check"] == "cannot-finish":
-        v["states"] = ", ".join(f"“{humanise(s)}”" for s in subj.split(",")[:6])
+        v["states"] = ", ".join(f"“{stage_words(m, s)}”" for s in subj.split(",")[:6])
     if f["check"] == "equivalent-states":
-        v["states"] = " and ".join(f"“{humanise(s)}”" for s in subj.split(",")[:4])
+        v["states"] = " and ".join(f"“{stage_words(m, s)}”" for s in subj.split(",")[:4])
     if f["check"] == "duplicate-machine":
         v["machines"] = ", ".join(f"`{i}`" for i in subj.split("|")[:4])
     if f["check"] == "nondeterministic-transition":
         a, b = (subj.split("|") + ["", ""])[:2]
         ta, tb = _transition(model, mid, a), _transition(model, mid, b)
-        v["t_from"] = humanise((ta or {}).get("from", "…"))
-        v["a_to"], v["b_to"] = humanise((ta or {}).get("to", "…")), humanise((tb or {}).get("to", "…"))
+        v["t_from"] = stage_words(m, (ta or {}).get("from", "…"))
+        v["a_to"], v["b_to"] = stage_words(m, (ta or {}).get("to", "…")), stage_words(m, (tb or {}).get("to", "…"))
         if ta and tb and ta.get("guard_expr") is not None and tb.get("guard_expr") is not None:
             verdict, wit = logic.solve(logic.both(ta["guard_expr"], tb["guard_expr"]))
             if verdict == logic.SAT and wit:
@@ -603,14 +612,14 @@ def _values(f: dict[str, Any], model: dict[str, Any]) -> dict[str, str]:
     elif f["check"] == "uncovered-case":
         m_ = re.search(r"none applies when (.*)\.$", f["message"])
         v["eg"] = m_.group(1) if m_ else "some values"
-        v["t_from"] = humanise(subj.split("|")[0])
+        v["t_from"] = stage_words(m, subj.split("|")[0])
     elif f["check"] == "duplicate-transition":
         a = subj.split("|")[0]
-        v["t_from"] = humanise((_transition(model, mid, a) or {}).get("from", "…"))
+        v["t_from"] = stage_words(m, (_transition(model, mid, a) or {}).get("from", "…"))
     else:
         t = _transition(model, mid, tid)
         if t:
-            v["t_from"], v["t_to"], v["t_event"] = humanise(t["from"]), humanise(t["to"]), t["event"]
+            v["t_from"], v["t_to"], v["t_event"] = stage_words(m, t["from"]), stage_words(m, t["to"]), t["event"]
     if f["check"] == "privilege-escalation":
         m_ = re.search(r"from `([^`]+)` to `([^`]+)`", f["message"])
         v["priv_from"], v["priv_to"] = m_.groups() if m_ else ("a lower level", "a higher level")
@@ -757,7 +766,7 @@ def walk_for_finding(f: dict[str, Any], model: dict[str, Any], what: str) -> lis
         path = shortest_path(m, goal) if goal else []
         if path is None:
             return [{"m": m["id"], "n": _num(m, t["id"]), "state": t["from"], "problem": True,
-                     "caption": _plain_text(f"No way in from the start leads to “{state_name(t['from'])}”, "
+                     "caption": _plain_text(f"No way in from the start leads to “{stage_words(m, t['from'])}”, "
                                         f"so this move can never be reached from where it begins. {problem}")}]
         steps = [_step(m, x, i) for i, x in enumerate(path, 1)]
         last = _step(m, t, len(steps) + 1)
@@ -768,10 +777,10 @@ def walk_for_finding(f: dict[str, Any], model: dict[str, Any], what: str) -> lis
         path = shortest_path(m, {target_s})
         if path is None:
             return [{"m": m["id"], "n": None, "state": target_s, "problem": True,
-                     "caption": _plain_text(f"Nothing leads to “{state_name(target_s)}” from where the machine starts. The problem: {problem}")}]
+                     "caption": _plain_text(f"Nothing leads to “{stage_words(m, target_s)}” from where the machine starts. The problem: {problem}")}]
         steps = [_step(m, x, i) for i, x in enumerate(path, 1)]
         steps.append({"m": m["id"], "n": steps[-1]["n"] if steps else None, "state": target_s, "problem": True,
-                      "caption": _plain_text(f"It ends up in “{state_name(target_s)}”. The problem: {problem}")})
+                      "caption": _plain_text(f"It ends up in “{stage_words(m, target_s)}”. The problem: {problem}")})
         return steps
     return [{"m": m["id"], "n": None, "state": None, "problem": True, "caption": f"The problem: {problem} This is about the whole machine, "
                                               "so no single path is highlighted."}]
@@ -785,7 +794,7 @@ def normal_flow(m: dict[str, Any]) -> list[dict[str, Any]]:
         return []
     steps = [_step(m, t, i) for i, t in enumerate(path, 1)]
     steps.append({"m": m["id"], "n": steps[-1]["n"], "state": steps[-1]["state"], "problem": False, "end": True,
-                  "caption": f"It finishes in “{state_name(steps[-1]['state'])}”."})
+                  "caption": f"It finishes in “{stage_words(m, steps[-1]['state'])}”."})
     return steps
 
 
