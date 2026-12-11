@@ -1783,6 +1783,14 @@ class ViewRules(unittest.TestCase):
         self.assertNotIn("READABLE", self.js, "no smallest size: the drawing always opens whole")
         self.assertIn("return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under);", self.js)
 
+    def test_turning_labels_and_focus_refit_like_the_opening_never_past_actual_size(self):
+        for call in ("setDirBtn(); build(); opening();", "setLabBtn(); build(); opening();",
+                     "focusOn = null; picking = false; build(); opening();", "setFocusBtn(); build(); opening();"):
+            self.assertIn(call, self.js)
+        self.assertNotIn("build(); fit();", self.js, "a rebuilt drawing opens whole at most actual size, like the first time")
+        self.assertIn("add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(); }));", self.js,
+                      "only the Fit control may enlarge a small drawing a little")
+
     def test_the_opening_view_shows_the_drawing_whole_and_leaves_room_for_its_controls(self):
         for o in self.r["opens"]:
             lay, w, h, s = o["l"], o["w"], o["h"], o["s"]
