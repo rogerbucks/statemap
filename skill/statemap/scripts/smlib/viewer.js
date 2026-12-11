@@ -31,9 +31,13 @@
   // Stages are rounded boxes: up to three centred lines, wrapped between STAGE_WRAP_MIN and STAGE_WRAP_MAX px of text,
   // PAD_X either side and PAD_Y above and below, never under STAGE_MIN_W x STAGE_MIN_H. A finishing stage has a second
   // outline END_INSET inside the first (corner radius END_RADIUS); a problem has one RING_GAP outside it.
+  // A DEVIATION from the sizes above, shared with nobody: where a stage's lines cannot meet level (a step of a few px
+  // that reads as a mistake), layout() makes that stage up to JOG_GROW_MAX px taller (wider across the flow), in steps
+  // of 8, and may move a stage that has a single line so its port lines up. The no-script fallback drawing does not do
+  // this, so its boxes can be shorter than the live ones by up to that much; the names still fit either way.
   var FS = 12.5, LINE_H = 16, RING_GAP = 4, PORT = 11;
   var STAGE_RADIUS = 14, PAD_X = 14, PAD_Y = 10, STAGE_MIN_W = 104, STAGE_MIN_H = 40, STAGE_WRAP_MIN = 96, STAGE_WRAP_MAX = 200;
-  var END_INSET = 4, END_RADIUS = 10;
+  var END_INSET = 4, END_RADIUS = 10, JOG_GROW_MAX = 48;
   // Dark boxes: the kind word above the box, the name, then a short purpose.
   var TAB = 16, KFS = 10.5, NAME_MAX = 200, PURPOSE_MAX = 230, BPAD_X = 12, BPAD_Y = 9;
   var KIND_WORD = { outside: 'outside system', sub: 'sub-process', unread: 'not read' };
@@ -307,7 +311,7 @@
     // A box is shorter than a circle was, so where its lines cannot meet level (a step of a few px that reads as a mistake),
     // the stages at the ends of those lines grow a little taller, as far as that helps.
     var extra = dict();
-    for (var round = 0; best.jogs && best.jogIds.length && round < 6; round++) {
+    for (var round = 0; best.jogs && best.jogIds.length && round < JOG_GROW_MAX / 8; round++) {
       var more = Object.assign(dict(), extra);
       best.jogIds.forEach(function (id) { more[id] = (more[id] || 0) + 8; });
       var again = layoutOnce(g, Object.assign({}, best.opts, { extra: more }), best.split, best.carry);

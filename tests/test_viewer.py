@@ -259,10 +259,26 @@ class Layout(unittest.TestCase):
             self.assertLessEqual(st["a_name_of_about_six_words_long"]["nlines"], 2, "it does not need three lines")
 
     def test_a_finishing_stage_and_a_problem_stage_are_drawn_with_a_second_outline(self):
-        js = VIEWER.read_text()
-        self.assertIn("box('end-ring', END_INSET, END_RADIUS", js)
-        self.assertIn("END_INSET = 4, END_RADIUS = 10", js)
-        self.assertIn("box('sev-ring', -RING_GAP, it.rad + RING_GAP", js)
+        g = graph(["a", "b", "c"], [("a", "b", "go"), ("a", "c", "stop")])
+        g["states"][1]["end"] = True
+        g["states"][2]["sev"] = "high"
+        for mode, geo in vg.lay_out({"d": g})["d"].items():
+            st = {s["id"]: s for s in geo["shapes"] if s["kind"] == "stage"}
+            d = geo["drawn"]
+            for sid, s in st.items():  # every body is the box the layout made, its corners 14px
+                b = d[sid]["body"]
+                self.assertAlmostEqual(b["w"], s["bw"], delta=0.06, msg=mode)
+                self.assertAlmostEqual(b["h"], s["bh"], delta=0.06, msg=mode)
+                self.assertAlmostEqual(b["x"] + b["w"] / 2, s["cx"], delta=0.06, msg=mode)
+                self.assertAlmostEqual(b["rx"], s["brad"], delta=0.06, msg=mode)
+            e, body = d["b"]["end-ring"], d["b"]["body"]  # a finish: a second outline 4px inside, corner 10
+            self.assertEqual((e["x"] - body["x"], e["y"] - body["y"], body["w"] - e["w"], body["h"] - e["h"], e["rx"]), (4, 4, 8, 8, 10), mode)
+            p, body = d["c"]["sev-ring"], d["c"]["body"]  # a problem: an outline 4px outside, its corner 4px bigger
+            self.assertEqual((body["x"] - p["x"], body["y"] - p["y"], p["w"] - body["w"], p["h"] - body["h"], p["rx"] - body["rx"]),
+                             (4, 4, 8, 8, 4), mode)
+            self.assertNotIn("end-ring", d["a"], mode)
+            self.assertNotIn("sev-ring", d["a"], mode)
+            self.assertEqual(vg.problems(geo), [], mode)
 
     def test_with_words_every_path_has_its_own_line_and_numbers_only_shares_one(self):
         g = graph(["a", "b"], [("a", "b", "one"), ("a", "b", "two"), ("a", "b", "three")])
@@ -573,12 +589,18 @@ class RealDrawings(unittest.TestCase):
         for mode, geo in self.lays["evals.run_gold:run"].items():
             boxes = [s for s in geo["shapes"] if s["kind"] == "box"]
             self.assertGreaterEqual(len(boxes), 1, mode)  # one, or a copy beside each stage it touches where that saves long dotted lines
+            def near(b, c):  # the gap between a copy and a stage, along the axis where they are further apart
+                return max(abs(b["x"] + b["w"] / 2 - c["cx"]) - b["w"] / 2 - c["hw"],
+                           abs(b["y"] + b["h"] / 2 - c["cy"]) - b["h"] / 2 - c["hh"])
             stages = [s for s in geo["shapes"] if s["kind"] == "stage"]
             along = (lambda s: s["x"] + s["w"] / 2) if mode.startswith("LR") else (lambda s: s["y"] + s["h"] / 2)
             first, last = min(c["cx"] if mode.startswith("LR") else c["cy"] for c in stages), \
                 max(c["cx"] if mode.startswith("LR") else c["cy"] for c in stages)
-            if len(boxes) == 1:  # drawn once, among the stages it touches; copies sit each beside its own stage instead
+            if len(boxes) == 1:  # drawn once, among the stages it touches
                 self.assertTrue(first < along(boxes[0]) < last, mode)
+            else:  # copies: each sits in the rank beside a stage it touches (the first one just before the first stage), never adrift
+                for b in boxes:
+                    self.assertLess(min(near(b, c) for c in stages), 260, f"{mode}: a copy of the box is far from every stage")
 
 
 class Checker(unittest.TestCase):
@@ -1641,6 +1663,8 @@ class StageColours(unittest.TestCase):
         self.assertIn(".smv-svg .node.smv-hit rect.body,.smv-svg .node:focus-visible rect.body{stroke:#1A56DB;stroke-width:3.5}", self.css)
         self.assertIn("svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important", self.page)
         self.assertIn("svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important", self.page)
+        # the followed stage's body keeps the 3.5px outline it had as a circle (the page's general rule gives a rect 3)
+        self.assertIn("svg.sm .node.hl-done rect.body,svg.sm .node.hl-now rect.body{stroke-width:3.5px!important}", self.css)
         # the page's rule colours every rect of a lit stage: its second outlines keep their own colour and weight
         self.assertIn("svg.sm g.node rect.end-ring{stroke:var(--smv-edge)!important", self.css)
         self.assertIn("svg.sm g.node rect.sev-ring{stroke:var(--smv-sev)!important", self.css)

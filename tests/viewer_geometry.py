@@ -17,6 +17,7 @@ Rules checked (the owner's drawing rules):
 - no two dark boxes in one drawing's data with the same kind and name (one box per outside part);
 - no line jogs across the flow by less than 14px;
 - everything on the canvas, every line ending exactly on its shape's outline, every segment level or upright;
+- a finishing stage's second outline is drawn 4px inside its body (corner 10px) and a problem's 4px outside it;
 - words always read level: nothing in the drawn picture is turned (no rotate, no matrix, no upright writing mode).
 
 Run it on a file of drawings: python3 tests/viewer_geometry.py drawings.json  (a JSON object of name -> drawing data).
@@ -60,6 +61,22 @@ function turned(root) {  // every element of the drawn picture that would turn w
     }
     n.kids.forEach(function (k) { walk(k, path + n.tag + '/'); });
   })(root, '');
+  return out;
+}
+function drawnStages(root) {  // each stage's rectangles as drawn: {state id: {class: {x, y, w, h, rx}}}
+  var out = {};
+  (function walk(n) {
+    if (n.attrs['class'] === 'node' && n.attrs['data-state']) {
+      var rs = {};
+      n.kids.forEach(function (k) {
+        if (k.tag === 'rect') {
+          rs[k.attrs['class']] = { x: +k.attrs.x, y: +k.attrs.y, w: +k.attrs.width, h: +k.attrs.height, rx: +k.attrs.rx };
+        }
+      });
+      out[n.attrs['data-state']] = rs;
+    }
+    n.kids.forEach(walk);
+  })(root);
   return out;
 }
 var all = JSON.parse(require('fs').readFileSync(0, 'utf8')), res = {};
@@ -123,7 +140,7 @@ Object.keys(all).forEach(function (name) {
       });
       var svg = window.SMV.draw(g, L, { uid: 'x', labels: labels });
       out[dir + '/' + labels] = { dir: dir, w: L.w, h: L.h, crossings: L.crossings, shapes: shapes, lines: lines, words: words,
-                                  turned: turned(svg) };
+                                  turned: turned(svg), drawn: drawnStages(svg) };
     });
   });
   res[name] = out;
@@ -333,6 +350,22 @@ def problems(geo: dict) -> list:
         elif s["kind"] == "box":
             if any(t > s["w"] - 2 * 12 + 0.5 for t in s["text"]) or s["textH"] > s["h"] - 2 * 9 + 0.5:
                 out.append(f"the words of {nice[s['id']]} run outside it")
+    for sid, rects in (geo.get("drawn") or {}).items():  # the outlines as drawn match the body: inset 4 (corner 10) and outside 4
+        s = by_id.get(sid)
+        if not s or s["kind"] != "stage":
+            continue
+        want = {"body": (0, s["brad"])}
+        if s["end"]:
+            want["end-ring"] = (4, 10)
+        if s["sev"]:
+            want["sev-ring"] = (-4, s["brad"] + 4)
+        for cls, (inset, rx) in want.items():
+            r = rects.get(cls)
+            exact = r and all(abs(a - b) < 0.06 for a, b in (
+                (r["x"], s["cx"] - s["bw"] / 2 + inset), (r["y"], s["cy"] - s["bh"] / 2 + inset),
+                (r["w"], s["bw"] - 2 * inset), (r["h"], s["bh"] - 2 * inset), (r["rx"], rx)))
+            if not exact:
+                out.append(f"the {cls} outline of {nice[sid]} is not drawn {inset}px in from its body with corner {rx:.0f}: {r}")
     for w in words:
         if w["right"] > w["lu"] + 0.5 or w["bottom"] > w["lv"] + 0.5 or w.get("left", 0) < -0.5:
             out.append(f"{w['id']} run outside their block")

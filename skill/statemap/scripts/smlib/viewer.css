@@ -79,6 +79,7 @@
 /* A stage found, focused or followed: its own outline turns blue and thicker as well as the ring outside it */
 .smv-svg .node.smv-hit rect.body,.smv-svg .node:focus-visible rect.body{stroke:#1A56DB;stroke-width:3.5}
 /* A stage's own outlines keep their colour and weight when the page lights the stage up (its rule colours every rect of a node) */
+svg.sm .node.hl-done rect.body,svg.sm .node.hl-now rect.body{stroke-width:3.5px!important}
 svg.sm g.node rect.end-ring{stroke:var(--smv-edge)!important;stroke-width:1.5px!important}
 svg.sm g.node rect.sev-ring{stroke:var(--smv-sev)!important;stroke-width:1.75px!important}
 .smv-svg .edge-row:focus-visible>rect,.smv-svg .smv-go:focus-visible rect{stroke:#1A56DB;stroke-width:2.5}
