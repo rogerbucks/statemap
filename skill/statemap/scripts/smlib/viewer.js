@@ -1258,39 +1258,6 @@
     t.textContent = s; return t;
   }
 
-  // Where a top-to-bottom drawing wider than the screen opens, across: the stretch, as wide as the screen shows at
-  // `scale`, that holds the start whole and as many whole word blocks (then shapes) as it can among what the opening
-  // view shows from the top. Gives the drawing's x at the screen's left edge.
-  function openingLeft(lay, viewW, viewH, scale) {
-    var band = viewH / scale, wide = viewW / scale, pad = 8 / scale, words = [], shapes = [], must = null;
-    function inBand(r) { return r.y < band && r.y + r.h > 0; }
-    function block(at, lab) { if (at && lab) { var r = { x: at.x - lab.w / 2, y: at.y - lab.h / 2, w: lab.w, h: lab.h }; if (inBand(r)) { words.push(r); } } }
-    lay.edges.forEach(function (ed) { block(ed.labelAt, ed.lab); });
-    lay.boxes.forEach(function (b) {
-      var it = b.it, r = { x: b.cx - it.w / 2, y: b.cy - it.h / 2, w: it.w, h: it.h };
-      (it.rings || []).forEach(function (rg) { block(rg.at, rg.lab); });
-      if (it.kind === 'any' && it.capAt) { block(it.capAt, { w: it.capW, h: it.capH }); }
-      if (it.kind === 'startdot') {  // the start: its dot and the stage it leads into
-        var to = lay.edges.filter(function (ed) { return ed.f === it.id; })[0], st = to && lay.boxes.filter(function (x) { return x.it.id === to.t; })[0];
-        if (st) { var sr = { x: st.cx - st.it.w / 2, y: st.cy - st.it.h / 2, w: st.it.w, h: st.it.h }; if (!must || sr.y < must.y) { must = sr; } }
-      }
-      if (inBand(r)) { shapes.push(r); }
-    });
-    var hi = Math.max(0, lay.w - wide), cands = [0, hi];
-    words.concat(shapes).forEach(function (r) { cands.push(r.x - pad, r.x + r.w + pad - wide); });
-    if (must) { cands.push(must.x + must.w / 2 - wide / 2); }
-    var best = null;
-    cands.forEach(function (a) {
-      a = Math.max(0, Math.min(hi, a));
-      if (must && must.w <= wide && (must.x < a || must.x + must.w > a + wide)) { return; }
-      function whole(r) { return r.x >= a - 0.5 && r.x + r.w <= a + wide + 0.5 ? 1 : 0; }
-      var score = words.reduce(function (t, r) { return t + whole(r); }, 0) + 0.5 * shapes.reduce(function (t, r) { return t + whole(r); }, 0);
-      var off = must ? Math.abs(a + wide / 2 - (must.x + must.w / 2)) : a;
-      if (!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && off < best.off)) { best = { a: a, score: score, off: off }; }
-    });
-    return best ? best.a : 0;
-  }
-
   // Where the view goes so a flow's step is in it, never changing the zoom. `r` is the step's box in the drawing's
   // own units, `start` the point it starts from; `room` is the part of the view nothing covers ({ l, t, r, b } in px).
   // A step already in the room, KEEP px clear of its edges, leaves the view where it is. Otherwise the smallest move
@@ -1688,7 +1655,6 @@
     if (g.path) {
       g.edges.forEach(function (e) { if (g.path.indexOf(e.n) >= 0) { opts.pathStates.add(e.f); opts.pathStates.add(e.t); } });
     }
-    var READABLE = 0.85;  // never open smaller than this: text stays readable, and the map shows the rest
     var focusOn = null, scale = 1, tx = 0, ty = 0, lay = null, svg = null;
     var laidOut = false, touched = false, printing = false, lastW = 0, lastH = 0;
     var wrapEl = document.createElement('div'); wrapEl.className = 'smv';
@@ -1916,14 +1882,11 @@
                start: g.start.filter(function (s) { return keep.has(s); }), boxes: g.boxes || [],
                fails: (g.fails || []).filter(function (x) { return (keep.has(x.f) || x.f === '*') && keep.has(x.t); }) };
     }
-    // The view a layout would open in: as wide as the drawing's stage (less the map's rail, when the drawing would
-    // need the map and the map is not folded away), as tall as sizePort would make it. Full screen: the view as it is.
+    // The view a layout would open in: as wide as the drawing's stage (it opens whole, so no map takes a rail beside
+    // it), as tall as sizePort would make it. Full screen: the view as it is.
     function portFor(l) {
       var w = stage.clientWidth || Math.max(0, (host.clientWidth || 700) - 2), h;
       if (isFull() && view.clientHeight) { h = view.clientHeight; } else { h = portHeight(l, w); }
-      if (Math.min(w / l.w, h / l.h, 1) < READABLE && miniState() !== 'min') {
-        w -= Math.min(getPrefs().miniW, w * (phone() ? 0.35 : 0.45)) + 21;  // the rail: the map, its padding and border
-      }
       return { w: Math.max(1, w), h: Math.max(1, h) };
     }
     function pickDir(lr, tb) { return openingDir(fitScale(lr, portFor(lr)), fitScale(tb, portFor(tb)), phone()); }
@@ -1983,30 +1946,22 @@
       svg.querySelector('.smv-view').setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ') scale(' + scale.toFixed(4) + ')');
       updateMini();
     }
-    function portHeight(l, w) {  // as tall as the drawing needs at a readable size, up to most of the screen
+    // As tall as the drawing needs when it fits the stage's width, up to most of the screen: a tall drawing gets the
+    // screen's height, so it opens whole at the largest size the screen allows.
+    function portHeight(l, w) {
       // On a phone, a flow's step bar sits under the drawing: the two together must fit the screen, so its buttons stay in reach.
       var under = phone() && flowBar && wrapEl.classList.contains('smv-flowing') ? flowBar.offsetHeight + status.offsetHeight : 0;
-      var avail = phone() ? Math.max(200, window.innerHeight * 0.82 - under) : Math.max(240, Math.min(window.innerHeight * 0.75, 800));
-      var s = Math.max(Math.min(1, (w || host.clientWidth || 600) / l.w), Math.min(1, READABLE));
+      var avail = phone() ? Math.max(200, window.innerHeight * 0.82 - under) : Math.max(240, window.innerHeight * 0.85);
+      var s = Math.min(1, (w || host.clientWidth || 600) / l.w);
       return Math.min(avail, Math.max(phone() ? Math.min(window.innerHeight * 0.55, avail) : 140, l.h * s + 16));  // a phone gives the drawing most of the screen
     }
     function sizePort() {
       if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(lay, stage.clientWidth) + 'px'; }
     }
-    function opening() {  // the whole drawing if it fits readably; else readable, from the start, with the map
+    // The whole drawing, at the largest size that shows it whole, never past actual size; zooming in is the reader's.
+    function opening() {
       if (!shown()) { return; }
-      touched = false; sizePort();
-      var p = portSize();
-      if (!p.w || !p.h) { return; }
-      var f = fitScale(lay, p);
-      if (f >= READABLE) { fit(1); return; }  // the largest that shows it whole, never past actual size
-      scale = READABLE;
-      var st = svg.querySelector('.smv-start') || svg.querySelector('g.node circle.body');
-      var sy = st ? +st.getAttribute('cy') : 0;
-      // Top to bottom, across: the stretch that keeps the start and the most word blocks whole, not cut at the edges.
-      tx = opts.dir === 'TB' ? -openingLeft(lay, p.w, p.h - 12, scale) * scale : 12;
-      ty = opts.dir === 'TB' ? 12 : p.h / 2 - sy * scale;
-      apply();
+      fit(1);
     }
     function fit(most) {  // the whole drawing in view; the Fit control may enlarge a small one a little, the opening never
       if (!shown()) { return; }
@@ -3024,7 +2979,7 @@
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
                  notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
-                 layout: layout, draw: draw, rowGeom: rowGeom, openingLeft: openingLeft, panInto: panInto, panWith: panWith, KEEP: KEEP,
+                 layout: layout, draw: draw, rowGeom: rowGeom, panInto: panInto, panWith: panWith, KEEP: KEEP,
                  fitScale: fitScale, openingDir: openingDir, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };

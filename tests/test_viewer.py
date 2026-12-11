@@ -1760,11 +1760,21 @@ class ViewRules(unittest.TestCase):
         self.assertEqual(self.r["fit"], [1, 0.5], "a small drawing opens at actual size, never enlarged")
         self.assertEqual(self.r["dir"], ["TB", "LR", "LR", "TB", "TB"])
         self.assertNotIn("1.15", self.js, "no bias towards left to right")
-        self.assertIn("if (f >= READABLE) { fit(1); return; }", self.js)
         self.assertIn("opts.dir = pickDir(lr, tb);", self.js)
         port = self.js[self.js.index("function portFor(l)"):self.js.index("function pickDir(")]
-        self.assertIn("miniState() !== 'min'", port, "the map's rail counts only if it will show")
+        self.assertNotIn("miniState()", port, "it opens whole, so no map takes room beside it")
         self.assertIn("portHeight(l, w)", port, "the height the view will really have")
+
+    def test_every_drawing_opens_whole_fitted_to_the_screen(self):
+        opening = self.js[self.js.index("function opening()"):self.js.index("function fit(most)")]
+        self.assertIn("fit(1);", opening, "the whole drawing, never past actual size")
+        for bad in ("scale =", "tx =", "READABLE"):
+            self.assertNotIn(bad, opening, "no zoomed-in opening for a large drawing")
+        self.assertNotIn("READABLE", self.js, "no smallest size: the drawing always opens whole")
+        size = self.js[self.js.index("function portHeight(l, w)"):self.js.index("function sizePort()")]
+        self.assertIn("var s = Math.min(1, (w || host.clientWidth || 600) / l.w);", size, "as tall as it is at the stage's width")
+        self.assertIn("Math.max(240, window.innerHeight * 0.85)", size, "a tall drawing gets most of the screen")
+        self.assertNotIn("800", size, "no fixed cap on a tall screen")
 
 
 TIP_HARNESS = FLOW_HARNESS[:FLOW_HARNESS.index("require(process.argv")] + r"""
