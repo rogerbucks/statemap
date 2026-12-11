@@ -1377,36 +1377,35 @@
     return Math.min(avail, Math.max(onPhone ? Math.min(ih * 0.55, avail) : 140, l.h * s + 16));  // a phone gives the drawing most of the screen
   }
 
-  // Where the toolbar stands on a wide screen: SIDE, a column down the left edge of the view, or TOP, a row above it.
-  // From the scale the drawing fits at each way: the column when it costs the drawing nothing (it takes blank space, and
-  // gives back the row's height), otherwise the row. A phone keeps its own folded toolbar, so it is always 'top'.
-  function toolbarMode(topScale, sideScale, onPhone) {
-    if (onPhone) { return 'top'; }
-    return sideScale >= topScale - 1e-6 ? 'side' : 'top';
+  // Where the toolbar stands, always shown: SIDE, a column down the left edge of the view, when the viewport is wider than it is
+  // tall (landscape); BOTTOM, a row along the foot of the view, when it is taller (portrait). A phone always has the row.
+  function toolbarMode(landscape, onPhone) {
+    return landscape && !onPhone ? 'side' : 'bottom';
   }
-  // The scale a layout `l` fits at with the toolbar each way, in a stage `W` wide on a screen `ih` high; `dims` holds the
-  // column's width (bw), the row's height (th) and the height the column needs to hold every control (ch). A view too
-  // short for the whole column never takes it (its scale counts as 0): a column that hid controls in More would cost the
-  // reader more than the row's height it gives back. `full` ({ h, mode }) is the view's height and mode in full screen, where
-  // the screen decides the height rather than openHeight.
+  // The scale a layout `l` (anything with w and h) fits at with the toolbar each way, in a stage `W` wide on a screen `ih`
+  // high; `dims` holds the column's width (bw) and the row's height (th). The column takes width and gives back the row's
+  // height; a control that does not fit goes into More either way, so no scale is lost to a toolbar that is too short.
+  // `full` ({ h, mode }) is the view's height and mode in full screen, where the screen decides the height rather than openHeight.
   function modeScales(l, W, ih, dims, onPhone, full) {
-    var top, side;
+    var bottom, side;
     if (full && full.h) {
-      top = { w: W, h: full.mode === 'side' ? full.h - dims.th : full.h };
+      bottom = { w: W, h: full.mode === 'side' ? full.h - dims.th : full.h };
       side = { w: W - dims.bw, h: full.mode === 'side' ? full.h : full.h + dims.th };
     } else {
-      top = { w: W, h: openHeight(l, W, ih, onPhone, 0, 0) };
+      bottom = { w: W, h: openHeight(l, W, ih, onPhone, 0, 0) };
       side = { w: W - dims.bw, h: openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th) };
     }
-    [top, side].forEach(function (p) { p.w = Math.max(1, p.w); p.h = Math.max(1, p.h); });
-    return { top: fitScale(l, top), side: dims.ch && side.h < dims.ch ? 0 : fitScale(l, side) };
+    [bottom, side].forEach(function (p) { p.w = Math.max(1, p.w); p.h = Math.max(1, p.h); });
+    return { bottom: fitScale(l, bottom), side: fitScale(l, side) };
   }
   function toolbarAria(mode) { return mode === 'side' ? 'vertical' : 'horizontal'; }
-  var BAR_BW = 46, BAR_TH = 43, BAR_CH = 490;  // a column's width, a row's height and a whole column's height, until measured
+  var BAR_BW = 46, BAR_TH = 43;  // a column's width and a row's height, until measured
   // Which controls go into More so the rest, and More, fit `room` along the toolbar (px). `sizes` holds each control's
   // length along it (0 for one that is hidden); `spillOrder` is the order they go in. Used for the column, whose height
   // is fixed by the view; the row spills by measuring what overflows.
-  function spillFor(order, spillOrder, sizes, more, room, gap) {
+  // `together` lists controls that go as one (Back, Play and Forward: never one or two of the three): the first of them to come up
+  // takes the rest with it.
+  function spillFor(order, spillOrder, sizes, more, room, gap, together) {
     var live = order.filter(function (k) { return sizes[k] > 0; }), out = [];
     function used() {
       var sum = more, n = 1;
@@ -1414,15 +1413,632 @@
       return sum + gap * (n - 1);
     }
     for (var i = 0; i < spillOrder.length && used() > room; i++) {
-      if (live.indexOf(spillOrder[i]) >= 0) { out.push(spillOrder[i]); }
+      spillUnit(spillOrder[i], together).forEach(function (k) { if (live.indexOf(k) >= 0 && out.indexOf(k) < 0) { out.push(k); } });
     }
     return out;
   }
+  function spillUnit(k, together) { return together && together.indexOf(k) >= 0 ? together : [k]; }
+
+  /* ---------- the frame: a finding's words, inside its drawing ----------
+     A finding's drawing carries the words of its card (data.card). They are laid out AROUND the machine, in the machine's own
+     coordinates (the machine stays where it is; the frame stands at negative coordinates above and left of it as needed),
+     and drawn inside the one group the view pans and zooms, so every word zooms with the drawing.
+       - the top: the severity, the issue number and the title; then Summary, Why it matters, If it is not fixed and
+         Where in the code. Wide drawing (landscape): those four stand in a column on the right of the machine; tall
+         drawing: under the title. Whichever makes the whole fit larger.
+       - What to do: a green dashed callout joined by a leader line to the problem stage or path (the leader is routed
+         through clear space, so it touches nothing but what it points at); where no clear way exists the stage is ringed.
+       - the foot: How sure we are, and a folded Technical detail that unfolds in place.
+       - words a reader may not know: the first place each appears has a dotted underline; pressing it opens its meaning
+         right under that line, and pressing it again (or Escape) closes it.
+     The machine comes first (see frSolveArr): the text size and the way round are chosen together so that the machine opens
+     at FR_KEEP or more of the size it opens at with no frame, and the words as large as that allows, up to FR_BODY px on
+     screen and at least FR_MIN_PX; where both cannot hold, the machine wins and the words are sized to fold to their
+     headings. Never past FR_CAP, five times the machine's own label size (12.5). Text that would be under FR_LOD px on
+     screen folds to its heading (the viewer toggles one class as the reader zooms). All of this is pure (given a way to
+     measure text): the tests and the geometry check run it without a browser. */
+  var FR_BODY = 14.5, FR_CAP = 5 * 12.5, FR_LOD = 8, FR_MIN_PX = 11, FR_FOLD_PX = FR_LOD * 0.94, FR_KEEP = 0.88, FR_HARD = 0.862, FR_FLOOR_PX = 5.5, FR_MIN_FS = 4, FR_GREEN = '#0F6E56', FR_GREY = '#5F6368', FR_LINE = '#9AA0A6';
+  var LEAD_CLEAR = 8, LEAD_OWN = 3, ROUTE_CELLS = 90000, ROUTE_TURN = 3, ROUTE_STEPS = 700000, ROUTE_EDGE = 16;
+  var FR_RING_NOTE = 'Where: the place ringed in green, dashed, in the drawing.';
+  var FR_FIELDS = ['title', 'summary', 'why', 'impact', 'todo', 'sure', 'said', 'suggestion', 'ruling'];
+  function frField(card, f) {
+    return f === 'said' || f === 'suggestion' || f === 'ruling' ? ((card.tech || {})[f] || '') : (card[f] || '');
+  }
+  function frWordChar(ch) { return /[A-Za-z0-9_]/.test(ch); }
+  // A term is found only as whole words: never inside a name, a path or a dotted reference.
+  function frBoundary(text, s, e) {
+    var a = s > 0 ? text.charAt(s - 1) : '', b = e < text.length ? text.charAt(e) : '';
+    if (a && (frWordChar(a) || a === '/' || a === '\\')) { return false; }
+    if (b && (frWordChar(b) || b === '/' || b === '\\')) { return false; }
+    if (b === '.' || b === ':') { var c = text.charAt(e + 1); if (c && frWordChar(c)) { return false; } }
+    return true;
+  }
+  // The first place each term appears in the frame's words, in the order the frame shows them: { field: [{ s, e, k }] }.
+  function frMarks(card) {
+    if (card.marks) { return card.marks; }
+    var terms = card.terms || [], placed = dict(), out = dict();
+    function longest(t) { return (t.forms || []).reduce(function (m, f) { return Math.max(m, f.length); }, 0); }
+    var order = terms.map(function (t, i) { return i; }).sort(function (a, b) { return longest(terms[b]) - longest(terms[a]); });
+    FR_FIELDS.forEach(function (f) {
+      var text = frField(card, f), low = text.toLowerCase(), spans = [];
+      order.forEach(function (k) {
+        if (placed[k]) { return; }
+        var best = null;
+        (terms[k].forms || []).forEach(function (form) {
+          var lf = form.toLowerCase(), at = 0, i;
+          while (lf && (i = low.indexOf(lf, at)) >= 0) {
+            at = i + 1;
+            if (!frBoundary(text, i, i + lf.length)) { continue; }
+            if (spans.some(function (x) { return i < x.e && x.s < i + lf.length; })) { continue; }
+            if (!best || i < best.s) { best = { s: i, e: i + lf.length, k: k }; }
+            break;
+          }
+        });
+        if (best) { spans.push(best); placed[k] = true; }
+      });
+      out[f] = spans.sort(function (a, b) { return a.s - b.s; });
+    });
+    card.marks = out;
+    return out;
+  }
+  // A text onto lines no wider than `width`: [start, end] ranges of the text. A word wider than a line is broken, never cut.
+  function frLines(text, width, size, weight) {
+    var out = [], re = /\S+/g, m, ls = -1, le = -1;
+    while ((m = re.exec(text))) {
+      var ws = m.index, we = ws + m[0].length;
+      if (ls < 0) { ls = ws; le = we; }
+      else if (measure(text.slice(ls, we), size, weight) <= width) { le = we; }
+      else { out.push([ls, le]); ls = ws; le = we; }
+      while (le - ls > 1 && measure(text.slice(ls, le), size, weight) > width) {
+        var k = ls + 1;
+        while (k < le && measure(text.slice(ls, k + 1), size, weight) <= width) { k++; }
+        out.push([ls, k]); ls = k;
+      }
+    }
+    if (ls >= 0 && le > ls) { out.push([ls, le]); }
+    return out;
+  }
+  // One line's pieces: plain, and the terms among them.
+  function frRuns(text, a, b, spans) {
+    var runs = [], at = a;
+    spans.forEach(function (sp) {
+      var s = Math.max(sp.s, a), e = Math.min(sp.e, b);
+      if (e <= s) { return; }
+      if (s > at) { runs.push({ t: text.slice(at, s), s: at, e: s, k: null }); }
+      runs.push({ t: text.slice(s, e), s: s, e: e, k: sp.k });
+      at = e;
+    });
+    if (at < b) { runs.push({ t: text.slice(at, b), s: at, e: b, k: null }); }
+    return runs;
+  }
+  function frDims(fs) {
+    var ts = fs * 1.35, hs = fs * 0.86;
+    return { fs: fs, ts: ts, hs: hs, ps: fs * 0.8, lh: fs * 1.38, tlh: ts * 1.28, hlh: hs * 1.4, pad: fs, gap: fs * 0.9, hgap: fs * 0.3 };
+  }
+  function frCtx(base, bare) {
+    return { d: base.d, card: base.card, marks: bare ? dict() : base.marks, open: bare ? dict() : base.open, prims: [], items: [],
+             anchors: dict(), reveals: dict(), within: base.within || null };
+  }
+  function frMove(o, dx, dy) {
+    if (o.pts) { o.pts = o.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; }); }
+    if (o.lines) { o.lines = o.lines.map(function (q) { return { x: q.x + dx, y: q.y + dy, text: q.text, w: q.w }; }); }
+    if (o.x !== undefined) { o.x += dx; }
+    if (o.y !== undefined) { o.y += dy; }
+    if (o.cx !== undefined) { o.cx += dx; o.cy += dy; }
+    return o;
+  }
+  function frPlace(dst, src, dx, dy) {
+    src.prims.forEach(function (p) { dst.prims.push(frMove(p, dx, dy)); });
+    src.items.forEach(function (p) { dst.items.push(frMove(p, dx, dy)); });
+    Object.keys(src.anchors).forEach(function (k) { dst.anchors[k] = src.anchors[k] + dy; });
+    Object.keys(src.reveals).forEach(function (k) { dst.reveals[k] = frMove(src.reveals[k], dx, dy); });
+  }
+  function frItem(c, kind, sec, x, y, w, h) {
+    var it = { id: sec + ' ' + kind, kind: kind, sec: sec, x: x, y: y, w: w, h: h };
+    if (c.within) { it.within = c.within; }
+    c.items.push(it);
+    return it;
+  }
+  // A run of words at (x, y): lines of height lh, the first place of each term marked and pressable; a term pressed
+  // open puts its meaning in a box right under the line it begins on. Gives the y below the last line.
+  function frText(c, x, y, width, text, field, o) {
+    var d = c.d, size = o.size || d.fs, weight = o.weight || 400, lh = o.lh || d.lh, part = o.part || 'body';
+    var spans = field && c.marks[field] ? c.marks[field] : [], seen = dict();
+    frLines(text, width, size, weight).forEach(function (rg) {
+      var base = y + (lh - size) / 2 + size * 0.8, runs = frRuns(text, rg[0], rg[1], spans), openHere = false;
+      c.prims.push({ k: 'text', x: x, y: base, size: size, weight: weight, fill: o.fill || '#202124', runs: runs, sec: o.sec, part: part });
+      frItem(c, 'text', o.sec, x, base - size * 0.8, measure(text.slice(rg[0], rg[1]), size, weight), size);
+      runs.forEach(function (r) {
+        if (r.k === null) { return; }
+        var rx = x + measure(text.slice(rg[0], r.s), size, weight), rw = measure(text.slice(r.s, r.e), size, weight);
+        c.prims.push({ k: 'hit', act: 'term', term: r.k, open: c.open.term === r.k, x: rx, y: base - size * 0.85, w: rw, h: size * 1.2,
+                       label: 'What “' + c.card.terms[r.k].term + '” means', sec: o.sec, part: part });
+        if (!seen[r.k]) { seen[r.k] = true; c.anchors['t' + r.k] = base; openHere = openHere || c.open.term === r.k; }
+      });
+      y += lh;
+      if (openHere) { y = frPopup(c, x, y, width, c.card.terms[c.open.term], o); }
+    });
+    return y;
+  }
+  function frPopup(c, x, y, width, term, o) {
+    var d = c.d, pad = d.fs * 0.6, sub = frCtx(c, true), ix = x + d.fs * 0.8, iw = width - d.fs * 0.8, top = y + d.fs * 0.15, yy = top + pad;
+    sub.within = 'popup';
+    var inner = { sec: o.sec, part: o.part || 'body' };
+    yy = frText(sub, ix + pad, yy, iw - 2 * pad, term.term, null, Object.assign({ weight: 700 }, inner));
+    yy = frText(sub, ix + pad, yy, iw - 2 * pad, term.meaning, null, inner);
+    if (term.here) { yy = frText(sub, ix + pad, yy, iw - 2 * pad, 'Here: ' + term.here, null, inner); }
+    var h = yy - top + pad * 0.5;
+    c.prims.push({ k: 'box', x: ix, y: top, w: iw, h: h, rx: 5, fill: '#F1F3F4', stroke: FR_LINE, sw: 1, sec: o.sec, part: o.part || 'body' });
+    frItem(c, 'popup', o.sec, ix, top, iw, h);
+    frPlace(c, sub, 0, 0);
+    c.reveals.term = { x: ix, y: top, w: iw, h: h };
+    return top + h + d.fs * 0.3;
+  }
+  function frHead(c, x, y, label, sec, fill, more) {
+    var d = c.d, base = y + (d.hlh - d.hs) / 2 + d.hs * 0.8, w = measure(label, d.hs, 700);
+    c.prims.push({ k: 'text', x: x, y: base, size: d.hs, weight: 700, fill: fill || FR_GREY, runs: [{ t: label, s: 0, e: label.length, k: null }], sec: sec, part: 'head' });
+    if (more !== false) { c.prims.push({ k: 'more', x: x + w + d.fs * 0.3, y: base, size: d.hs, sec: sec, part: 'head' }); }
+    frItem(c, 'text', sec, x, base - d.hs * 0.8, w, d.hs);
+    return y + d.hlh + d.hgap;
+  }
+  function frSection(c, x, y, width, sec, label, field) {
+    var text = frField(c.card, field);
+    if (!text) { return y; }
+    y = frHead(c, x, y, label, sec);
+    return frText(c, x, y, width, text, field, { sec: sec, part: 'body' }) + c.d.gap;
+  }
+  function frWhere(c, x, y, width) {
+    var d = c.d, list = c.card.where || [];
+    if (!list.length) { return y; }
+    y = frHead(c, x, y, 'Where in the code', 'where');
+    list.forEach(function (w) { y = frLink(c, x, y, width, w, 'where') + d.fs * 0.1; });
+    return y + d.gap;
+  }
+  // One link for a place, however many lines its words wrap to: { t: words, h: where it goes }. Gives the y below it.
+  function frLink(c, x, y, width, w, sec) {
+    var d = c.d, lines = [];
+    frLines(w.t, width, d.fs, 400).forEach(function (rg) {
+      var base = y + (d.lh - d.fs) / 2 + d.fs * 0.8, part = w.t.slice(rg[0], rg[1]), pw = measure(part, d.fs, 400);
+      lines.push({ x: x, y: base, text: part, w: pw });
+      frItem(c, 'text', sec, x, base - d.fs * 0.8, pw, d.fs);
+      y += d.lh;
+    });
+    c.prims.push({ k: 'link', x: x, y: lines[0].y, size: d.fs, text: w.t, lines: lines, href: w.h, sec: sec, part: 'body' });
+    return y;
+  }
+  function frHeader(c, x, y, width) {
+    var d = c.d, card = c.card, ph = d.ps * 1.7, pw = measure(card.sevLabel, d.ps, 700) + d.ps * 1.4;
+    c.prims.push({ k: 'pill', x: x, y: y, w: pw, h: ph, fill: card.sevColour || C.sev[card.sev] || FR_GREY, text: card.sevLabel, size: d.ps, sec: 'title', part: 'head' });
+    frItem(c, 'pill', 'title', x, y, pw, ph);
+    if (card.n) {
+      var label = 'Issue ' + card.n + '.', lx = x + pw + d.fs * 0.6, base = y + ph / 2 + d.fs * 0.35;
+      c.prims.push({ k: 'text', x: lx, y: base, size: d.fs, weight: 700, fill: FR_GREY, runs: [{ t: label, s: 0, e: label.length, k: null }], sec: 'title', part: 'head' });
+      frItem(c, 'text', 'title', lx, base - d.fs * 0.8, measure(label, d.fs, 700), d.fs);
+    }
+    return frText(c, x, y + ph + d.fs * 0.5, width, card.title, 'title', { size: d.ts, weight: 700, lh: d.tlh, sec: 'title', part: 'head' }) + d.gap * 0.4;
+  }
+  // The green callout, laid out from its own corner (0, 0): { sub, w, h }.
+  // `ringed`: no line could be drawn from it to the problem without touching the machine, so the problem wears a ring of its
+  // own colour and dash in the drawing, and the callout says so in words.
+  function frCallout(c, w, ringed) {
+    var d = c.d, pad = d.fs * 0.7, sub = frCtx(c), y = pad;
+    sub.within = 'callout';
+    y = frHead(sub, pad, y, 'What to do', 'todo', FR_GREEN);
+    y = frText(sub, pad, y, w - 2 * pad, c.card.todo, 'todo', { sec: 'todo', part: 'body' });
+    if (ringed) { y = frText(sub, pad, y + d.fs * 0.15, w - 2 * pad, FR_RING_NOTE, null, { sec: 'todo', part: 'body', fill: FR_GREEN, weight: 700 }); }
+    var h = y + pad * 0.6;
+    sub.prims.unshift({ k: 'box', x: 0, y: 0, w: w, h: h, rx: 6, fill: '#F1F8F5', stroke: FR_GREEN, dash: '6 4', sw: 1.6, sec: 'todo', part: 'head' });
+    sub.within = null;
+    frItem(sub, 'callout', 'todo', 0, 0, w, h);
+    return { sub: sub, w: w, h: h };
+  }
+  function frFoot(c, x, y, width) {
+    var d = c.d, t = c.card.tech || {};
+    y = frSection(c, x, y, width, 'sure', 'How sure we are', 'sure');
+    var open = !!c.open.tech, label = 'Technical detail ' + (open ? '▾' : '▸'), rh = d.lh + d.fs * 0.5, w = measure(label, d.fs, 700) + d.fs * 1.2;
+    c.prims.push({ k: 'hit', act: 'tech', open: open, x: x, y: y, w: w, h: rh, label: 'Technical detail', sec: 'tech', part: 'head' });
+    c.prims.push({ k: 'text', x: x + d.fs * 0.6, y: y + rh / 2 + d.fs * 0.35, size: d.fs, weight: 700, fill: '#202124',
+                   runs: [{ t: label, s: 0, e: label.length, k: null }], sec: 'tech', part: 'head' });
+    frItem(c, 'text', 'tech', x, y, w, rh);
+    c.anchors.tech = y;
+    y += rh;
+    if (open) {
+      var top = y;
+      y += d.hgap;
+      [['Check', (t.check || '') + (t.id ? ' · ' + t.id : ''), null], ['Machine', t.machine, null], ['What the tool said', t.said, 'said'], ['Path', t.path, null],
+       ['Suggested fix', t.suggestion, 'suggestion'], ['Verifier’s ruling', t.ruling, 'ruling']].forEach(function (r) {
+        if (!r[1]) { return; }
+        y = frHead(c, x, y, r[0], 'tech', null, false);
+        y = (typeof r[1] === 'object' ? frLink(c, x, y, width, r[1], 'tech') : frText(c, x, y, width, r[1], r[2], { sec: 'tech', part: 'body' })) + d.fs * 0.3;
+      });
+      c.reveals.tech = { x: x, y: top, w: width, h: y - top };
+    }
+    return y;
+  }
+
+  /* The problem the callout points at: the worst flagged stage, else the worst flagged path, else the last path of the way
+     to the problem. { kind, id, rect, rad, sev }, the rectangle in the machine's own coordinates (a path: its words). */
+  function frTarget(g, lay) {
+    var best = null;
+    function consider(kind, id, sev) { if (sev && (!best || SEV_RANK[sev] < SEV_RANK[best.sev])) { best = { kind: kind, id: id, sev: sev }; } }
+    (g.states || []).forEach(function (s) { consider('state', s.id, s.sev); });
+    (g.edges || []).forEach(function (e) { consider('edge', e.n, e.sev); });
+    if (!best && g.path && g.path.length) { best = { kind: 'edge', id: g.path[g.path.length - 1], sev: null }; }
+    if (!best) { return null; }
+    var i, it;
+    if (best.kind === 'state') {
+      for (i = 0; i < lay.boxes.length; i++) {
+        it = lay.boxes[i].it;
+        if (it.kind === 'state' && it.id === best.id) {
+          best.rect = { x: lay.boxes[i].cx - it.hw, y: lay.boxes[i].cy - it.hh, w: 2 * it.hw, h: 2 * it.hh }; best.rad = it.orad;
+          return best;
+        }
+      }
+      return null;
+    }
+    function words(at, lab) { return { x: at.x - lab.w / 2, y: at.y - lab.h / 2, w: lab.w, h: lab.h }; }
+    for (i = 0; i < lay.edges.length; i++) {
+      var ed = lay.edges[i], e = ed.e || {};
+      if (e.start || e.link || e.fail || (e.ns || []).indexOf(best.id) < 0) { continue; }
+      if (ed.labelAt && ed.lab) { best.rect = words(ed.labelAt, ed.lab); best.rad = 0; return best; }
+      var mid = ed.pts[Math.floor(ed.pts.length / 2)];
+      best.rect = { x: mid[0] - 4, y: mid[1] - 4, w: 8, h: 8 }; best.rad = 0;
+      return best;
+    }
+    for (i = 0; i < lay.boxes.length; i++) {
+      it = lay.boxes[i].it;
+      var rings = it.rings || [];
+      for (var j = 0; j < rings.length; j++) {
+        if ((rings[j].e.ns || []).indexOf(best.id) >= 0) { best.rect = words(rings[j].at, rings[j].lab); best.rad = 0; return best; }
+      }
+    }
+    return null;
+  }
+  // A clear way from the problem out to the top or foot of the machine, so the callout can stand outside it: a path of
+  // orthogonal steps over a grid, LEAD_CLEAR from every other stage, box, word block and line (LEAD_OWN from the path
+  // pointed at, which it may stand beside). Fewest steps, then fewest turns. { pts, side, xe } or null.
+  function frRoute(lay, tgt, clear) {
+    var W = lay.w, H = lay.h, X = ROUTE_EDGE, cs = Math.max(4, Math.ceil(Math.sqrt((W + 2 * X) * (H + 2 * X) / ROUTE_CELLS)));
+    var gx = -X, gy = -X, cols = Math.ceil((W + 2 * X) / cs), rows = Math.ceil((H + 2 * X) / cs), blocked = new Uint8Array(cols * rows);
+    function cx(c) { return gx + (c + 0.5) * cs; }
+    function cy(r) { return gy + (r + 0.5) * cs; }
+    function blockRect(r, m) {
+      var c0 = Math.max(0, Math.ceil((r.x - m - gx) / cs - 0.5)), c1 = Math.min(cols - 1, Math.floor((r.x + r.w + m - gx) / cs - 0.5));
+      var r0 = Math.max(0, Math.ceil((r.y - m - gy) / cs - 0.5)), r1 = Math.min(rows - 1, Math.floor((r.y + r.h + m - gy) / cs - 0.5));
+      for (var rr = r0; rr <= r1; rr++) { for (var c = c0; c <= c1; c++) { blocked[rr * cols + c] = 1; } }
+    }
+    function blockSeg(p, q, m) {
+      var c0 = Math.max(0, Math.floor((Math.min(p[0], q[0]) - m - gx) / cs - 0.5)), c1 = Math.min(cols - 1, Math.ceil((Math.max(p[0], q[0]) + m - gx) / cs - 0.5));
+      var r0 = Math.max(0, Math.floor((Math.min(p[1], q[1]) - m - gy) / cs - 0.5)), r1 = Math.min(rows - 1, Math.ceil((Math.max(p[1], q[1]) + m - gy) / cs - 0.5));
+      var dx = q[0] - p[0], dy = q[1] - p[1], L2 = dx * dx + dy * dy;
+      for (var rr = r0; rr <= r1; rr++) {
+        for (var c = c0; c <= c1; c++) {
+          var t = L2 ? Math.max(0, Math.min(1, ((cx(c) - p[0]) * dx + (cy(rr) - p[1]) * dy) / L2)) : 0;
+          if (Math.hypot(cx(c) - (p[0] + t * dx), cy(rr) - (p[1] + t * dy)) < m) { blocked[rr * cols + c] = 1; }
+        }
+      }
+    }
+    function blockLine(pts, m) { for (var i = 0; pts && i + 1 < pts.length; i++) { blockSeg(pts[i], pts[i + 1], m); } }
+    function words(at, lab) { return { x: at.x - lab.w / 2, y: at.y - lab.h / 2, w: lab.w, h: lab.h }; }
+    function mine(ns) { return tgt.kind === 'edge' && (ns || []).indexOf(tgt.id) >= 0; }
+    lay.edges.forEach(function (ed) {
+      var e = ed.e || {}, own = !e.start && !e.link && !e.fail && mine(e.ns);
+      blockLine(ed.pts, own ? LEAD_OWN : clear);
+      if (ed.labelAt && ed.lab && !own) { blockRect(words(ed.labelAt, ed.lab), clear); }
+    });
+    lay.boxes.forEach(function (b) {
+      var it = b.it;
+      if (it.kind === 'state' && !(tgt.kind === 'state' && it.id === tgt.id)) { blockRect({ x: b.cx - it.hw, y: b.cy - it.hh, w: 2 * it.hw, h: 2 * it.hh }, clear); }
+      if (it.kind === 'startdot' || it.kind === 'any') { blockRect({ x: b.cx - it.R, y: b.cy - it.R, w: 2 * it.R, h: 2 * it.R }, clear); }
+      if (it.kind === 'any' && it.capAt) { blockRect({ x: it.capAt.x - it.capW / 2, y: it.capAt.y - it.capH / 2, w: it.capW, h: it.capH }, clear); }
+      if (it.kind === 'bbox') { blockRect({ x: b.cx - it.rw / 2, y: b.cy - it.rh / 2 - 16, w: Math.max(it.rw, it.kindW || 0), h: it.rh + 16 }, clear); }
+      (it.rings || []).forEach(function (rg) {
+        var own = mine(rg.e.ns);
+        blockLine(rg.pts, own ? LEAD_OWN : clear);
+        if (!own) { blockRect(words(rg.at, rg.lab), clear); }
+      });
+    });
+    // Where it can leave the problem: straight out from the middle stretch of each side (not the rounded corners)
+    var T = tgt.rect, rad = tgt.rad || 0, starts = [], c, r;
+    function start(c0, r0, dir, px, py) {
+      if (c0 >= 0 && c0 < cols && r0 >= 0 && r0 < rows && !blocked[r0 * cols + c0]) { starts.push({ c: c0, r: r0, dir: dir, p: [px, py] }); }
+    }
+    var c0 = Math.max(0, Math.floor((T.x - 4 * cs - gx) / cs)), c1 = Math.min(cols - 1, Math.ceil((T.x + T.w + 4 * cs - gx) / cs));
+    var r0 = Math.max(0, Math.floor((T.y - 4 * cs - gy) / cs)), r1 = Math.min(rows - 1, Math.ceil((T.y + T.h + 4 * cs - gy) / cs));
+    for (r = r0; r <= r1; r++) {
+      for (c = c0; c <= c1; c++) {
+        var x = cx(c), y = cy(r), inX = x >= T.x + rad + 1 && x <= T.x + T.w - rad - 1, inY = y >= T.y + rad + 1 && y <= T.y + T.h - rad - 1;
+        if (inX && y < T.y - 2 && y >= T.y - 2 - cs) { start(c, r, 0, x, T.y); }
+        if (inX && y > T.y + T.h + 2 && y <= T.y + T.h + 2 + cs) { start(c, r, 2, x, T.y + T.h); }
+        if (inY && x < T.x - 2 && x >= T.x - 2 - cs) { start(c, r, 3, T.x, y); }
+        if (inY && x > T.x + T.w + 2 && x <= T.x + T.w + 2 + cs) { start(c, r, 1, T.x + T.w, y); }
+      }
+    }
+    if (!starts.length) { return null; }
+    var DX = [0, 1, 0, -1], DY = [-1, 0, 1, 0], cost = new Float32Array(cols * rows * 4).fill(Infinity), from = new Int32Array(cols * rows * 4).fill(-1);
+    var heapF = [], heapV = [];
+    function push(f, v) {
+      var i = heapF.length;
+      heapF.push(f); heapV.push(v);
+      while (i > 0) {
+        var p = (i - 1) >> 1;
+        if (heapF[p] <= heapF[i]) { break; }
+        var tf = heapF[p], tv = heapV[p]; heapF[p] = heapF[i]; heapV[p] = heapV[i]; heapF[i] = tf; heapV[i] = tv; i = p;
+      }
+    }
+    function pop() {
+      var top = heapV[0], lf = heapF.pop(), lv = heapV.pop();
+      if (heapF.length) {
+        heapF[0] = lf; heapV[0] = lv;
+        var i = 0, n = heapF.length;
+        for (;;) {
+          var a = 2 * i + 1, b = a + 1, m = i;
+          if (a < n && heapF[a] < heapF[m]) { m = a; }
+          if (b < n && heapF[b] < heapF[m]) { m = b; }
+          if (m === i) { break; }
+          var tf = heapF[m], tv = heapV[m]; heapF[m] = heapF[i]; heapV[m] = heapV[i]; heapF[i] = tf; heapV[i] = tv; i = m;
+        }
+      }
+      return top;
+    }
+    function h(row) { return Math.min(row, rows - 1 - row); }
+    starts.forEach(function (s) {
+      var v = (s.r * cols + s.c) * 4 + s.dir;
+      cost[v] = 0; push(h(s.r), v);
+    });
+    var goal = -1, steps = 0;
+    while (heapF.length && steps++ < ROUTE_STEPS) {
+      var v = pop(), dir = v & 3, cell = v >> 2, row = Math.floor(cell / cols), col = cell - row * cols;
+      if (row === 0 || row === rows - 1) { goal = v; break; }
+      for (var nd = 0; nd < 4; nd++) {
+        if (nd === ((dir + 2) & 3)) { continue; }
+        var nc = col + DX[nd], nr = row + DY[nd];
+        if (nc < 0 || nc >= cols || nr < 0 || nr >= rows || blocked[nr * cols + nc]) { continue; }
+        var nv = (nr * cols + nc) * 4 + nd, g2 = cost[v] + 1 + (nd === dir ? 0 : ROUTE_TURN);
+        if (g2 < cost[nv]) { cost[nv] = g2; from[nv] = v; push(g2 + h(nr), nv); }
+      }
+    }
+    if (goal < 0) { return null; }
+    var cells = [], v2 = goal;
+    while (v2 >= 0) { cells.push(v2); v2 = from[v2]; }
+    cells.reverse();
+    var first = starts.filter(function (s) { return (s.r * cols + s.c) * 4 + s.dir === cells[0]; })[0];
+    var pts = [first.p];
+    cells.forEach(function (w) {
+      var cell2 = w >> 2, rr = Math.floor(cell2 / cols), cc = cell2 - rr * cols;
+      pts.push([cx(cc), cy(rr)]);
+    });
+    var out = [pts[0]];  // only the corners
+    for (var i = 1; i < pts.length; i++) {
+      var a = out[out.length - 1], b = pts[i], n = pts[i + 1];
+      if (n && ((a[0] === b[0] && b[0] === n[0]) || (a[1] === b[1] && b[1] === n[1]) ||
+                (Math.abs(a[0] - b[0]) < 0.01 && Math.abs(b[0] - n[0]) < 0.01) || (Math.abs(a[1] - b[1]) < 0.01 && Math.abs(b[1] - n[1]) < 0.01))) { continue; }
+      out.push(b);
+    }
+    var last = out[out.length - 1];
+    return { pts: out, side: last[1] < H / 2 ? 'top' : 'bottom', xe: last[0] };
+  }
+  function frRouteFor(g, lay) {  // worked out once for a layout
+    if (!lay.frameRoute) {
+      var tgt = frTarget(g, lay);
+      // Measured on the fixture report: where no way exists at LEAD_CLEAR none exists at 4.5 either (the lines of those
+      // machines stand 5 to 7px apart), and a line that fits only at 2.5 is a line that looks like it touches. So no looser try:
+      // the problem is ringed, and the callout says so.
+      lay.frameRoute = { target: tgt, route: tgt ? frRoute(lay, tgt, LEAD_CLEAR) : null };
+    }
+    return lay.frameRoute;
+  }
+
+  /* The frame laid out one way, 'wide' (the four sections in a column on the right of the machine) or 'tall' (stacked
+     above it): { fs, arr, x0, y0, w, h, prims, items, anchors, reveal, leader, callout, ring }. `info` is frRouteFor's. */
+  function frArrange(card, lay, info, o, arr) {
+    var fs = o.fs, d = frDims(fs), W = lay.w, H = lay.h, wide = arr === 'wide';
+    var base = { d: d, card: card, marks: frMarks(card), open: o.open || dict(), within: null };
+    var Wcol = (o.colw || 30) * fs, G = 2 * fs, Wi = Math.max(wide ? W + G + Wcol : W, 26 * fs);
+    var xl = wide ? 0 : (W - Wi) / 2, Wt = Math.min(Wi, 50 * fs), xb = wide ? xl + Wi - Wcol : xl, Wb = wide ? Wcol : Wt;
+    var route = info && info.route, target = info && info.target, above = !!route && route.side === 'top';
+    // Beside the machine the title, the sections and the foot all stand in the column, so the machine loses width and no height.
+    var head = frCtx(base), hh = wide ? frHeader(head, xb, 0, Wcol) : frHeader(head, xl, 0, Wt);
+    var secs = frCtx(base), sy = 0;
+    sy = frSection(secs, xb, sy, Wb, 'sum', 'Summary', 'summary');
+    sy = frSection(secs, xb, sy, Wb, 'why', 'Why it matters', 'why');
+    sy = frSection(secs, xb, sy, Wb, 'impact', 'If it is not fixed', 'impact');
+    sy = frWhere(secs, xb, sy, Wb);
+    var secH = sy > 0 ? sy - d.gap : 0;
+    var cw = Math.min(Wi, 28 * fs), co = frCallout(base, cw, !route && !!target), gapC = Math.max(1.8 * fs, ROUTE_EDGE + 12);
+    var cx0 = xl;
+    if (route) {
+      cx0 = Math.max(xl, Math.min(xl + Wi - cw, route.xe - cw / 2));
+      cx0 = Math.max(xl, Math.min(cx0, route.xe - fs, xl + Wi - cw));
+      cx0 = Math.min(Math.max(cx0, route.xe - cw + fs), xl + Wi - cw);
+    }
+    var out = frCtx(base), y = 0, my, yb, callTop = 0, ybM = 0;
+    var foot = frCtx(base), fh = wide ? frFoot(foot, xb, 0, Wcol) : frFoot(foot, xl, 0, Wt);
+    if (!wide) {
+      frPlace(out, head, 0, y);
+      y += hh;
+      if (secH) { frPlace(out, secs, 0, y); y += secH + d.gap; }
+      if (above) { callTop = y; frPlace(out, co.sub, cx0, y); y += co.h + gapC; }
+      my = y; yb = my + H; ybM = yb;
+    } else {
+      if (above) { callTop = y; frPlace(out, co.sub, cx0, y); y += co.h + gapC; }
+      my = y;
+      var colH = hh + (secH ? secH + d.gap : 0) + fh;
+      frPlace(out, head, 0, my);
+      if (secH) { frPlace(out, secs, 0, my + hh); }
+      frPlace(out, foot, 0, my + hh + (secH ? secH + d.gap : 0));
+      yb = my + Math.max(H, colH); ybM = my + H;
+    }
+    var leadTo = null;
+    if (above) { leadTo = callTop + co.h; }
+    else {
+      // under the machine; where the column stands in its way, under the column too
+      var under = wide && cx0 + cw > xb - fs ? yb : ybM;
+      callTop = under + (route ? gapC : d.gap);
+      frPlace(out, co.sub, cx0, callTop);
+      leadTo = callTop;
+      yb = Math.max(yb, callTop + co.h);
+    }
+    y = wide ? yb : yb + d.gap;
+    if (!wide) {
+      frPlace(out, foot, 0, y);
+      y += fh;
+    }
+    var fr = { fs: fs, arr: arr, colw: wide ? (o.colw || 30) : 0, x0: xl - d.pad, y0: -my - d.pad, w: Wi + 2 * d.pad, h: y + 2 * d.pad, prims: out.prims, items: out.items,
+               anchors: out.anchors, reveals: out.reveals, leader: null, callout: { x: cx0, y: leadTo - (above ? co.h : 0) - my, w: cw, h: co.h }, ring: null, target: target };
+    fr.prims.forEach(function (p) { frMove(p, 0, -my); });
+    fr.items.forEach(function (p) { frMove(p, 0, -my); });
+    Object.keys(fr.anchors).forEach(function (k) { fr.anchors[k] -= my; });
+    Object.keys(fr.reveals).forEach(function (k) { frMove(fr.reveals[k], 0, -my); });
+    fr.prims.unshift({ k: 'border', x: fr.x0, y: fr.y0, w: fr.w, h: fr.h, rx: fs * 0.8, sec: 'frame', part: 'head' });
+    if (route && target) {
+      fr.leader = route.pts.concat([[route.xe, leadTo - my]]);
+      fr.prims.push({ k: 'leader', pts: fr.leader, sec: 'todo', part: 'head' });
+    } else if (target) {  // no clear way out: the problem itself is ringed in the callout's colour
+      var T = target.rect, m = 7;
+      fr.ring = { x: T.x - m, y: T.y - m, w: T.w + 2 * m, h: T.h + 2 * m, rx: (target.rad || 0) + m };
+      fr.prims.push({ k: 'ring', x: fr.ring.x, y: fr.ring.y, w: fr.ring.w, h: fr.ring.h, rx: fr.ring.rx, sec: 'todo', part: 'head' });
+    }
+    return fr;
+  }
+  // The frame at the better of its two arrangements: the one that lets the whole fit larger (`scaleOf` gives the scale
+  // a { w, h } fits at); a tie goes to text above a wide machine and beside a tall one. `o.arr` holds one arrangement.
+  function frBest(card, lay, o, scaleOf) {
+    if (o.arr) { return frArrange(card, lay, o.route, o, o.arr); }  // (`o.colw` is the column's width, in text sizes)
+    var a = frArrange(card, lay, o.route, o, 'wide'), b = frArrange(card, lay, o.route, o, 'tall');
+    var sa = scaleOf(a), sb = scaleOf(b);
+    if (Math.abs(sa - sb) < 1e-6) { return lay.w >= lay.h ? b : a; }
+    return sb > sa ? b : a;
+  }
+  /* The machine and the words share one view, and the machine comes first. A drawing opens whole, so every unit of room the
+     words take is room the machine loses. The text size is therefore solved against what the machine alone would get (`ref`,
+     the scale it fits at with no frame, the better way round): the words are made as large as they can be, up to FR_BODY px on
+     screen, while the machine keeps FR_KEEP of that scale. If the words can then be at least FR_MIN_PX they are read as they
+     open; if not, the machine wins and the text is sized to fold to its headings (FR_FOLD_PX), unfolding as the reader zooms.
+     The largest text size that holds is found by bisection (the machine's scale only falls, and the words' size on screen
+     only rises, as the text grows). */
+  function frSolveArr(card, lay, scaleOf, o, arr, need) {
+    function at(fs) {
+      var f = frArrange(card, lay, o.route, Object.assign({}, o, { fs: fs }), arr), s = Math.max(0.02, scaleOf(f));
+      return { f: f, s: s, px: fs * s };
+    }
+    function largest(ok) {  // the largest text size in [FR_MIN_FS, FR_CAP] that holds, or the smallest when none does
+      var hi = FR_CAP, top = at(hi);
+      if (ok(top)) { return top; }
+      var lo = FR_MIN_FS, best = at(lo);
+      for (var i = 0; i < 9; i++) {
+        var mid = (lo + hi) / 2, p = at(mid);
+        if (ok(p)) { lo = mid; best = p; } else { hi = mid; }
+      }
+      return best;
+    }
+    var p = largest(function (q) { return q.s >= need && q.px <= FR_BODY; }), folded = false;
+    if (p.px < FR_MIN_PX) {
+      p = largest(function (q) { return q.s >= need && q.px <= FR_FOLD_PX; }); folded = true;
+      if (p.px < FR_FLOOR_PX) {
+        // Folded words that small cannot be seen. The machine may give up the last of its margin (down to FR_HARD of its own
+        // size, still past the 85% line) so that the headings are at least FR_FLOOR_PX; where even that cannot be had, the
+        // machine keeps FR_HARD and the headings are as large as it leaves.
+        var hardNeed = need * FR_HARD / FR_KEEP, fl = at(FR_MIN_FS), lo2 = FR_MIN_FS, hi2 = FR_CAP, i2, m2, q2;
+        for (i2 = 0; i2 < 12; i2++) { m2 = (lo2 + hi2) / 2; q2 = at(m2); if (q2.px >= FR_FLOOR_PX) { hi2 = m2; } else { lo2 = m2; } }
+        q2 = at(hi2);
+        if (q2.s >= hardNeed) { p = q2; }
+        else {
+          lo2 = FR_MIN_FS;
+          for (i2 = 0; i2 < 12; i2++) { m2 = (lo2 + hi2) / 2; q2 = at(m2); if (q2.s >= hardNeed) { lo2 = m2; fl = q2; } else { hi2 = m2; } }
+          p = fl;
+        }
+      }
+    }
+    return { f: p.f, s: p.s, px: p.px, folded: folded };
+  }
+  // How good a choice is, as a comparable list: words that read with the machine kept first (larger words, then larger
+  // machine), then a machine kept with its words folded, then a machine that was not kept.
+  function frRank(sc) {
+    var kept = sc.s >= sc.need * FR_HARD / FR_KEEP - 1e-9;
+    return [kept && !sc.folded ? 2 : (kept ? 1 : 0), kept && !sc.folded ? Math.round(sc.px * 2) : (kept ? Math.round(Math.min(sc.px, FR_FLOOR_PX) * 2) : 0), sc.s];
+  }
+  function frCompare(a, b) {  // > 0 when `a` is the better
+    var x = frRank(a), y = frRank(b);
+    for (var i = 0; i < x.length; i++) { if (Math.abs(x[i] - y[i]) > 1e-9) { return x[i] - y[i]; } }
+    return 0;
+  }
+  // `o.lock` is a text size to keep (the frame opened or closed something: the words must not change size under the reader),
+  // with `o.arr` the arrangement it had. `o.ref` is the machine's own best scale (default: this layout's alone).
+  function frameSolve(card, lay, scaleOf, o) {
+    o = Object.assign({}, o || {});
+    if (o.lock) {
+      var kept = frBest(card, lay, Object.assign({}, o, { fs: o.lock }), scaleOf), ks = scaleOf(kept);
+      kept.score = { s: ks, px: o.lock * ks, need: FR_KEEP * (o.ref || scaleOf({ w: lay.w, h: lay.h })), folded: o.lock * ks < FR_LOD };
+      return kept;
+    }
+    var ref = o.ref || scaleOf({ w: lay.w, h: lay.h }), need = FR_KEEP * ref, best = null;
+    // The ways the words can stand: above the machine, or in a column on its right, the column narrow or wide (a wide column
+    // is shorter, which a machine tall for its room needs). The first of equals wins: above a wide machine, beside a tall one.
+    var ways = [['tall', 0], ['wide', 30], ['wide', 44], ['wide', 60]];
+    if (lay.w < lay.h) { ways.push(ways.shift()); }
+    ways.forEach(function (w) {
+      if (o.arr && o.arr !== w[0]) { return; }
+      var r = frSolveArr(card, lay, scaleOf, Object.assign({}, o, { colw: w[1] }), w[0], need), sc = { s: r.s, px: r.px, need: need, folded: r.folded };
+      if (!best || frCompare(sc, best.score) > 0) { best = r.f; best.score = sc; }
+    });
+    return best;
+  }
+  function frDrawText(parent, p, cls) {
+    // The words in the frame are drawn for the eye: a screen reader gets them from the card's own copy (see viewer.css), once.
+    var t = el('text', { x: p.x.toFixed(1), y: p.y.toFixed(1), 'font-size': p.size.toFixed(2), 'font-weight': p.weight, fill: p.fill, 'class': cls,
+                         'data-sec': p.sec, 'aria-hidden': 'true', style: 'white-space:pre' }, parent);
+    if (p.runs.length === 1 && p.runs[0].k === null) { t.textContent = p.runs[0].t; return t; }
+    p.runs.forEach(function (r) { el('tspan', r.k === null ? {} : { 'class': 'smv-term' }, t).textContent = r.t; });
+    return t;
+  }
+  function drawFrame(parent, fr) {
+    var gr = el('g', { 'class': 'smv-frame', 'data-fs': fr.fs.toFixed(2), 'data-arr': fr.arr }, parent);
+    fr.prims.forEach(function (p) {
+      var cls = p.part === 'body' ? 'smv-fr-body' : 'smv-fr-head', n;
+      if (p.k === 'border') {
+        el('rect', { 'class': 'smv-fr-border', x: p.x.toFixed(1), y: p.y.toFixed(1), width: p.w.toFixed(1), height: p.h.toFixed(1), rx: p.rx.toFixed(1),
+                     fill: 'none', stroke: FR_LINE, 'stroke-width': 1.25, 'pointer-events': 'none' }, gr);
+      } else if (p.k === 'box') {
+        el('rect', { 'class': cls, x: p.x.toFixed(1), y: p.y.toFixed(1), width: p.w.toFixed(1), height: p.h.toFixed(1), rx: p.rx, fill: p.fill, stroke: p.stroke,
+                     'stroke-width': p.sw, 'stroke-dasharray': p.dash || null, 'data-sec': p.sec, 'aria-hidden': 'true' }, gr);
+      } else if (p.k === 'pill') {
+        n = el('g', { 'class': cls, 'data-sec': p.sec, 'aria-hidden': 'true' }, gr);
+        el('rect', { x: p.x.toFixed(1), y: p.y.toFixed(1), width: p.w.toFixed(1), height: p.h.toFixed(1), rx: (p.h / 2).toFixed(1), fill: p.fill }, n);
+        text(n, p.x + p.w / 2, p.y + p.h / 2 + p.size * 0.36, p.text, { 'text-anchor': 'middle', 'font-size': p.size.toFixed(2), 'font-weight': 700, fill: '#FFFFFF' });
+      } else if (p.k === 'text') {
+        frDrawText(gr, p, cls);
+      } else if (p.k === 'more') {  // shown only where the words under a heading have folded away
+        n = text(gr, p.x, p.y, '▸', { 'class': 'smv-fr-more', 'font-size': p.size.toFixed(2), 'font-weight': 700, fill: FR_GREY, 'data-sec': p.sec, 'aria-hidden': 'true' });
+      } else if (p.k === 'link') {  // one link for the place, over as many lines as its path wraps to; its focus ring is a box round them all
+        n = el('a', { href: p.href, 'class': 'smv-fr-link ' + cls, 'aria-label': 'Open ' + p.text + ' in the code' }, gr);
+        var ls = p.lines || [{ x: p.x, y: p.y, text: p.text, w: measure(p.text, p.size, 400) }];
+        var fx = Math.min.apply(null, ls.map(function (q) { return q.x; })) - 3, fw = Math.max.apply(null, ls.map(function (q) { return q.w; })) + 6;
+        var fy = ls[0].y - p.size * 0.95, fh = ls[ls.length - 1].y + p.size * 0.3 - fy;
+        el('rect', { 'class': 'smv-fr-focus', x: fx.toFixed(1), y: fy.toFixed(1), width: fw.toFixed(1), height: fh.toFixed(1), rx: 3 }, n);
+        ls.forEach(function (q) { text(n, q.x, q.y, q.text, { 'font-size': p.size.toFixed(2), fill: C.focus, 'data-sec': p.sec }); });
+      } else if (p.k === 'hit') {
+        el('rect', { 'class': 'smv-fr-act ' + cls, x: p.x.toFixed(1), y: p.y.toFixed(1), width: p.w.toFixed(1), height: p.h.toFixed(1), rx: 3, fill: 'rgba(0,0,0,0)',
+                     tabindex: 0, role: 'button', 'data-act': p.act, 'data-term': p.term === undefined ? null : p.term, 'data-sec': p.sec,
+                     'aria-expanded': p.open ? 'true' : 'false', 'aria-label': p.label }, gr);
+      } else if (p.k === 'leader') {
+        el('path', { 'class': 'smv-fr-leader', d: roundedPath(p.pts, 5), fill: 'none', stroke: FR_GREEN, 'stroke-width': 1.6, 'stroke-linejoin': 'round', 'data-sec': p.sec }, gr);
+        el('circle', { 'class': 'smv-fr-leader', cx: p.pts[0][0].toFixed(1), cy: p.pts[0][1].toFixed(1), r: 3.4, fill: FR_GREEN }, gr);
+      } else if (p.k === 'ring') {
+        el('rect', { 'class': 'smv-fr-ring', x: p.x.toFixed(1), y: p.y.toFixed(1), width: p.w.toFixed(1), height: p.h.toFixed(1), rx: p.rx.toFixed(1), fill: 'none',
+                     stroke: FR_GREEN, 'stroke-width': 1.6, 'stroke-dasharray': '6 4', 'pointer-events': 'none', 'aria-hidden': 'true' }, gr);
+      }
+    });
+    // First in the order of the drawing (so first for a keyboard and a screen reader: the title's links, then the stages), and
+    // under the machine, which it never touches.
+    if (parent.insertBefore && parent.firstChild !== gr) { parent.insertBefore(gr, parent.firstChild); }
+    return gr;
+  }
 
   function draw(g, lay, opts) {
-    var uid = opts.uid;
+    var uid = opts.uid, ext = opts.ext || { x0: 0, y0: 0, w: lay.w, h: lay.h };
     var onPath = opts.path ? new Set(opts.path) : null;
-    var svg = el('svg', { 'class': 'sm smv-svg', viewBox: '0 0 ' + lay.w + ' ' + lay.h, width: lay.w, height: lay.h,
+    var svg = el('svg', { 'class': 'sm smv-svg', viewBox: ext.x0 + ' ' + ext.y0 + ' ' + ext.w + ' ' + ext.h, width: ext.w, height: ext.h,
                           role: 'group', 'aria-label': 'Drawing of ' + g.title + ': ' + g.states.length + ' stages and ' + g.edges.length + ' paths' });
     var defs = el('defs', {}, svg);
     function marker(id, colour) {
@@ -1594,6 +2210,7 @@
         drawLabel(labelLayer, rg.lab, rg.e, rg.at);
       });
     });
+    if (opts.frame) { drawFrame(view, opts.frame); }  // the finding's words, last: nothing of theirs overlaps the machine
     return svg;
   }
 
@@ -1689,12 +2306,13 @@
     if (tipEl.parentNode !== home) { home.appendChild(tipEl); }
     return tipEl;
   }
-  function inSideBar(b) {  // is the control in a vertical toolbar (the column at the side of the view)?
+  function barOrientation(b) {  // 'vertical' (the column at the side of the view), 'horizontal' (the row at its foot) or null
     for (var x = b; x && x.getAttribute; x = x.parentNode) {
-      if (x.getAttribute('role') === 'toolbar') { return x.getAttribute('aria-orientation') === 'vertical'; }
+      if (x.getAttribute('role') === 'toolbar') { return x.getAttribute('aria-orientation'); }
     }
-    return false;
+    return null;
   }
+  function inSideBar(b) { return barOrientation(b) === 'vertical'; }
   function tipPlace(b) {
     var r = b.getBoundingClientRect(), t = tipEl, vw = document.documentElement.clientWidth || window.innerWidth;
     var vh = document.documentElement.clientHeight || window.innerHeight, w = t.offsetWidth, h = t.offsetHeight;
@@ -1704,8 +2322,9 @@
       t.style.top = Math.round(Math.max(4, Math.min(vh - h - 4, r.top + r.height / 2 - h / 2))) + 'px';
       return;
     }
-    // below it, unless that runs off the foot of the screen and there is more room above (a phone's toolbar, say)
-    var top = below + h <= vh - 4 || vh - r.bottom >= r.top ? below : above;
+    // a row's button (the toolbar along the foot of the view): above it, so the tip never covers the view's foot or runs off the screen;
+    // anything else below it, unless that runs off the foot of the screen and there is more room above
+    var top = barOrientation(b) === 'horizontal' && above >= 4 ? above : (below + h <= vh - 4 || vh - r.bottom >= r.top ? below : above);
     var left = Math.max(4, Math.min(vw - w - 4, r.left + r.width / 2 - w / 2));
     t.style.left = Math.round(left) + 'px'; t.style.top = Math.round(top) + 'px';
   }
@@ -1793,6 +2412,8 @@
       g.edges.forEach(function (e) { if (g.path.indexOf(e.n) >= 0) { opts.pathStates.add(e.f); opts.pathStates.add(e.t); } });
     }
     var focusOn = null, scale = 1, tx = 0, ty = 0, lay = null, svg = null;
+    // ext: the whole drawing's extent in its own units (the machine, and the frame of words round it when the finding has one)
+    var ext = { x0: 0, y0: 0, w: 0, h: 0 }, fr = null, frEl = null, frOpen = { tech: false, term: null }, frFs = 0, frSmall = false, curSub = null;
     var laidOut = false, touched = false, printing = false, lastW = 0, lastH = 0;
     var wrapEl = document.createElement('div'); wrapEl.className = 'smv';
     var bar = document.createElement('div'); bar.className = 'smv-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-orientation', 'horizontal');
@@ -1806,7 +2427,8 @@
     status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
     var stage = document.createElement('div'); stage.className = 'smv-stage';  // the drawing, with the map docked beside it
     stage.appendChild(view);
-    wrapEl.appendChild(bar); wrapEl.appendChild(menu); wrapEl.appendChild(stage); wrapEl.appendChild(status);
+    // The toolbar is always shown: a row along the foot of the view (in a portrait viewport), or a column at its left edge (landscape)
+    wrapEl.appendChild(stage); wrapEl.appendChild(bar); wrapEl.appendChild(menu); wrapEl.appendChild(status);
 
     /* the toolbar: icons on one row; what does not fit goes into More */
     var ctl = {};
@@ -1852,12 +2474,12 @@
       else { setControl(focusBtn, 'Focus', 'Focus on one stage and the stages next to it: press, then pick a stage'); }
     }
     setFocusBtn();
-    var playBtn = add('play', control('Show the flow', 'Show the flow, step by step, in this drawing', 'play', function () {
-      var f = hook('flowFor'), go = f && f(host);
-      if (go) { go(playBtn); }
-    }));
-    var flowFor = hook('flowFor');
-    playBtn.hidden = !(flowFor && flowFor(host));  // only where the page has a flow for this drawing
+    // Back, Play and Forward step the flow of this drawing; each starts it when it is not running. Only where the page has a flow here.
+    var backBtn = add('back', control('Back', 'Back one step', 'prev', function () { transportStep(host, backBtn, -1); }));
+    var playBtn = add('play', control('Play', 'Play the flow, step by step, in this drawing', 'play', function () { transportPlay(host, playBtn); }));
+    var fwdBtn = add('fwd', control('Forward', 'Forward one step', 'next', function () { transportStep(host, fwdBtn, 1); }));
+    var flowFor = hook('flowFor'), hasFlow = !!(flowFor && flowFor(host));
+    [backBtn, playBtn, fwdBtn].forEach(function (b) { b.hidden = !hasFlow; });
     var fullBtn = add('full', control('Full screen', 'Full screen: show the drawing full screen', 'full', function () {
       if (document.fullscreenElement === wrapEl) { settle(document.exitFullscreen()); return; }
       if (wrapEl.classList.contains('smv-full')) { fullByClass(); return; }
@@ -1878,27 +2500,12 @@
     var labelsSw = control('Show labels', 'Show labels: words beside every icon', 'labels', function () { setPrefs({ labels: !getPrefs().labels }); });
     labelsSw.classList.add('smv-switch'); labelsSw.setAttribute('role', 'switch');
     menu.appendChild(labelsSw);
-    // Phones: the controls fold into one round button in a corner of the drawing, which opens and closes them.
-    var fab = control('Controls', 'Controls: show the drawing controls', 'tools', function () { openBar(!wrapEl.classList.contains('smv-bar-open')); });
-    fab.classList.add('smv-fab'); fab.setAttribute('aria-expanded', 'false'); fab.setAttribute('aria-controls', bar.id);
-    view.appendChild(fab);
-    function openBar(on) {
-      wrapEl.classList.toggle('smv-bar-open', on);
-      fab.setAttribute('aria-expanded', on ? 'true' : 'false');
-      setControl(fab, on ? 'Hide controls' : 'Controls', on ? 'Hide controls' : 'Controls: show the drawing controls', on ? 'close' : 'tools');
-      if (on) { reflow(); placeBar(); } else { toggleMenu(false); }
-    }
-    // On a phone the toolbar opens just above its round button, at the foot of the drawing, where the reader's thumb is:
-    // the top of the viewer is often scrolled off the screen.
-    function placeBar() {
-      if (!phone() || !wrapEl.classList.contains('smv-bar-open')) { bar.style.top = ''; return; }
-      bar.style.top = Math.max(6, Math.round(view.offsetTop + view.offsetHeight - bar.offsetHeight - 60)) + 'px';
-      try { bar.scrollIntoView({ block: 'nearest' }); } catch (err) { /* it is placed; the page stays where it is */ }
-    }
-
-    /* where the toolbar stands: 'top' (a row above the view) or 'side' (a column at the left edge of the stage, beside the view) */
-    var barMode = 'top', dims = { bw: BAR_BW, th: BAR_TH, ch: BAR_CH };
+    /* where the toolbar stands: 'side' (a column at the left edge of the stage, beside the view; the viewport is landscape) or
+       'bottom' (a row along the foot of the view; portrait, and always on a phone). It is always shown. */
+    var barMode = 'bottom', dims = { bw: BAR_BW, th: BAR_TH };
     function sideW() { return barMode === 'side' ? dims.bw : 0; }
+    function landscape() { return window.innerWidth > window.innerHeight; }
+    function desiredMode() { return toolbarMode(landscape(), phone()); }
     function setBarMode(m, quiet) {
       if (m === barMode) { return; }
       var was = document.activeElement;
@@ -1908,7 +2515,7 @@
       bar.setAttribute('aria-orientation', toolbarAria(m));
       // The More menu stands right after the toolbar in the page's order, so Tab goes from More into its items
       if (m === 'side') { stage.insertBefore(bar, stage.firstChild); stage.insertBefore(menu, bar.nextSibling); bar.style.width = dims.bw + 'px'; }
-      else { wrapEl.insertBefore(bar, stage); wrapEl.insertBefore(menu, stage); bar.style.height = ''; bar.style.width = ''; }
+      else { wrapEl.insertBefore(bar, stage.nextSibling); wrapEl.insertBefore(menu, bar.nextSibling); bar.style.height = ''; bar.style.width = ''; }
       if (was && was !== document.activeElement && document.body.contains(was)) {
         try { was.focus({ preventScroll: true }); } catch (err) { was.focus(); }
       }
@@ -1919,16 +2526,14 @@
       var was = barMode;
       ORDER.forEach(function (k) { bar.insertBefore(ctl[k], moreBtn); });
       bar.style.width = '';
-      setBarMode('top', true);
+      setBarMode('bottom', true);
       var th = bar.offsetHeight;
       setBarMode('side', true); bar.style.width = '';
       var bw = bar.offsetWidth;
-      bar.style.height = '0px'; var ch = bar.scrollHeight; bar.style.height = '';  // every control stacked, More included
       setBarMode(was, true);
       if (was === 'side') { bar.style.width = dims.bw + 'px'; }
       if (th > 0) { dims.th = th; }
       if (bw > 0) { dims.bw = bw; }
-      if (ch > 0) { dims.ch = ch; }
     }
     // The fitted scale of a layout with the toolbar each way. `snap` is the view's height and the mode it stood in
     // before anything was measured (in full screen the view's height is whatever the screen leaves).
@@ -1937,13 +2542,16 @@
       snap = snap || { h: view.clientHeight, mode: barMode };
       return modeScales(l, W, window.innerHeight, dims, phone(), isFull() ? snap : null);
     }
+    // Which way round and how large a drawing opens is judged with the toolbar where it will stand (the viewport decides).
+    function bestScale(l) {
+      var sc = modeScalesNow(l);
+      return desiredMode() === 'side' ? sc.side : sc.bottom;
+    }
     function chooseMode() {
-      if (phone() || printing) { setBarMode('top'); return; }
-      if (!shown()) { return; }
-      var snap = { h: view.clientHeight, mode: barMode }, had = document.activeElement;
+      if (printing || !shown()) { return; }
+      var had = document.activeElement;
       measureBar();
-      var sc = modeScalesNow(lay, snap);
-      setBarMode(toolbarMode(sc.top, sc.side, false));
+      setBarMode(desiredMode());
       if (barMode === 'side') { bar.style.width = dims.bw + 'px'; }
       reflow();
       if (had && had !== document.activeElement && document.body.contains(had)) {
@@ -1953,13 +2561,14 @@
     this.barMode = function () { return barMode; };
 
     var ORDER = Object.keys(ctl);
-    var SPILL = ['copy', 'map', 'actual', 'dir', 'words', 'focus', 'find', 'play', 'zout', 'zin', 'full', 'fit'];  // first to go into More
+    var SPILL = ['copy', 'map', 'actual', 'dir', 'words', 'focus', 'find', 'back', 'fwd', 'play', 'zout', 'zin', 'full', 'fit'];  // first to go into More
+    var TRANSPORT = ['back', 'play', 'fwd'];  // go into More together, or stay together on the toolbar
     function reflow() {
       var side = barMode === 'side';
       if (side) {  // the column is as tall as the view: set to nothing first, so it never makes the view taller
         bar.style.height = '0px'; bar.style.height = view.offsetHeight + 'px';
       }
-      if (!bar.clientWidth) { return; }  // not on screen (a folded phone toolbar, a hidden section): nothing to measure
+      if (!bar.clientWidth) { return; }  // not on screen (a hidden section): nothing to measure
       var had = document.activeElement, spilled = [];
       ORDER.forEach(function (k) { bar.insertBefore(ctl[k], moreBtn); });
       if (side) {
@@ -1967,11 +2576,13 @@
         var pad = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 10;
         var gap = cs ? parseFloat(cs.rowGap) || 4 : 4;
         ORDER.forEach(function (k) { sizes[k] = ctl[k].hidden ? 0 : ctl[k].offsetHeight; });
-        spilled = spillFor(ORDER, SPILL, sizes, moreBtn.offsetHeight, bar.clientHeight - pad, gap);
+        spilled = spillFor(ORDER, SPILL, sizes, moreBtn.offsetHeight, bar.clientHeight - pad, gap, TRANSPORT);
         spilled.forEach(function (k) { bar.removeChild(ctl[k]); });
       } else {
         for (var i = 0; i < SPILL.length && bar.scrollWidth > bar.clientWidth + 1; i++) {
-          spilled.push(SPILL[i]); bar.removeChild(ctl[SPILL[i]]);
+          spillUnit(SPILL[i], TRANSPORT).forEach(function (k) {
+            if (spilled.indexOf(k) < 0 && ctl[k].parentNode === bar) { spilled.push(k); bar.removeChild(ctl[k]); }
+          });
         }
       }
       ORDER.forEach(function (k) { if (spilled.indexOf(k) >= 0) { menu.insertBefore(ctl[k], labelsSw); } });
@@ -1981,9 +2592,28 @@
       }
     }
     this.spilled = function () { return ORDER.filter(function (k) { return ctl[k].parentNode === menu; }); };
+    // The flow's state, as this toolbar's three controls show it (see transportFor).
+    this.transport = function (st) {
+      if (!hasFlow) { return; }
+      var was = playBtn.hidden, focus = document.activeElement;
+      setControl(playBtn, st.play.label, st.play.words, st.play.icon);
+      playBtn.hidden = st.play.hidden;
+      backBtn.setAttribute('aria-disabled', st.back ? 'true' : 'false');
+      fwdBtn.setAttribute('aria-disabled', st.fwd ? 'true' : 'false');
+      if (was !== playBtn.hidden) {
+        reflow();
+        if (focus === playBtn && playBtn.hidden) { try { fwdBtn.focus({ preventScroll: true }); } catch (err) { fwdBtn.focus(); } }
+      }
+    };
+    this.focusPlay = function () {  // the keyboard goes to Play, or to More when Play has been folded into it
+      var b = !playBtn.hidden && document.body.contains(playBtn) ? (playBtn.parentNode === menu ? moreBtn : playBtn) : null;
+      if (!b) { return false; }
+      try { b.focus({ preventScroll: true }); } catch (err) { b.focus(); }
+      return true;
+    };
     function placeMenu() {
       var wr = menu.parentNode.getBoundingClientRect(), br = moreBtn.getBoundingClientRect();
-      if (barMode === 'side' && !phone()) {  // beside the column, level with More at its foot, and never above the viewer
+      if (barMode === 'side') {  // beside the column, level with More at its foot, and never above the viewer
         var left = Math.round(br.right - wr.left + 6);
         menu.style.top = ''; menu.style.right = ''; menu.style.left = left + 'px';
         menu.style.bottom = Math.max(4, Math.round(wr.bottom - br.bottom)) + 'px';
@@ -1992,9 +2622,8 @@
         return;
       }
       menu.style.left = ''; menu.style.maxHeight = ''; menu.style.maxWidth = '';
-      if (phone()) {  // the toolbar sits low on a phone: the menu opens upwards from it
-        menu.style.top = ''; menu.style.bottom = Math.round(wr.bottom - br.top + 4) + 'px';
-      } else { menu.style.bottom = ''; menu.style.top = Math.round(br.bottom - wr.top + 4) + 'px'; }
+      // the toolbar is the row along the foot of the view: the menu opens upwards from it
+      menu.style.top = ''; menu.style.bottom = Math.round(wr.bottom - br.top + 4) + 'px';
       menu.style.right = Math.max(4, Math.round(wr.right - br.right)) + 'px';
     }
     function toggleMenu(open) {
@@ -2049,8 +2678,8 @@
     /* copy: the whole drawing, at its own size, as a picture; as SVG text if a picture is refused. Never a file to save. */
     function drawingXml() {
       var copy = svg.cloneNode(true);  // the whole drawing at its own size, not the part in view
-      copy.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
-      copy.setAttribute('width', lay.w); copy.setAttribute('height', lay.h);
+      copy.setAttribute('viewBox', ext.x0 + ' ' + ext.y0 + ' ' + ext.w + ' ' + ext.h);
+      copy.setAttribute('width', ext.w); copy.setAttribute('height', ext.h);
       copy.querySelector('.smv-view').removeAttribute('transform');
       copy.querySelectorAll('.smv-belts,.smv-toks').forEach(function (n) { n.parentNode.removeChild(n); });
       copy.setAttribute('style', 'font-family:' + FONT + ';background:#fff');
@@ -2065,16 +2694,16 @@
       }
       if (!clip || !clip.write || !window.ClipboardItem) { asText('This browser cannot copy pictures.'); return; }
       // Twice the drawing's size for a sharp picture, kept inside what a canvas can hold.
-      var k = Math.max(0.25, Math.min(2, 16000 / lay.w, 16000 / lay.h, Math.sqrt(1.2e8 / (lay.w * lay.h))));
+      var k = Math.max(0.25, Math.min(2, 16000 / ext.w, 16000 / ext.h, Math.sqrt(1.2e8 / (ext.w * ext.h))));
       var png = new Promise(function (ok, no) {
         var img = new Image(), url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }));
         img.onload = function () {
           try {
             var c = document.createElement('canvas');
-            c.width = Math.ceil(lay.w * k); c.height = Math.ceil(lay.h * k);
+            c.width = Math.ceil(ext.w * k); c.height = Math.ceil(ext.h * k);
             var x = c.getContext('2d');
             x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height);
-            x.scale(k, k); x.drawImage(img, 0, 0, lay.w, lay.h);
+            x.scale(k, k); x.drawImage(img, 0, 0, ext.w, ext.h);
             URL.revokeObjectURL(url);
             c.toBlob(function (b) { if (b) { ok(b); } else { no(new Error('no picture')); } }, 'image/png');
           } catch (err) { URL.revokeObjectURL(url); no(err); }
@@ -2098,12 +2727,13 @@
                start: g.start.filter(function (s) { return keep.has(s); }), boxes: g.boxes || [],
                fails: (g.fails || []).filter(function (x) { return (keep.has(x.f) || x.f === '*') && keep.has(x.t); }) };
     }
-    // The largest scale a layout fits at on this screen, with the toolbar where it would stand best (a phone has one way).
-    function bestScale(l) {
-      var sc = modeScalesNow(l);
-      return phone() ? sc.top : Math.max(sc.top, sc.side);
+    // A layout with the finding's words framed round it (when the drawing carries a card): the frame and the extent of the
+    // whole, which is what fits the view. `keep` holds the text size still (the frame opened or closed something).
+    function framed(l, sub, keep, ref) {
+      if (!g.card) { return { fr: null, ext: { x0: 0, y0: 0, w: l.w, h: l.h } }; }
+      var f = frameSolve(g.card, l, bestScale, { route: frRouteFor(sub, l), open: frOpen, lock: keep ? frFs : 0, arr: keep && fr ? fr.arr : null, colw: keep && fr ? fr.colw : 0, ref: ref });
+      return { fr: f, ext: { x0: f.x0, y0: f.y0, w: f.w, h: f.h, fs: f.fs } };
     }
-    function pickDir(lr, tb) { return openingDir(bestScale(lr), bestScale(tb), phone()); }
     // Highlights (a flow, an explained path) live on the drawing's elements; a rebuild carries them across.
     var HL = ['hl-done', 'hl-now', 'hl-problem'];
     var HL_KINDS = [['node', 'data-state'], ['edge', 'data-n'], ['edge-row', 'data-n'], ['smv-label', 'data-ns']];
@@ -2127,18 +2757,29 @@
     }
     function build() {
       FONT = getComputedStyle(host).fontFamily || FONT;
-      var sub = subGraph();
-      if (opts.dir === 'auto') {  // whichever way round shows the drawing larger on this screen
+      var sub = curSub = subGraph(), made, F;
+      if (opts.dir === 'auto') {  // whichever way round shows the drawing larger on this screen (the frame counts)
         var lr = layout(sub, { dir: 'LR', labels: opts.labels }), tb = layout(sub, { dir: 'TB', labels: opts.labels });
-        opts.dir = pickDir(lr, tb);
+        // The machine comes first: each way round is solved against the larger of what the machine alone fits at, and the
+        // way round with the better words that keeps the machine near that size wins (see frSolveArr).
+        var ref = Math.max(bestScale(lr), bestScale(tb));
+        var flr = framed(lr, sub, false, ref), ftb = framed(tb, sub, false, ref);
+        if (flr.fr && ftb.fr) {
+          var cmp = frCompare(flr.fr.score, ftb.fr.score);
+          opts.dir = cmp > 0 ? 'LR' : (cmp < 0 ? 'TB' : openingDir(bestScale(flr.ext), bestScale(ftb.ext), phone()));
+        } else { opts.dir = openingDir(bestScale(flr.ext), bestScale(ftb.ext), phone()); }
         setDirBtn();
-      }
-      var made = layout(sub, opts), fresh = draw(sub, made, opts), marked = saveHL();
-      lay = made; laidOut = false;
+        made = opts.dir === 'LR' ? lr : tb; F = opts.dir === 'LR' ? flr : ftb;
+      } else { made = layout(sub, opts); F = framed(made, sub, false, bestScale(made)); }
+      opts.ext = F.ext; opts.frame = F.fr;
+      var fresh = draw(sub, made, opts), marked = saveHL();
+      lay = made; ext = F.ext; fr = F.fr; frFs = fr ? fr.fs : 0; laidOut = false;
       if (svg) { svg.remove(); }
       svg = fresh;
       svg.style.fontFamily = FONT;
       view.insertBefore(svg, view.firstChild);
+      frEl = svg.querySelector('.smv-frame');
+      frSmall = false;
       restoreHL(marked);
       buildMini();
       if (curStep) { markMini(stepCentre(curStep), curStep.problem); }
@@ -2153,12 +2794,20 @@
       if (!p.w || !p.h || printing) { return; }
       laidOut = true; lastW = p.w; lastH = p.h;
       // Keep at least part of the drawing in view.
-      tx = Math.min(p.w - 40, Math.max(40 - lay.w * scale, tx));
-      ty = Math.min(p.h - 40, Math.max(40 - lay.h * scale, ty));
+      tx = Math.min(p.w - 40 - ext.x0 * scale, Math.max(40 - (ext.x0 + ext.w) * scale, tx));
+      ty = Math.min(p.h - 40 - ext.y0 * scale, Math.max(40 - (ext.y0 + ext.h) * scale, ty));
       svg.setAttribute('width', p.w); svg.setAttribute('height', p.h);
       svg.setAttribute('viewBox', '0 0 ' + p.w + ' ' + p.h);
       svg.querySelector('.smv-view').setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ') scale(' + scale.toFixed(4) + ')');
+      frameZoomed();
       updateMini();
+    }
+    // The frame's words fold to their headings where they would be too small to read, and unfold as the reader zooms in:
+    // one class on the frame, switched here, never a new layout. A little slack either way keeps it from flickering.
+    function frameZoomed() {
+      if (!fr || !frEl) { return; }
+      var px = fr.fs * scale, small = frSmall ? px < FR_LOD * 1.08 : px < FR_LOD;
+      if (small !== frSmall) { frSmall = small; frEl.classList.toggle('smv-fr-small', small); }
     }
     function portHeight(l, w, extra) {
       // On a phone, a flow's step bar sits under the drawing: the two together must fit the screen, so its buttons stay in reach.
@@ -2166,7 +2815,7 @@
       return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under, extra);
     }
     function sizePort() {
-      if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(lay, stage.clientWidth - sideW(), barMode === 'side' ? dims.th : 0) + 'px'; }
+      if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(ext, stage.clientWidth - sideW(), barMode === 'side' ? dims.th : 0) + 'px'; }
     }
     // The whole drawing, at the largest size that shows it whole, never past actual size; zooming in is the reader's.
     function opening() {
@@ -2180,8 +2829,8 @@
       touched = false; sizePort();
       var p = portSize();
       if (!p.w || !p.h) { return; }
-      var s = Math.min(p.w / lay.w, p.h / lay.h, typeof most === 'number' ? most : 1.25);
-      scale = s; tx = (p.w - lay.w * s) / 2; ty = (p.h - lay.h * s) / 2; apply();
+      var s = Math.min(p.w / ext.w, p.h / ext.h, typeof most === 'number' ? most : 1.25);
+      scale = s; tx = (p.w - ext.w * s) / 2 - ext.x0 * s; ty = (p.h - ext.h * s) / 2 - ext.y0 * s; apply();
     }
     function setScale(s, centre, at) {
       var p = portSize(), ax = at ? at[0] : p.w / 2, ay = at ? at[1] : p.h / 2;
@@ -2199,8 +2848,93 @@
       var p = portSize();
       if (!p.w || !p.h || (p.w === lastW && p.h === lastH && laidOut)) { return; }
       // While a flow plays here, the view keeps its zoom and place whatever changes size around it.
-      if (!laidOut || (!touched && !wrapEl.classList.contains('smv-flowing'))) { opening(); } else { apply(); }
+      if (!laidOut || (!touched && !wrapEl.classList.contains('smv-flowing'))) { reopen(); } else { apply(); }
     }
+    // The drawing opens again for a new port: a framed one has its words sized anew too (they were sized for the old port, so
+    // would no longer be the page's own size), then the whole is fitted.
+    function reopen() {
+      if (fr && laidOut && shown()) { build(); }
+      opening();
+    }
+
+    /* the frame's own controls: a term pressed opens its meaning under its line, Technical detail unfolds, in the drawing.
+       The layout grows (the text keeps its size), the view keeps its zoom, and the line pressed stays where it was on screen. */
+    function frameSet(change, anchor) {
+      if (!fr || !curSub) { return; }
+      var was = anchor && fr.anchors[anchor] !== undefined ? fr.anchors[anchor] : null, key = actKey(document.activeElement);
+      Object.keys(change).forEach(function (k) { frOpen[k] = change[k]; });
+      var F = framed(lay, curSub, true);
+      opts.ext = F.ext; opts.frame = F.fr; ext = F.ext; fr = F.fr;
+      if (frEl && frEl.parentNode) { frEl.parentNode.removeChild(frEl); }
+      frEl = drawFrame(svg.querySelector('.smv-view'), fr);
+      frSmall = false;
+      if (was !== null && fr.anchors[anchor] !== undefined) { ty += (was - fr.anchors[anchor]) * scale; }
+      touched = true;
+      var box = fr.reveals[anchor === 'tech' ? 'tech' : 'term'], opened = anchor === 'tech' ? frOpen.tech : frOpen.term !== null;
+      if (box && opened) { frameShow(box); }
+      buildMini();
+      apply();
+      var again = key && frEl.querySelector('[data-act="' + key[0] + '"]' + (key[1] === null ? '' : '[data-term="' + key[1] + '"]'));
+      if (again) { try { again.focus({ preventScroll: true }); } catch (err) { again.focus(); } }
+    }
+    // Brings a box of the frame (in the drawing's units) to the reader. Folded words are unreadable, so first zoom in about the
+    // box until they are (past the fold, with a little over); then move the view the least that puts the box in it. Sets the
+    // view's numbers only: the caller applies them.
+    function frameShow(box) {
+      if (!fr || !box) { return; }
+      if (fr.fs * scale < FR_LOD * 1.08) {
+        var s2 = Math.min(4, FR_LOD * 1.5 / fr.fs), ax = (box.x + box.w / 2) * scale + tx, ay = (box.y + box.h / 2) * scale + ty;
+        if (s2 > scale) { tx = ax - (ax - tx) * (s2 / scale); ty = ay - (ay - ty) * (s2 / scale); scale = s2; }
+      }
+      var to = panInto(box, null, freeRoom(), scale, tx, ty);
+      tx = to.tx; ty = to.ty;
+    }
+    // A control of the frame reached by the keyboard comes into view, readable: Tab to a link or a word that is folded away, or
+    // out of the view, never leaves the focus where nobody can see it.
+    view.addEventListener('focusin', function (e) {
+      var n = e.target;
+      if (!frEl || !n || !n.getBBox || !frEl.contains(n) || !laidOut) { return; }
+      var keys = true;
+      try { keys = n.matches(':focus-visible'); } catch (err) { keys = true; }
+      if (!keys) { return; }  // a press with the pointer is already where the reader is looking
+      var b;
+      try { b = n.getBBox(); } catch (err) { return; }
+      touched = true;
+      frameShow({ x: b.x, y: b.y, w: b.width, h: b.height });
+      apply();
+    });
+    function actKey(n) {  // which frame control has the keyboard: [act, term]
+      if (!n || !n.getAttribute || n.getAttribute('data-act') === null) { return null; }
+      var t = n.getAttribute('data-term');
+      return [n.getAttribute('data-act'), t === null ? null : +t];
+    }
+    function frameAct(n) {
+      var act = n.getAttribute('data-act');
+      if (act === 'tech') {
+        frameSet({ tech: !frOpen.tech }, 'tech');
+        say(frOpen.tech ? 'Technical detail shown, under the foot of the frame.' : 'Technical detail hidden.');
+      } else if (act === 'term') {
+        var k = +n.getAttribute('data-term'), t = g.card.terms[k];
+        frameSet({ term: frOpen.term === k ? null : k }, 't' + k);
+        say(frOpen.term === k && t ? t.term + ': ' + t.meaning + (t.here ? ' Here: ' + t.here : '') : 'Meaning hidden.');
+      }
+    }
+    this.frameOpen = function () { return { tech: frOpen.tech, term: frOpen.term }; };
+    view.addEventListener('click', function (e) {
+      var n = e.target.closest && e.target.closest('[data-act]');
+      if (n && svg && svg.contains(n)) { frameAct(n); }
+    });
+    view.addEventListener('keydown', function (e) {
+      var n = e.target.closest && e.target.closest('[data-act]');
+      if (n && (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar')) { e.preventDefault(); e.stopPropagation(); frameAct(n); return; }
+      if ((e.key === 'Escape' || e.key === 'Esc') && frOpen.term !== null && svg && svg.contains(e.target)) {  // closes the meaning, keeps the place
+        e.preventDefault(); e.stopPropagation();
+        var k = frOpen.term;
+        frameSet({ term: null }, 't' + k);
+        var back = frEl && frEl.querySelector('[data-act="term"][data-term="' + k + '"]');
+        if (back) { try { back.focus({ preventScroll: true }); } catch (err) { back.focus(); } }
+      }
+    });
 
     /* the map: docked in the top right corner of the view when the drawing is bigger than the view, only as tall as
        the map itself, so it never takes a full-height column. It can be made wider or narrower with the grip on its
@@ -2240,9 +2974,9 @@
       });
       miniSvg.querySelectorAll('a').forEach(function (n) { n.removeAttribute('href'); });  // a box in the map is not a way to its drawing
       miniSvg.setAttribute('aria-hidden', 'true');
-      miniSvg.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
+      miniSvg.setAttribute('viewBox', ext.x0 + ' ' + ext.y0 + ' ' + ext.w + ' ' + ext.h);
       miniSvg.querySelector('.smv-view').removeAttribute('transform');
-      miniBox = el('rect', { 'class': 'smv-mini-box', fill: 'rgba(26,86,219,.08)', stroke: C.focus, 'stroke-width': Math.max(2, lay.w / 120) }, miniSvg);
+      miniBox = el('rect', { 'class': 'smv-mini-box', fill: 'rgba(26,86,219,.08)', stroke: C.focus, 'stroke-width': Math.max(2, ext.w / 120) }, miniSvg);
       miniBody.appendChild(miniSvg);
       updateMini();
     }
@@ -2250,7 +2984,7 @@
     // while it shows) never hides it again.
     function miniNeeded() {
       var p = portSize(), w = (stage.clientWidth || p.w + sideW()) - sideW();
-      return !!lay && !!p.w && (lay.w * scale > w + 4 || lay.h * scale > p.h + 4);
+      return !!lay && !!p.w && (ext.w * scale > w + 4 || ext.h * scale > p.h + 4);
     }
     function updateMini() {
       if (!miniBox) { return; }
@@ -2265,8 +2999,8 @@
       var mw = large ? Math.min(sw * 0.6, 560) : Math.min(getPrefs().miniW, sw * (phone() ? 0.35 : 0.45));
       // As tall as the map is at that width, capped: a panel at the top beside the view, never a full-height column.
       var room = Math.max(40, p.h * (large ? 1 : 0.6) - 40);  // the map's head takes about 34px
-      var mh = mw * lay.h / lay.w;
-      if (mh > room) { mh = room; mw = mh * lay.w / lay.h; }
+      var mh = mw * ext.h / ext.w;
+      if (mh > room) { mh = room; mw = mh * ext.w / ext.h; }
       miniSvg.setAttribute('width', mw.toFixed(1)); miniSvg.setAttribute('height', mh.toFixed(1));
       if (large) { setControl(miniMaxBtn, 'Smaller', 'Smaller: make the map small again', 'restore'); }
       else { setControl(miniMaxBtn, 'Enlarge', 'Enlarge the map', 'maximise'); }
@@ -2278,7 +3012,7 @@
     function miniMove(e) {
       var r = miniSvg.getBoundingClientRect(), p = portSize();
       if (!r.width || !r.height) { return; }
-      var x = (e.clientX - r.left) / r.width * lay.w, y = (e.clientY - r.top) / r.height * lay.h;
+      var x = ext.x0 + (e.clientX - r.left) / r.width * ext.w, y = ext.y0 + (e.clientY - r.top) / r.height * ext.h;
       glideId++; touched = true;
       tx = p.w / 2 - x * scale; ty = p.h / 2 - y * scale; apply();
     }
@@ -2365,7 +3099,7 @@
     // The part of the view nothing covers: the step bar, an explanation open in the view, a phone's open toolbar.
     function freeRoom() {
       var p = portSize(), vr = view.getBoundingClientRect(), room = { l: 0, t: 0, r: p.w, b: p.h };
-      var over = [flowBar, wrapEl.querySelector('.ctx.ctx-in-view'), wrapEl.classList.contains('smv-bar-open') ? bar : null];
+      var over = [flowBar, wrapEl.querySelector('.ctx.ctx-in-view')];
       over.forEach(function (o) {
         if (!o || o.hidden || !o.getBoundingClientRect) { return; }
         var r = o.getBoundingClientRect(), l = r.left - vr.left, t = r.top - vr.top, rr = r.right - vr.left, bb = r.bottom - vr.top;
@@ -2386,7 +3120,7 @@
       var old = miniSvg.querySelector('.smv-mini-step');
       if (old) { old.parentNode.removeChild(old); }
       if (!stepMark) { return; }
-      var r = Math.max(lay.w, lay.h) / 28, col = stepMark.problem ? C.sev.critical : C.focus;
+      var r = Math.max(ext.w, ext.h) / 28, col = stepMark.problem ? C.sev.critical : C.focus;
       var gm = el('g', { 'class': 'smv-mini-step' }, miniSvg);
       el('circle', { cx: stepMark.x, cy: stepMark.y, r: r, fill: 'none', stroke: col, 'stroke-width': r / 3 }, gm);
       el('circle', { cx: stepMark.x, cy: stepMark.y, r: r / 3, fill: col }, gm);
@@ -2484,7 +3218,7 @@
     /* moving about: drag to pan; pinch or ctrl/cmd + wheel to zoom; keys */
     var drag = null, touches = {};
     view.addEventListener('pointerdown', function (e) {
-      if (e.target.closest && e.target.closest('.smv-mini-tab,.smv-fab')) { return; }
+      if (e.target.closest && e.target.closest('.smv-mini-tab')) { return; }
       glideId++;  // the reader takes over from any glide in progress
       if (e.pointerType === 'touch') {
         touches[e.pointerId] = [e.clientX, e.clientY];
@@ -2616,30 +3350,38 @@
     this.forPrint = function (on) {  // on paper the whole drawing shows, not the part in view
       printing = on;
       if (!svg || !lay) { return; }
-      if (on) {
-        svg.setAttribute('viewBox', '0 0 ' + lay.w + ' ' + lay.h);
-        svg.setAttribute('width', lay.w); svg.setAttribute('height', lay.h);
+      if (on) {  // the machine alone: the card's own words, on the page, say the rest (the frame is not printed)
+        var pe = fr ? { x0: 0, y0: 0, w: lay.w, h: lay.h } : ext;
+        svg.setAttribute('viewBox', pe.x0 + ' ' + pe.y0 + ' ' + pe.w + ' ' + pe.h);
+        svg.setAttribute('width', pe.w); svg.setAttribute('height', pe.h);
         svg.querySelector('.smv-view').removeAttribute('transform');
         wrapEl.classList.add('smv-printing');
       } else { wrapEl.classList.remove('smv-printing'); apply(); }
     };
-    this.resized = function () { if (phone()) { setBarMode('top'); } resized(); reflow(); placeBar(); };
+    // A viewport turned from portrait to landscape (or the reverse) moves the toolbar between the foot and the left edge.
+    function settleMode() {
+      if (!laidOut || printing || !shown() || barMode === desiredMode()) { return; }
+      chooseMode();
+      if (!touched && !wrapEl.classList.contains('smv-flowing')) { reopen(); } else { apply(); }
+    }
+    this.resized = function () { settleMode(); resized(); reflow(); };
     this.prefsChanged = function () {
       var p = getPrefs();
       wrapEl.classList.toggle('smv-labels', p.labels);
       labelsSw.setAttribute('aria-checked', p.labels ? 'true' : 'false');
       updateMini();
+      settleMode();  // crossing to or from a phone moves the toolbar between the left edge and the foot
       // Words beside the icons make the column wider: an untouched drawing is fitted again, the toolbar placed anew;
       // one the reader has moved (or a flow playing) keeps its zoom, but the column is measured again and takes its new width
       var changed = p.labels !== labelsSeen, first = labelsSeen === null;
       labelsSeen = p.labels;
       if (changed && !first && laidOut && !touched && !wrapEl.classList.contains('smv-flowing')) { opening(); }
-      else if (changed && !first && laidOut && barMode === 'side' && !phone()) {
+      else if (changed && !first && laidOut && barMode === 'side') {
         var was = dims.bw;
         measureBar(); bar.style.width = dims.bw + 'px';
         reflow(); if (dims.bw !== was) { apply(); }  // the view is narrower or wider now: the drawing takes the new size
       }
-      reflow(); placeBar();
+      reflow();
       if (!menu.hidden) { placeMenu(); }  // the column may be wider now: the open menu moves to stay beside it
     };
     var labelsSeen = null;
@@ -2653,6 +3395,15 @@
       host.classList.add('smv-ready');
       this.prefsChanged();
       opening();
+      var card = fr && host.closest ? host.closest('article.finding') : null;
+      if (card) {  // the drawing now says what the card's own words say: the page hides them from the eye (not on paper)
+        card.classList.add('smv-carded');
+        // The drawing's own links and controls are the way for a keyboard; the hidden copies keep their words for a screen reader
+        // but are not a second set of tab stops that nobody can see.
+        card.querySelectorAll('h4.fwhat a, dl.plain a, dl.plain button, details.tech a, details.tech summary').forEach(function (n) {
+          n.setAttribute('tabindex', '-1');
+        });
+      }
     } catch (err) {
       host.textContent = '';
       fallback.forEach(function (n) { host.appendChild(n); });
@@ -2660,12 +3411,20 @@
       throw err;
     }
     if (window.ResizeObserver) {
-      var ro = new ResizeObserver(function () { self.resized(); });
+      // Answered on the next frame, never inside the observer's own callback: settling the toolbar there changes the size of what
+      // is observed, which the browser reports as a window error ("undelivered notifications").
+      var roWait = 0;
+      var ro = new ResizeObserver(function () {
+        if (roWait) { return; }
+        var run = function () { roWait = 0; self.resized(); };
+        roWait = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : (run(), 0);
+      });
       ro.observe(view); ro.observe(bar);
     }
     this.host = host; this.svg = function () { return svg; };
     instances.push(this);
     installGlobals();
+    transportShow();  // a flow already running here shows in this toolbar
   }
 
   /* ---------- the flow: a path shown moving inside its drawing ----------
@@ -2696,9 +3455,6 @@
     fb.prog.setAttribute('aria-label', 'How far through the flow'); fb.prog.setAttribute('aria-valuemin', '1');
     fb.fill = document.createElement('div'); fb.fill.className = 'smv-flow-fill'; fb.prog.appendChild(fb.fill);
     var row = document.createElement('div'); row.className = 'smv-flow-row';
-    fb.back = control('Back', 'Back one step', 'prev', function () { flowStep(-1); });
-    fb.play = control('Play', 'Play: go through the flow step by step', 'play', flowToggle);
-    fb.next = control('Next', 'Next step', 'next', function () { flowStep(1); });
     fb.hold = control('Pause', 'Pause: hold the whole flow still', 'pause', function () { flowHold(); });
     fb.hold.setAttribute('aria-pressed', 'false');
     fb.whole = control('Whole flow', 'Whole flow: show every step moving at once', 'whole', flowShowWhole);
@@ -2733,7 +3489,7 @@
       flowPause();  // that step's explanation, inside the drawing's view
       flow.cfg.explain(flow.i, fb.cap, flow.inst ? flow.inst.wrap : null);
     });
-    [['back', fb.back], ['play', fb.play], ['next', fb.next], ['hold', fb.hold], ['whole', fb.whole]].forEach(function (x) {
+    [['hold', fb.hold], ['whole', fb.whole]].forEach(function (x) {
       x[1].setAttribute('data-fb', x[0]); row.appendChild(x[1]);
     });
     row.appendChild(fb.cap);
@@ -3045,29 +3801,22 @@
 
   function flowShowState() {
     if (!flow) { return; }
-    var whole = flow.mode === 'whole', red = reduced(), last = flow.i >= flow.cfg.steps.length - 1;
-    if (whole && red) { setControl(fb.play, 'Step by step', 'Step by step: go through the flow one step at a time', 'play'); }
-    else if (whole) { setControl(fb.play, 'Play', 'Play: go through the flow step by step', 'play'); }
-    else if (flow.playing) { setControl(fb.play, 'Pause', 'Pause the flow', 'pause'); }
-    else if (last) { setControl(fb.play, 'Play again', 'Play again from the first step', 'play'); }
-    else { setControl(fb.play, 'Play', 'Play the flow from here', 'play'); }
+    var whole = flow.mode === 'whole', red = reduced();
     var focus = document.activeElement;
-    fb.play.hidden = red && !whole;  // less motion: nothing plays by itself; Back and Next step
     fb.hold.hidden = !whole || red;  // the whole flow's own pause; going step by step, Play and Pause do it
     fb.hold.setAttribute('aria-pressed', flow.frozen ? 'true' : 'false');
     fb.whole.hidden = whole;
     var how = !!flow.cfg.mech;  // how it happens: only for a flow that has an account
     fb.why.hidden = !flow.cfg.overview; fb.view.hidden = fb.ov.hidden = fb.sbs.hidden = !how;
     fb.ov.setAttribute('aria-pressed', whole ? 'true' : 'false'); fb.sbs.setAttribute('aria-pressed', whole ? 'false' : 'true');
-    fb.back.setAttribute('aria-disabled', whole || flow.i <= 0 ? 'true' : 'false');
-    fb.next.setAttribute('aria-disabled', !whole && last ? 'true' : 'false');
     fb.cap.setAttribute('data-tip', whole ? 'Go through it step by step' : 'Explain this step');
     flowBar.classList.toggle('playing', flow.playing);
     flowBar.classList.toggle('smv-flow-whole', whole);
     if (focus && focus.hidden && flowBar.contains(focus)) {  // a control that went away keeps no focus: the next one has it
-      var to = !fb.play.hidden ? fb.play : (fb.next.getAttribute('aria-disabled') !== 'true' ? fb.next : (!fb.whole.hidden ? fb.whole : fb.back));
+      var to = !fb.whole.hidden ? fb.whole : (!fb.hold.hidden ? fb.hold : fb.stop);
       try { to.focus({ preventScroll: true }); } catch (err) { to.focus(); }
     }
+    transportShow();
     if (flow.inst) { flow.inst.flowSized(); }
   }
   function flowSched() {
@@ -3108,6 +3857,44 @@
     flow.chosen = true;
     flowShowState(); flowSched();
   }
+  /* Back, Play and Forward live in each drawing's own toolbar. Pressed, each starts the flow of its drawing when none is
+     running there (the page offers it through the flowFor hook), then does its work: Play plays or pauses, Back and
+     Forward go one step. The bar of the flow itself keeps the step's words, its progress, hold, whole flow and stop. */
+  var starting = null;  // the drawing whose toolbar is starting a flow right now
+  function flowOwns(inst) { return !!flow && (flow.owner ? inst.host === flow.owner : flow.inst === inst); }
+  // Does the flow now running belong to the drawing in `host`? A flow started from a toolbar has that toolbar's host as its
+  // owner; one started from a card's "How it happens" button has none, and belongs to the drawing it is playing in.
+  function flowIsOf(host) {
+    if (!flow) { return false; }
+    if (!host) { return true; }
+    if (flow.owner) { return flow.owner === host; }
+    for (var i = 0; i < instances.length; i++) { if (instances[i].host === host) { return instances[i] === flow.inst; } }
+    return false;
+  }
+  function transportStart(host, trigger) {  // true when a flow of this drawing is running
+    if (flowIsOf(host)) { return true; }
+    var f = hook('flowFor'), go = f && host ? f(host) : null;
+    if (!go) { return false; }  // this drawing has no flow, and another drawing's must not be driven from here
+    starting = host;
+    try { go(trigger); } finally { starting = null; }
+    return !!flow;
+  }
+  function transportPlay(host, trigger) { if (transportStart(host, trigger)) { flowToggle(); } }
+  function transportStep(host, trigger, d) { if (transportStart(host, trigger)) { flowStep(d); } }
+  // What a toolbar's three controls say now: for the drawing that owns the running flow, its state; for the others, idle.
+  function transportFor(inst) {
+    var idle = { play: { label: 'Play', words: 'Play the flow, step by step, in this drawing', icon: 'play', hidden: false }, back: false, fwd: false };
+    if (!flow || (inst !== undefined && !flowOwns(inst))) { return idle; }
+    var whole = flow.mode === 'whole', red = reduced(), last = flow.i >= flow.cfg.steps.length - 1, play;
+    if (whole && red) { play = ['Step by step', 'Step by step: go through the flow one step at a time', 'play']; }
+    else if (whole) { play = ['Play', 'Play: go through the flow step by step', 'play']; }
+    else if (flow.playing) { play = ['Pause', 'Pause the flow', 'pause']; }
+    else if (last) { play = ['Play again', 'Play again from the first step', 'play']; }
+    else { play = ['Play', 'Play the flow from here', 'play']; }
+    return { play: { label: play[0], words: play[1], icon: play[2], hidden: red && !whole },  // less motion: nothing plays by itself
+             back: whole || flow.i <= 0, fwd: !whole && last };  // true: nothing to go to
+  }
+  function transportShow() { instances.forEach(function (i) { if (i.transport) { i.transport(transportFor(i)); } }); }
   function flowShowWhole() {
     if (!flow) { return; }
     flowFreeze(false); flowWhole(); flowShowState(); flowSched();
@@ -3121,12 +3908,13 @@
     if (!cfg || !cfg.steps || !cfg.steps.length) { return; }
     makeFlowBar();
     installGlobals();
-    flow = { cfg: cfg, i: -1, mode: 'whole', playing: false, frozen: false, timer: null, inst: null, trigger: cfg.trigger || null,
+    flow = { cfg: cfg, i: -1, mode: 'whole', playing: false, frozen: false, timer: null, inst: null, trigger: cfg.trigger || null, owner: starting,
              belts: [], tok: null, raf: 0, acc: 0, since: null, chosen: false, m: null, cardOpen: false, note: null };
     flowBar.setAttribute('aria-label', 'Steps of ' + (cfg.title || 'the flow'));
     flowWhole();  // it opens on the whole flow moving; Play goes step by step
     flowShowState(); flowSched();
-    try { fb.play.focus({ preventScroll: true }); } catch (err) { fb.play.focus(); }
+    var home = flow.owner ? instanceFor(flow.owner) : null, to = home && home.focusPlay() ? null : (fb.whole.hidden ? fb.hold : fb.whole);
+    if (to) { try { to.focus({ preventScroll: true }); } catch (err) { to.focus(); } }
   }
   function stopFlow() {
     if (!flow) { return; }
@@ -3134,6 +3922,7 @@
     clearTimeout(f.timer); beltsClear(); tokClear(); noteClear();
     fb.mrow.hidden = true; fb.card.hidden = true; fb.mech.setAttribute('aria-expanded', 'false');
     flow = null;
+    transportShow();
     if (f.inst) { f.inst.dropFlowBar(); }
     if (flowBar.parentNode) { flowBar.parentNode.removeChild(flowBar); }
     if (f.cfg.clear) { f.cfg.clear(); }
@@ -3202,10 +3991,14 @@
   window.SMV = { start: start, ensure: make,
                  exitFull: function () { instances.forEach(function (i) { i.exitFull(); }); },
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
-                 flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
+                 flow: startFlow, stopFlow: stopFlow, transport: { play: transportPlay, step: transportStep, state: transportFor }, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
                  notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
+                 // the frame of a finding's words round its drawing (pure: the tests and the geometry check run it without a page)
+                 frameSolve: frameSolve, frameArrange: frArrange, frameRoute: frRouteFor, frameTarget: frTarget, frameMarks: frMarks, frameLines: frLines,
+                 frameCompare: frCompare,
+                 FR: { body: FR_BODY, cap: FR_CAP, lod: FR_LOD, lead: LEAD_CLEAR, minFs: FR_MIN_FS, minPx: FR_MIN_PX, keep: FR_KEEP, hard: FR_HARD, floorPx: FR_FLOOR_PX, foldPx: FR_FOLD_PX },
                  layout: layout, draw: draw, rowGeom: rowGeom, panInto: panInto, panWith: panWith, KEEP: KEEP,
-                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, BAR_CH: BAR_CH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
+                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
