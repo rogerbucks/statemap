@@ -1690,14 +1690,14 @@
     add('zin', control('Zoom in', 'Zoom in', 'zoomIn', function () { zoomBy(1.25); }));
     add('actual', control('Actual size', 'Actual size', 'actual', function () { setScale(1, true); }));
     var dirBtn = add('dir', control('', '', 'toTB', function () {
-      opts.dir = opts.dir === 'LR' ? 'TB' : 'LR'; setDirBtn(); build(); fit();
+      opts.dir = opts.dir === 'LR' ? 'TB' : 'LR'; setDirBtn(); build(); opening();
     }));
     function setDirBtn() {
       if (opts.dir === 'LR') { setControl(dirBtn, 'Top to bottom', 'Top to bottom: turn the drawing to run downwards', 'toTB'); }
       else { setControl(dirBtn, 'Left to right', 'Left to right: turn the drawing to run across', 'toLR'); }
     }
     var labBtn = add('words', control('', '', 'numbers', function () {
-      opts.labels = opts.labels === 'full' ? 'numbers' : 'full'; setLabBtn(); build(); fit();
+      opts.labels = opts.labels === 'full' ? 'numbers' : 'full'; setLabBtn(); build(); opening();
     }));
     function setLabBtn() {
       if (opts.labels === 'full') { setControl(labBtn, 'Numbers only', 'Numbers only: show path numbers, not their wording', 'numbers'); }
@@ -1715,7 +1715,7 @@
     add('find', findW);
     var picking = false;
     var focusBtn = add('focus', control('Focus', '', 'focus', function () {
-      if (focusOn) { focusOn = null; picking = false; build(); fit(); setFocusBtn(); return; }
+      if (focusOn) { focusOn = null; picking = false; build(); opening(); setFocusBtn(); return; }
       picking = !picking; setFocusBtn();
       say(picking ? 'Pick a stage to focus on.' : '');
     }));
@@ -1970,7 +1970,7 @@
       if (!shown()) { return; }
       fit(1);
     }
-    function fit(most) {  // the whole drawing in view; the Fit control may enlarge a small one a little, the opening never
+    function fit(most) {  // the whole drawing in view; the Fit control may enlarge a small one a little; opening, turning, labels and focus never
       if (!shown()) { return; }
       touched = false; sizePort();
       var p = portSize();
@@ -2331,7 +2331,7 @@
       var n = e.target.closest && e.target.closest('g.node');
       if (picking && n) {
         e.stopPropagation(); picking = false;
-        focusOn = n.getAttribute('data-state'); setFocusBtn(); build(); fit();
+        focusOn = n.getAttribute('data-state'); setFocusBtn(); build(); opening();
       }
     }, true);
     view.addEventListener('wheel', function (e) {
