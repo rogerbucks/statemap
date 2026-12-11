@@ -211,14 +211,27 @@
      space, NOTE_GAP from its own line, at least NOTE_CLEAR from every other line, stage, box and word block, and on the
      canvas. Where no such place exists it is not drawn: the words are in the step bar anyway. Pure, for the tests. */
   var NOTE_FS = 11, NOTE_PAD = 5, NOTE_H = 17, NOTE_GAP = 4, NOTE_CLEAR = 3, NOTE_REACH = 10;
+  /* A note is at most NOTE_MAX characters (the same limit the report's checker holds the writers to). Longer, or with no
+     clear space for its words, a small square marker numbered N1, N2 ... stands for it instead, MARKER_W wide. The whole
+     note is in the step's account, which the marker opens. */
+  var NOTE_MAX = 24, MARKER_W = 28;
   function rectGap(a, b) {
     var dx = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w)), dy = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h));
     if (dx < 0 && dy < 0) { return Math.max(dx, dy); }
     return Math.sqrt(Math.max(dx, 0) * Math.max(dx, 0) + Math.max(dy, 0) * Math.max(dy, 0));
   }
   function segBox(p, q) { return { x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(p[0] - q[0]), h: Math.abs(p[1] - q[1]) }; }
-  function notePlace(L, n, w, h) {
+  function notePlace(L, n, w, h, frame) {
     var own = [], others = [], blocks = [], shapes = [];
+    // The finding's words framed round the drawing (see the frame below) stand outside the machine, but their leader line
+    // and the dashed ring it points at are drawn over it: a note keeps clear of them like any other line.
+    ((frame && frame.prims) || []).forEach(function (p) {
+      if (p.k === 'leader') { for (var i = 0; i + 1 < p.pts.length; i++) { others.push([p.pts[i], p.pts[i + 1]]); } }
+      if (p.k === 'ring' || p.k === 'border') {
+        var x1 = p.x + p.w, y1 = p.y + p.h;
+        [[[p.x, p.y], [x1, p.y]], [[x1, p.y], [x1, y1]], [[x1, y1], [p.x, y1]], [[p.x, y1], [p.x, p.y]]].forEach(function (sg) { others.push(sg); });
+      }
+    });
     function addLine(pts, mine) {
       for (var i = 0; pts && i + 1 < pts.length; i++) { (mine ? own : others).push([pts[i], pts[i + 1]]); }
     }
@@ -3167,8 +3180,12 @@
     };
     // Where a note for this step's line goes in this drawing, or null: none fits in clear space.
     this.notePlace = function (step, text) {
-      if (!lay || !step || !step.n || !text) { return null; }
-      return notePlace(lay, +step.n, Math.ceil(measure(text, NOTE_FS, 600)) + 2 * NOTE_PAD, NOTE_H);
+      if (!lay || !step || !step.n || !text || text.length > NOTE_MAX) { return null; }  // too long for beside a line: a marker
+      return notePlace(lay, +step.n, Math.ceil(measure(text, NOTE_FS, 600)) + 2 * NOTE_PAD, NOTE_H, fr);
+    };
+    this.markerPlace = function (step) {
+      if (!lay || !step || !step.n) { return null; }
+      return notePlace(lay, +step.n, MARKER_W, NOTE_H, fr);
     };
     this.stageAt = function (id) {
       var nd = id && svg ? nodeFor(id) : null, c = nd && nd.querySelector('rect.body');
@@ -3520,6 +3537,7 @@
     inst.flowSized();  // measured with this caption, before the view moves
     // In step by step, the note on the step's line ("no admin check here") is brought into view with the step.
     var m = flow && flow.mode === 'step' ? flow.m : null, note = m && m.mark && inst.notePlace ? inst.notePlace(st, m.mark) : null;
+    if (!note && m && m.mark && inst.markerPlace) { note = inst.markerPlace(st); }  // no room for its words: its marker
     inst.toStep(st, reduced(), gentle, note);
     if (!inst.isFull()) {
       try { inst.wrap.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch (err) { inst.wrap.scrollIntoView(false); }
@@ -3715,6 +3733,7 @@
     row('What lets it happen', m.lets);
     row('What should have stopped it' + (m.gap !== 'none' && m.gapw ? ' (' + m.gapw.toLowerCase() + ')' : ''), m.stop);
     if (m.q && m.a) { row(m.q, m.a); }
+    if (m.mark) { row('The note on its line', m.markFull || m.mark); }
     if (m.ev && m.ev.length) {
       var dd = row('Where in the code', ' ');
       dd.textContent = '';
@@ -3773,14 +3792,40 @@
     if (flow && flow.note && flow.note.parentNode) { flow.note.parentNode.removeChild(flow.note); }
     if (flow) { flow.note = null; }
   }
+  // The marker's number: its place among the flow's steps that carry a note (N1, N2 ...), as the page's list numbers them.
+  function markerNumber() {
+    var k = 0;
+    for (var i = 0; i <= flow.i; i++) { var s = flow.cfg.mech ? flow.cfg.mech(i) : null; if (s && s.mark) { k++; } }
+    return k;
+  }
+  /* A note that does not fit in clear space beside its line: a small square marker numbered N1, N2 ... (square, so it is
+     not taken for a path's round number) beside the line where there is room. Pressing it, or Enter or Space on it,
+     opens the step's account, which holds the whole note. Not drawn where not even it fits: the step bar says it. */
+  function markerDraw(inst, st, m, kind) {
+    var r = inst.markerPlace(st), lay = r ? inst.motionLayer() : null, view = lay ? lay.svg.querySelector('.smv-view') : null;
+    if (!view) { return; }
+    var label = 'N' + markerNumber(), full = m.markFull || m.mark;
+    var g = el('g', { 'class': 'smv-note smv-marker smv-note-' + kind, role: 'button', tabindex: '0', 'data-marker': label,
+                      'aria-label': 'Note ' + label + ': ' + full + '. Press for how this step happens.' }, view);
+    el('title', {}, g).textContent = full;
+    el('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 3 }, g);
+    var t = el('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': NOTE_FS }, g);
+    t.textContent = label;
+    function open(ev) { ev.stopPropagation(); if (ev.type !== 'keydown') { ev.preventDefault(); } flowCard(true); flowShowState(); }
+    g.addEventListener('click', open);
+    g.addEventListener('pointerdown', function (ev) { ev.stopPropagation(); });
+    g.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(ev); } });
+    flow.note = g;
+  }
   function noteDraw() {
     if (!flow) { return; }
     noteClear();
     var m = flow.m, inst = flow.inst, st = flow.cfg.steps[flow.i];
     if (flow.mode !== 'step' || !m || !m.mark || !inst || !inst.notePlace) { return; }
-    var r = inst.notePlace(st, m.mark), lay = r ? inst.motionLayer() : null;
+    var r = inst.notePlace(st, m.mark), lay = r ? inst.motionLayer() : null, kind = m.gap === 'missing' ? 'missing' : 'weak';
+    if (!r && inst.markerPlace) { markerDraw(inst, st, m, kind); return; }  // no room for its words: a numbered marker
     if (!lay) { return; }
-    var g = el('g', { 'class': 'smv-note smv-note-' + (m.gap === 'missing' ? 'missing' : 'weak') });
+    var g = el('g', { 'class': 'smv-note smv-note-' + kind });
     el('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 4 }, g);
     var t = el('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': NOTE_FS }, g);
     t.textContent = m.mark;
@@ -3992,7 +4037,7 @@
                  exitFull: function () { instances.forEach(function (i) { i.exitFull(); }); },
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
                  flow: startFlow, stopFlow: stopFlow, transport: { play: transportPlay, step: transportStep, state: transportFor }, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
-                 notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
+                 notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H, max: NOTE_MAX, markerW: MARKER_W },
                  // the frame of a finding's words round its drawing (pure: the tests and the geometry check run it without a page)
                  frameSolve: frameSolve, frameArrange: frArrange, frameRoute: frRouteFor, frameTarget: frTarget, frameMarks: frMarks, frameLines: frLines,
                  frameCompare: frCompare,

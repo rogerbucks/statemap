@@ -86,6 +86,22 @@ class LiveReport(unittest.TestCase):
         self.assertEqual(k["tech"]["expanded"], "true")
         self.assertFalse(k["tech"]["small"], "an unfolded Technical detail is readable, not folded")
 
+    def test_a_step_note_in_a_framed_drawing_is_words_or_a_numbered_marker_that_opens_the_whole_note(self):
+        n = self.r["notes"]
+        self.assertGreater(n["steps"], 0)
+        self.assertEqual(n["framed"], n["steps"], "every step was shown in a drawing with its words framed round it")
+        self.assertEqual(n["ellipsis"], [], "nothing drawn is cut short")
+        self.assertTrue(n["text"] or n["marker"], "the fixture has notes on lines")
+        for t in n["text"]:
+            self.assertLessEqual(len(t), 24)
+        for mk, opened, keyed in zip(n["marker"], n["opened"], n["keyed"]):
+            self.assertRegex(mk["label"], r"^N\d+$")
+            self.assertEqual((mk["role"], mk["tab"]), ("button", "0"), "a marker is reachable by keyboard")
+            self.assertIn("Press for how this step happens", mk["aria"])
+            self.assertTrue(opened["shown"], "pressing a marker opens the step's account")
+            self.assertIn("The note on its line", opened["text"])
+            self.assertTrue(keyed["shown"], "and so does Enter on it")
+
     def test_a_toolbar_never_drives_another_drawings_flow(self):
         t = self.r["transport"]
         if t["articles"] < 2:

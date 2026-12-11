@@ -68,8 +68,10 @@ A reader asks two things first: *is there a feature that allows this, or is some
   such as signed in instead of admin), `wrong_place` (too late, or where the path does not pass), `bypassed` (there
   is a way round it) or `none` (an ordinary step).
 - `question` and `answer`: the question a reader is most likely to ask at that step, and its answer in one line.
-- `mark`: at most 34 characters, drawn in the report beside the line where the check should be (`no admin check
-  here`, `checks signed-in only`). Only where the check is missing or weak.
+- `mark`: at most 24 characters, drawn in the report beside the line where the check should be. Write a whole
+  phrase that keeps who and what (`export, no sign-in`, `impersonates any user`, `no admin check here`), never a
+  cut-off sentence. Put the full detail in `stop` and `answer`: that is what the reader opens. A report refuses a
+  longer mark. Only where the check is missing or weak.
 - Short, plain words a 12-year-old could follow; no ids or check names. If the code shows the finding is not real
   after all, write no record for it and say so in your report back.
 

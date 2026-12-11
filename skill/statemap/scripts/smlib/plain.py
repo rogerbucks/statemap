@@ -842,7 +842,7 @@ GAP_WORDS = {"missing": "missing", "weak": "too weak", "wrong_place": "in the wr
              "none": ""}
 SOURCE_WORDS = {"verified": "checked against the code", "explained": "checked against the code",
                 "model": "from the model, not yet checked against the code"}
-MARK_MAX = 34  # characters in the short marker drawn beside a line
+MARK_MAX = 24  # characters in the short note drawn beside a line; a longer one is shown as a numbered marker
 
 CHANNEL_TRIGGER = {"http": "a web request", "queue": "a message from a queue", "cli": "a command typed at the command line",
                    "ui": "something the person does on the screen", "cron": "a timer", "external": "something outside the code",
@@ -930,9 +930,55 @@ def _lets(model: dict[str, Any], m: dict[str, Any], t: dict[str, Any]) -> str:
     return " ".join(bits)
 
 
-def _mark(text: str) -> str:
+MARK_FILLER = ("here", "there", "too", "shown", "at all", "yet", "again", "anywhere")  # closing words a note reads whole without
+
+
+def short_mark(text: str) -> str:
+    """A note written longer than MARK_MAX, made short again without ever cutting a sentence or adding "…": only by
+    dropping closing filler ("no admin check here" is "no admin check"), and only if what is left fits. Otherwise the
+    note comes back whole, and the drawing shows a numbered marker for it instead."""
     text = " ".join(text.split())
-    return text if len(text) <= MARK_MAX else text[:MARK_MAX - 1].rstrip() + "…"
+    short = text
+    while len(short) > MARK_MAX:
+        word = next((w for w in MARK_FILLER if short.lower().endswith(" " + w)), None)
+        if not word:
+            return text
+        short = short[:-len(word)].rstrip(" ,;:–-—")
+    return short
+
+
+def weak_mark(auth: list[str], need: str) -> str:
+    """The note on a check that proves too little, as short as it can be said whole: "checks user only, not admin"."""
+    names = ", ".join(dict.fromkeys(auth))
+    for t in (f"checks {names} only, not {need}", f"{names} only, not {need}", f"checks {names}, not {need}",
+              f"only {names}, no {need}", f"no {need} check here", f"no {need} check", "no check for this"):
+        if len(t) <= MARK_MAX:
+            return t
+    return "no check for this"
+
+
+def missing_mark(need: str) -> str:
+    return next((t for t in (f"no {need} check here", f"no {need} check") if len(t) <= MARK_MAX), "no check for this")
+
+
+def weak_mark_full(auth: list[str], need: str) -> str:
+    """The whole note on a check that proves too little: kept as the full note when the short one fell back to the
+    generic phrase, so the who and what stay reachable."""
+    return f"checks {', '.join(dict.fromkeys(auth))} only, not {need}"
+
+
+def missing_mark_full(need: str) -> str:
+    return f"no {need} check here"
+
+
+def mark_fields(text: str, full: str | None = None) -> dict[str, str]:
+    """`mark` is what the drawing may write beside the line (at most MARK_MAX characters when it can be said so; longer
+    means the drawing shows a numbered marker instead); `mark_full` is the whole note, kept when `mark` is shorter."""
+    if full and " ".join(full.split()) != " ".join(text.split()):  # a short phrase standing for a longer, whole note
+        return {"mark": " ".join(text.split()), "mark_full": " ".join(full.split())}
+    full = " ".join(text.split())
+    short = short_mark(full)
+    return {"mark": short} | ({"mark_full": full} if short != full else {})
 
 
 def _ev(node: dict[str, Any] | None, limit: int = 4) -> list[dict[str, Any]]:
@@ -940,11 +986,11 @@ def _ev(node: dict[str, Any] | None, limit: int = 4) -> list[dict[str, Any]]:
 
 
 def _step_rec(n: int, happens: str, lets: str, evidence: list[dict[str, Any]], stop: str, gap: str,
-              question: str, answer: str, mark: str = "", line: str = "") -> dict[str, Any]:
+              question: str, answer: str, mark: str = "", line: str = "", mark_full: str = "") -> dict[str, Any]:
     rec = {"step": n, "happens": happens, "lets": lets, "evidence": evidence, "stop": stop, "gap": gap,
            "question": question, "answer": answer}
     if mark:
-        rec["mark"] = _mark(mark)
+        rec.update(mark_fields(mark, mark_full or None))
     if line:  # the step's own short line, where the usual one ("No check here: …") would only repeat the step before
         rec["line"] = line
     return rec
@@ -995,7 +1041,8 @@ def _escalation(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, 
         f"{_q(pb)}" + (f" (the model shows it saving {', '.join('`' + w + '`' for w in t['writes'][:3])})" if t.get("writes") else "") + ".",
     ]
     gap = "weak" if auth else "missing"
-    mark = f"checks {', '.join(auth)} only, not {pb}" if auth else f"no {pb} check here"
+    mark = weak_mark(auth, pb) if auth else missing_mark(pb)
+    mark_full = weak_mark_full(auth, pb) if auth else missing_mark_full(pb)
     stop = (f"A check that the person is already {_q(pb)} before the move. "
             + (f"The model shows only {_auth_words(model, m, auth)}, which proves less." if auth else "The model shows no check at all."))
     answer = (f"Because the move asks only for {_q(proven or pa)}, which they already have; nothing on it asks for {_q(pb)}."
@@ -1004,7 +1051,7 @@ def _escalation(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, 
     for i, (mm, tt, _r) in enumerate(_walk_moves(steps, model), 1):
         if tt is t or (tt and tt.get("id") == t["id"] and mm is m):
             out.append(_step_rec(i, _move_text(t, m), _lets(model, m, t), _ev(t), stop, gap,
-                                 f"Why can someone without {_q(pb)} get through?", answer, mark))
+                                 f"Why can someone without {_q(pb)} get through?", answer, mark, mark_full=mark_full))
         elif tt and mm:
             out.append(_ordinary_step(i, model, mm, tt))
     return {"overall": overall, "steps": out}
@@ -1052,7 +1099,8 @@ def _bypass(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]
         last,
     ]
     gap = "weak" if auth_all else "missing"
-    mark = f"checks {', '.join(dict.fromkeys(auth_all))} only, not {req}" if auth_all else f"no {req} check here"
+    mark = weak_mark(auth_all, req) if auth_all else missing_mark(req)
+    mark_full = weak_mark_full(auth_all, req) if auth_all else missing_mark_full(req)
     stop = f"A check for {_q(req)} on the way in, or on the move into {end}."
     q = f"Why can they get through without {_q(req)}?"
     a = f"No move on this path asks for {_q(req)}" + (f"; the strongest check proves only {_q(held)}." if held else ".")
@@ -1063,7 +1111,7 @@ def _bypass(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]
                                  "Every move on this path lets them through: none of them asks for that level.", _ev(tz),
                                  stop, gap, q, a, line=f"The result: reaches {end} without {_q(req)}"))
         elif tt is tz:
-            out.append(_step_rec(i, _move_text(tz, mz), _lets(model, mz, tz), _ev(tz), stop, gap, q, a, mark))
+            out.append(_step_rec(i, _move_text(tz, mz), _lets(model, mz, tz), _ev(tz), stop, gap, q, a, mark, mark_full=mark_full))
         elif tt and mm:
             out.append(_ordinary_step(i, model, mm, tt, f"A check for {_q(req)} here, at the way in, would also close the path."
                                       if tt.get("entry") else ""))
@@ -1110,7 +1158,7 @@ def _taint(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]]
 MECH_SPEC: dict[str, dict[str, str]] = {
     "unguarded-boundary": T(
         need="A check on who is asking and on what they sent, where it comes in.", gap="missing",
-        mark="no check where it crosses in", q="Who can use this?",
+        mark="no check on the way in", q="Who can use this?",
         a="Anyone who can reach it: the model records no check on who is asking.",
         missing="It crosses into a part of the system that should be protected, and the model records no check on who "
                 "is asking or what they sent.",
@@ -1121,7 +1169,7 @@ MECH_SPEC: dict[str, dict[str, str]] = {
         missing="The model marks this move as able to fail, and shows no error stage, retry or message for when it does.",
         so="So when it fails, the model does not show what happens next."),
     "retry-not-idempotent": T(
-        need="A way to make a repeat harmless, such as a unique key, or no retry.", gap="missing", mark="retried, not safe to repeat",
+        need="A way to make a repeat harmless, such as a unique key, or no retry.", gap="missing", mark="retry is not safe",
         q="Why is trying again a problem?", a="The model marks the step as not safe to repeat, and shows it is tried again.",
         missing="The model shows this step is tried again after a failure, and marks it as not safe to do twice.",
         so="So a retry after a half-finished try can do part of the work twice."),
@@ -1132,7 +1180,7 @@ MECH_SPEC: dict[str, dict[str, str]] = {
         missing="The model shows this move saving with no lock, and more than one run or part that can save there.",
         so="So two runs at the same time can overwrite each other's work."),
     "nondeterministic-transition": T(
-        need="Conditions that cannot both be true, or a rule for which one wins.", gap="none", mark="another path can apply too",
+        need="Conditions that cannot both be true, or a rule for which one wins.", gap="none", mark="another path applies",
         lead="Conditions overlap",
         q="Which one happens?", a="The model does not say: both can apply at once.",
         missing="Another move from the same stage, on the same trigger, has a condition that can be true at the same time.",
@@ -1193,7 +1241,7 @@ MECH_SPEC: dict[str, dict[str, str]] = {
         missing="The model shows this action deleting or destroying something with no confirm step and no undo.",
         so="So one slip loses the person's work."),
     "ui-async-feedback": T(
-        need="A sign that it is working, and a clear message if it fails.", gap="missing", mark="no progress or error shown",
+        need="A sign that it is working, and a clear message if it fails.", gap="missing", mark="no progress or error",
         q="How does the person know it worked?", a="The model shows nothing on screen that tells them.",
         missing="The model shows this action taking time or able to fail, and no screen that shows progress or an error.",
         so="So people cannot tell whether it worked."),
@@ -1285,7 +1333,7 @@ def mechanism(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, An
         mine = by_step.pop(s["step"], None)
         if mine:
             if mine.get("mark"):
-                mine["mark"] = _mark(mine["mark"])
+                mine.update(mark_fields(mine["mark"]))
             steps_out.append(mine)
         else:
             steps_out.append(s)

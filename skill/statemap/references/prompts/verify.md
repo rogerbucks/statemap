@@ -138,8 +138,10 @@ just not taken away?* and *why can they get through without the right?* Answer b
 - `stop`: the check you would expect, and `gap` says what is wrong with it: `missing` (there is none), `weak`
   (it proves too little, such as signed in instead of admin), `wrong_place` (it runs too late or somewhere the path
   does not pass), `bypassed` (there is a way round it) or `none` (an ordinary step).
-- `mark`: at most 34 characters, drawn beside the line in the report's drawing where the check should be, such as
-  `no admin check here` or `checks signed-in only`. Only on the step where the check is missing or weak.
+- `mark`: at most 24 characters, drawn beside the line in the report's drawing where the check should be. Write a
+  whole phrase that keeps who and what (`export, no sign-in`, `impersonates any user`, `no admin check here`), never
+  a cut-off sentence. Put the full detail in `stop` and `answer`: that is what the reader opens. A report refuses a
+  longer mark. Only on the step where the check is missing or weak.
 - Plain words, as for `plain`; say where a secret is, never its value. No `mechanism` on a finding you reject.
 
 When all verdicts are written, run:
