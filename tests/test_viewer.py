@@ -794,9 +794,9 @@ class Component(unittest.TestCase):
         self.assertIn("new ResizeObserver(function () { if (flow && flow.inst) { flow.inst.flowSized(); } }).observe(flowBar)", self.js)
 
     def test_on_a_phone_the_step_bar_and_the_drawing_fit_the_screen_together(self):
-        size = self.js[self.js.index("function portHeight(l, w)"):self.js.index("function opening()")]
+        size = self.js[self.js.index("function portHeight(l, w, extra)"):self.js.index("function opening()")]
         self.assertIn("flowBar.offsetHeight + status.offsetHeight", size)
-        self.assertIn("phone(), under)", size)
+        self.assertIn("phone(), under, extra)", size)
         self.assertIn("onPhone ? Math.max(200, ih * 0.82 - under)", self.js[self.js.index("function openHeight("):])
         phone = "@media (max-width:639.98px),(pointer:coarse){"
         rules = self.css[self.css.index(phone):]
@@ -1739,6 +1739,44 @@ out.opens = [];
   });
 });
 out.CHROME_ROOM = S.CHROME_ROOM;
+// the toolbar's place: the fitted scale with the row above the view, and with the column beside it and the row's height given back
+out.modes = [];
+[[233, 4000], [1249, 1858], [2571, 595], [100, 80], [751, 1433], [60, 700], [1800, 900]].forEach(function (d) {
+  [[930, 720], [930, 768], [1500, 1200]].forEach(function (v) {
+    var l = { w: d[0], h: d[1] }, W = v[0], ih = v[1], bw = S.BAR_BW, th = S.BAR_TH;
+    var top = S.fitScale(l, { w: W, h: S.openHeight(l, W, ih, false, 0, 0) });
+    var side = S.fitScale(l, { w: W - bw, h: S.openHeight(l, W - bw, ih, false, 0, th) });
+    out.modes.push({ l: l, W: W, ih: ih, top: top, side: side, mode: S.toolbarMode(top, side, false), phone: S.toolbarMode(top, side, true) });
+  });
+});
+out.tie = [S.toolbarMode(0.5, 0.5, false), S.toolbarMode(0.5, 0.5 - 1e-9, false), S.toolbarMode(0.5, 0.49, false), S.toolbarMode(0.49, 0.5, false)];
+// modeScales: the two fitted scales, then the mode they choose, for tall, wide and small drawings
+out.ms = {};
+[['tall', 233, 4000], ['wide', 2571, 595], ['small', 100, 80], ['big', 1249, 1858]].forEach(function (d) {
+  var l = { w: d[1], h: d[2] }, dm = { bw: 46, th: 43 };
+  var sc = S.modeScales(l, 930, 768, dm, false, null);
+  out.ms[d[0]] = { sc: sc, mode: S.toolbarMode(sc.top, sc.side, false), wide: S.modeScales(l, 930, 768, { bw: 200, th: 43 }, false, null) };
+});
+out.msFull = [S.modeScales({ w: 233, h: 4000 }, 930, 768, { bw: 46, th: 43 }, false, { h: 600, mode: 'top' }),
+              S.modeScales({ w: 233, h: 4000 }, 930, 768, { bw: 46, th: 43 }, false, { h: 600, mode: 'side' })];
+out.colFits = ['small', 'wide', 'tall', 'big'].map(function (k) {
+  var l = { small: { w: 768, h: 194 }, wide: { w: 2571, h: 595 }, tall: { w: 233, h: 4000 }, big: { w: 1249, h: 1858 } }[k];
+  var sc = S.modeScales(l, 1059, 800, { bw: 46, th: 43, ch: S.BAR_CH }, false, null);
+  return { k: k, side: sc.side, mode: S.toolbarMode(sc.top, sc.side, false) };
+});
+out.aria = [S.toolbarAria('side'), S.toolbarAria('top')];
+out.extra = [S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 43) - S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 0),
+             S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 43), S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 0),
+             S.openHeight({ w: 233, h: 4000 }, 884, 768, true, 0, 43) - S.openHeight({ w: 233, h: 4000 }, 884, 768, true, 0, 0)];
+// the column's overflow into More: each control 36px, a 4px gap, More 36px; the first to go are the ones the row spills first
+var order = ['fit', 'zout', 'zin', 'actual', 'dir', 'words', 'find', 'focus', 'play', 'full', 'copy', 'map'];
+var spillOrder = ['copy', 'map', 'actual', 'dir', 'words', 'focus', 'find', 'play', 'zout', 'zin', 'full', 'fit'];
+var sizes = {}; order.forEach(function (k) { sizes[k] = 36; }); sizes.play = 0;  // Show the flow is hidden where the page has none
+function spill(room) { return S.spillFor(order, spillOrder, sizes, 36, room, 4); }
+out.spill = { roomy: spill(496), exact: spill(476), one: spill(475), still_one: spill(436), two: spill(435), tiny: spill(0), small: spill(300) };
+// a hidden control takes no room, and the order given is the order they go
+var hidden = {}; order.forEach(function (k) { hidden[k] = 36; }); hidden.copy = 0; hidden.map = 0;
+out.spillHidden = S.spillFor(order, spillOrder, hidden, 36, 400, 4);
 // a phone: the step is in view but the note on its line sits just above the view; then a step too tall to share it
 var phone = { l: 0, t: 0, r: 375, b: 300 };
 out.noteBox = { x: 40, y: 10, w: 170, h: 14 };
@@ -1813,9 +1851,11 @@ class ViewRules(unittest.TestCase):
         self.assertEqual(self.r["dir"], ["TB", "LR", "LR", "TB", "TB"])
         self.assertNotIn("1.15", self.js, "no bias towards left to right")
         self.assertIn("opts.dir = pickDir(lr, tb);", self.js)
-        port = self.js[self.js.index("function portFor(l)"):self.js.index("function pickDir(")]
+        port = self.js[self.js.index("function modeScales("):self.js.index("function toolbarAria(")]
         self.assertNotIn("miniState()", port, "it opens whole, so no map takes room beside it")
-        self.assertIn("portHeight(l, w)", port, "the height the view will really have")
+        self.assertIn("openHeight(l, W, ih, onPhone, 0, 0)", port, "the height the view will really have, with the toolbar above it")
+        self.assertIn("openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th)", port, "and with the toolbar beside it, the row's height given back")
+        self.assertIn("Math.max(sc.top, sc.side)", self.js, "a drawing opens the way round it shows largest with the toolbar where it suits")
 
     def test_every_drawing_opens_whole_fitted_to_the_screen(self):
         opening = self.js[self.js.index("function opening()"):self.js.index("function fit(most)")]
@@ -1823,7 +1863,7 @@ class ViewRules(unittest.TestCase):
         for bad in ("scale =", "tx =", "READABLE"):
             self.assertNotIn(bad, opening, "no zoomed-in opening for a large drawing")
         self.assertNotIn("READABLE", self.js, "no smallest size: the drawing always opens whole")
-        self.assertIn("return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under);", self.js)
+        self.assertIn("return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under, extra);", self.js)
 
     def test_turning_labels_and_focus_refit_like_the_opening_never_past_actual_size(self):
         for call in ("setDirBtn(); build(); opening();", "setLabBtn(); build(); opening();",
@@ -1832,6 +1872,26 @@ class ViewRules(unittest.TestCase):
         self.assertNotIn("build(); fit();", self.js, "a rebuilt drawing opens whole at most actual size, like the first time")
         self.assertIn("add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(); }));", self.js,
                       "only the Fit control may enlarge a small drawing a little")
+
+    def test_an_open_menu_moves_with_the_column_when_labels_change_its_width(self):
+        prefs = self.js[self.js.index("this.prefsChanged = function"):self.js.index("var labelsSeen = null;")]
+        self.assertIn("if (!menu.hidden) { placeMenu(); }", prefs)
+
+    def test_a_view_too_short_for_the_whole_column_keeps_the_toolbar_on_top(self):
+        modes = {c["k"]: c["mode"] for c in self.r["colFits"]}
+        self.assertEqual(modes["small"], "top", "a short drawing: the column would hide most controls in More")
+        self.assertEqual(modes["wide"], "top")
+        self.assertEqual(modes["tall"], "side", "a tall drawing: the column holds every control and takes only blank space")
+        self.assertEqual(modes["big"], "side")
+        self.assertIn("bar.style.height = '0px'; var ch = bar.scrollHeight;", self.js, "the whole column's height is measured")
+
+    def test_inside_a_viewer_the_scales_are_worked_out_with_this_screens_sizes(self):
+        # the pure modeScales needs the stage width, the screen and the toolbar's sizes; called with a layout alone it
+        # threw on every drawing's first build, so every call inside a viewer goes through modeScalesNow
+        import re
+        calls = re.findall(r"(?<![\w.])modeScales\(([^)]*)\)", self.js)
+        self.assertEqual([c for c in calls if not c.startswith("l, W, ih, dims") and not c.startswith("l, W, window.innerHeight, dims")], [],
+                         "modeScales is called only with all its arguments")
 
     def test_the_opening_view_shows_the_drawing_whole_and_leaves_room_for_its_controls(self):
         for o in self.r["opens"]:
@@ -1848,6 +1908,112 @@ class ViewRules(unittest.TestCase):
                     self.assertLessEqual(h + o["under"], o["ih"] * 0.82 + 1e-6, "on a phone the step bar fits under it")
         big = [o for o in self.r["opens"] if o["ih"] == 1200 and o["l"]["h"] == 4000][0]
         self.assertGreater(big["h"], 800, "a tall screen is used, with no fixed cap")
+
+    def test_the_toolbar_stands_at_the_side_only_when_the_drawing_loses_nothing(self):
+        seen = set()
+        for m in self.r["modes"]:
+            with self.subTest(m=m):
+                want = "side" if m["side"] >= m["top"] - 1e-6 else "top"
+                self.assertEqual(m["mode"], want)
+                self.assertEqual(m["phone"], "top", "a phone keeps its own folded toolbar")
+                if m["mode"] == "side":
+                    self.assertGreaterEqual(m["side"] + 1e-6, m["top"], "the drawing is no smaller for the column")
+                seen.add((m["l"]["w"], m["l"]["h"], m["mode"]))
+        by = {(w, h): {mode for (w2, h2, mode) in seen if (w2, h2) == (w, h)} for (w, h, _) in seen}
+        self.assertEqual(by[(233, 4000)], {"side"}, "a tall narrow drawing fitted by height: the column takes blank space")
+        self.assertEqual(by[(60, 700)], {"side"})
+        self.assertEqual(by[(100, 80)], {"side"}, "a small drawing opens at actual size either way: nothing is lost")
+        self.assertEqual(by[(2571, 595)], {"top"}, "a wide drawing fitted by width would shrink for the column")
+        self.assertEqual(by[(1800, 900)], {"top"})
+        self.assertIn("side", set().union(*by.values()))
+        self.assertIn("top", set().union(*by.values()))
+        self.assertEqual(self.r["tie"], ["side", "side", "top", "side"], "a tie goes to the column; a loss, however small, to the row")
+
+    def test_the_freed_row_height_is_given_to_the_view_only_in_side_mode(self):
+        grow, small_with, small_without, phone = self.r["extra"]
+        self.assertEqual(grow, 43, "a tall drawing's view is taller by the row's height")
+        self.assertEqual(small_with, small_without, "a small drawing's view is no taller than it needs")
+        self.assertEqual(phone, 0, "a phone ignores it: its toolbar is never at the side")
+        self.assertIn("(extra || 0)", self.js[self.js.index("function openHeight("):self.js.index("function toolbarMode(")])
+        # the whole viewer still fits the screen as it does today: the column's view plus what is around it, less the row
+        for m in self.r["modes"]:
+            self.assertLessEqual(m["top"], 1)
+        self.assertIn("openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th)", self.js)
+        self.assertIn("portHeight(lay, stage.clientWidth - sideW(), barMode === 'side' ? dims.th : 0)", self.js)
+
+    def test_a_zoomed_drawing_keeps_its_mode_and_the_mode_is_chosen_where_the_drawing_is_refitted(self):
+        resized = self.js[self.js.index("function resized()"):self.js.index("/* the map:")]
+        self.assertIn("opening();", resized)
+        self.assertNotIn("chooseMode", resized, "a drawing the reader moved is not refitted, so its toolbar stays")
+        self.assertIn("chooseMode();\n      fit(1);", self.js[self.js.index("function opening()"):self.js.index("function fit(most)")])
+        self.assertEqual(self.js.count("setTimeout(function () { chooseMode(); fit();"), 4, "full screen in and out, whichever way it is reached")
+        self.assertIn("var changed = p.labels !== labelsSeen", self.js, "Show labels widens the column: an untouched drawing is fitted again")
+        self.assertIn("if (phone()) { setBarMode('top'); }", self.js, "crossing to a phone folds the toolbar back into its place")
+
+    def test_the_column_overflows_into_more_in_the_order_the_row_does(self):
+        sp = self.r["spill"]
+        for key in ("roomy", "exact"):
+            self.assertEqual(sp[key], [], "everything fits: nothing goes into More")
+        self.assertEqual(sp["one"], ["copy"], "Copy goes first")
+        self.assertEqual(sp["still_one"], ["copy"])
+        self.assertEqual(sp["two"], ["copy", "map"])
+        self.assertEqual(sp["small"], ["copy", "map", "actual", "dir", "words"], "in the order the row spills")
+        self.assertEqual(sp["tiny"], ["copy", "map", "actual", "dir", "words", "focus", "find", "zout", "zin", "full", "fit"],
+                         "even every control goes if the column is tiny; More stays, and a hidden control is never listed")
+        self.assertEqual(self.r["spillHidden"], ["actual"], "a hidden control takes no room and is not spilled")
+        spill_row = re.search(r"var SPILL = \[([^\]]*)\]", self.js).group(1).replace("'", "").replace(" ", "").split(",")
+        self.assertEqual(spill_row[:5], ["copy", "map", "actual", "dir", "words"])
+        reflow = self.js[self.js.index("function reflow()"):self.js.index("function placeMenu()")]
+        self.assertIn("spillFor(ORDER, SPILL, sizes, moreBtn.offsetHeight, bar.clientHeight - pad, gap)", reflow)
+        self.assertIn("bar.scrollWidth > bar.clientWidth + 1", reflow, "the row spills as before")
+        self.assertIn("bar.style.height = view.offsetHeight + 'px'", reflow, "the column is as tall as the view, never taller")
+
+    def test_the_mode_choice_from_the_real_scales(self):
+        ms = self.r["ms"]
+        self.assertEqual(ms["tall"]["mode"], "side", "a tall drawing fitted by height leaves blank strips: the column takes them")
+        self.assertGreaterEqual(ms["tall"]["sc"]["side"], ms["tall"]["sc"]["top"])
+        self.assertEqual(ms["wide"]["mode"], "top", "a wide drawing fitted by width would lose by the column")
+        self.assertLess(ms["wide"]["sc"]["side"], ms["wide"]["sc"]["top"])
+        self.assertEqual(ms["small"]["mode"], "side", "a small drawing at actual size loses nothing")
+        self.assertEqual(ms["small"]["sc"], {"top": 1, "side": 1})
+        self.assertLessEqual(ms["tall"]["wide"]["side"], ms["tall"]["sc"]["side"], "a wider column never makes the drawing larger")
+        full_top, full_side = self.r["msFull"]
+        self.assertGreaterEqual(full_top["side"], full_top["top"], "in full screen from the row, the freed row height is added")
+        self.assertLessEqual(full_side["top"], full_side["side"], "the view already stands with the column: the row would take its height")
+        self.assertIn("modeScales(l, W, window.innerHeight, dims, phone(), isFull() ? snap : null)", self.js)
+        self.assertIn("modeScales: modeScales", self.js)
+
+    def test_labels_turned_on_widen_a_column_that_is_not_refitted(self):
+        pc = self.js[self.js.index("this.prefsChanged = function"):self.js.index("var labelsSeen = null;")]
+        self.assertIn("measureBar(); bar.style.width = dims.bw + 'px';", pc, "the column is measured again and takes its new width")
+        self.assertIn("barMode === 'side'", pc)
+        self.assertIn("apply()", pc, "a zoomed or panned drawing takes the new view size")
+
+    def test_the_toolbar_says_which_way_it_runs(self):
+        self.assertEqual(self.r["aria"], ["vertical", "horizontal"])
+        self.assertIn("bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-orientation', 'horizontal');", self.js)
+        mode = self.js[self.js.index("function setBarMode("):self.js.index("function measureBar(")]
+        self.assertIn("bar.setAttribute('aria-orientation', toolbarAria(m));", mode)
+        self.assertIn("stage.insertBefore(bar, stage.firstChild)", mode, "beside the view, first in focus order as before")
+        self.assertIn("wrapEl.insertBefore(bar, stage); wrapEl.insertBefore(menu, stage)", mode, "the row goes back above the drawing, the menu after it")
+        self.assertIn("stage.insertBefore(menu, bar.nextSibling)", mode, "the menu follows the column in focus order")
+
+    def test_the_column_looks_like_the_row_turned_and_the_menu_and_find_open_beside_it(self):
+        css = (VIEWER.parent / "viewer.css").read_text()
+        col = re.search(r"\.smv\.smv-side \.smv-bar\{[^}]*\}", css).group(0)
+        for part in ("flex-direction:column", "border-right:1px solid #E3E5E8", "border-bottom:0", "overflow:visible"):
+            self.assertIn(part, col)
+        self.assertIn(".smv.smv-side .smv-bar .smv-more{margin:auto 0 0}", css, "More at the foot")
+        find = re.search(r"\.smv\.smv-side \.smv-bar \.smv-find\{[^}]*\}", css).group(0)
+        for part in ("position:absolute", "left:calc(100% + 8px)"):
+            self.assertIn(part, find, "Find floats to the right of its button, so the column keeps its width")
+        place = self.js[self.js.index("function placeMenu()"):self.js.index("function toggleMenu(")]
+        self.assertIn("menu.style.left = left + 'px'", place, "the menu opens to the right of the column")
+        self.assertIn("menu.style.bottom = Math.max(4, Math.round(wr.bottom - br.bottom))", place, "level with More")
+        self.assertIn("br.bottom - wr.top", place, "and never above the viewer")
+        self.assertNotIn("line-clamp", css)
+        self.assertNotIn("text-overflow", css, "no text cut with an ellipsis")
+        self.assertIn(".smv.smv-side .ctx.ctx-in-view{top:8px}", css, "no row above the view to clear")
 
 
 TIP_HARNESS = FLOW_HARNESS[:FLOW_HARNESS.index("require(process.argv")] + r"""
@@ -1887,6 +2053,22 @@ document.activeElement = b;
 fire('click', { target: icon, detail: 0 }); out.keyPressHides = t.hidden; advance(1); out.keyPressBack = !t.hidden;
 fire('click', { target: icon, detail: 1 }); advance(1); out.mousePressGone = t.hidden;
 fire('focusout', { target: b }); out.blur = t.hidden;
+// a button in the column at the side: the tooltip opens to its right, level with it, never over it
+document.fullscreenElement = null;
+var col = new El('div'); col.setAttribute('role', 'toolbar'); col.setAttribute('aria-orientation', 'vertical'); document.body.appendChild(col);
+var cb = new El('button'); cb.setAttribute('data-tip', 'Fit the whole drawing in view'); col.appendChild(cb);
+cb.rect = { left: 10, top: 100, right: 44, bottom: 134, width: 34, height: 34 };
+var cicon = new El('svg'); cb.appendChild(cicon);
+fire('pointerover', { target: cicon, pointerType: 'mouse' }); advance(window.SMV.TIP_MS);
+out.side = { left: parseFloat(t.style.left), top: parseFloat(t.style.top), shown: !t.hidden };
+fire('pointerout', { target: cicon, relatedTarget: null });
+cb.rect = { left: 10, top: -10, right: 44, bottom: 24, width: 34, height: 34 };  // at the very top: kept inside the screen
+fire('pointerover', { target: cicon, pointerType: 'mouse' }); advance(window.SMV.TIP_MS);
+out.sideTop = parseFloat(t.style.top);
+fire('pointerout', { target: cicon, relatedTarget: null });
+col.setAttribute('aria-orientation', 'horizontal'); cb.rect = { left: 10, top: 100, right: 44, bottom: 134, width: 34, height: 34 };
+fire('pointerover', { target: cicon, pointerType: 'mouse' }); advance(window.SMV.TIP_MS);
+out.rowTop = parseFloat(t.style.top); out.rowLeft = parseFloat(t.style.left);
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -1920,6 +2102,15 @@ class QuickTooltip(unittest.TestCase):
     def test_it_sits_clear_of_the_control_and_inside_the_screen(self):
         self.assertLess(self.r["top"], 270, "near the foot of the screen it goes above the control")
         self.assertGreaterEqual(self.r["left"], 4)
+
+    def test_a_column_buttons_tooltip_opens_to_its_right_never_over_it(self):
+        s = self.r["side"]
+        self.assertTrue(s["shown"])
+        self.assertEqual(s["left"], 44 + 6, "just past the button's right edge")
+        self.assertEqual(s["top"], 100 + 17 - 11, "level with the button's middle")
+        self.assertEqual(self.r["sideTop"], 4, "kept inside the top of the screen")
+        self.assertEqual(self.r["rowTop"], 134 + 6, "a row's button keeps the tooltip below it")
+        self.assertEqual(self.r["rowLeft"], 4, "centred on the button, kept inside the screen, as before")
 
     def test_escape_touch_focus_and_full_screen(self):
         self.assertTrue(self.r["escape"], "Escape hides it")

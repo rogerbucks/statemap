@@ -1369,11 +1369,54 @@
   // screen (`ih` high), so a tall drawing opens whole at the largest size the screen allows. On a wide screen the
   // toolbar, a flow's step bar and the status line sit around the view: CHROME_ROOM px is kept for them, so they and
   // the drawing fit the screen together. On a phone, `under` is the step bar and status already measured.
+  // `extra` is room the toolbar row would have taken, when the toolbar stands at the side instead (see toolbarMode).
   var CHROME_ROOM = 190;
-  function openHeight(l, w, ih, onPhone, under) {
-    var avail = onPhone ? Math.max(200, ih * 0.82 - under) : Math.max(240, Math.min(ih * 0.85, ih - CHROME_ROOM));
+  function openHeight(l, w, ih, onPhone, under, extra) {
+    var avail = onPhone ? Math.max(200, ih * 0.82 - under) : Math.max(240, Math.min(ih * 0.85, ih - CHROME_ROOM)) + (extra || 0);
     var s = Math.min(1, w / l.w);
     return Math.min(avail, Math.max(onPhone ? Math.min(ih * 0.55, avail) : 140, l.h * s + 16));  // a phone gives the drawing most of the screen
+  }
+
+  // Where the toolbar stands on a wide screen: SIDE, a column down the left edge of the view, or TOP, a row above it.
+  // From the scale the drawing fits at each way: the column when it costs the drawing nothing (it takes blank space, and
+  // gives back the row's height), otherwise the row. A phone keeps its own folded toolbar, so it is always 'top'.
+  function toolbarMode(topScale, sideScale, onPhone) {
+    if (onPhone) { return 'top'; }
+    return sideScale >= topScale - 1e-6 ? 'side' : 'top';
+  }
+  // The scale a layout `l` fits at with the toolbar each way, in a stage `W` wide on a screen `ih` high; `dims` holds the
+  // column's width (bw), the row's height (th) and the height the column needs to hold every control (ch). A view too
+  // short for the whole column never takes it (its scale counts as 0): a column that hid controls in More would cost the
+  // reader more than the row's height it gives back. `full` ({ h, mode }) is the view's height and mode in full screen, where
+  // the screen decides the height rather than openHeight.
+  function modeScales(l, W, ih, dims, onPhone, full) {
+    var top, side;
+    if (full && full.h) {
+      top = { w: W, h: full.mode === 'side' ? full.h - dims.th : full.h };
+      side = { w: W - dims.bw, h: full.mode === 'side' ? full.h : full.h + dims.th };
+    } else {
+      top = { w: W, h: openHeight(l, W, ih, onPhone, 0, 0) };
+      side = { w: W - dims.bw, h: openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th) };
+    }
+    [top, side].forEach(function (p) { p.w = Math.max(1, p.w); p.h = Math.max(1, p.h); });
+    return { top: fitScale(l, top), side: dims.ch && side.h < dims.ch ? 0 : fitScale(l, side) };
+  }
+  function toolbarAria(mode) { return mode === 'side' ? 'vertical' : 'horizontal'; }
+  var BAR_BW = 46, BAR_TH = 43, BAR_CH = 490;  // a column's width, a row's height and a whole column's height, until measured
+  // Which controls go into More so the rest, and More, fit `room` along the toolbar (px). `sizes` holds each control's
+  // length along it (0 for one that is hidden); `spillOrder` is the order they go in. Used for the column, whose height
+  // is fixed by the view; the row spills by measuring what overflows.
+  function spillFor(order, spillOrder, sizes, more, room, gap) {
+    var live = order.filter(function (k) { return sizes[k] > 0; }), out = [];
+    function used() {
+      var sum = more, n = 1;
+      live.forEach(function (k) { if (out.indexOf(k) < 0) { sum += sizes[k]; n++; } });
+      return sum + gap * (n - 1);
+    }
+    for (var i = 0; i < spillOrder.length && used() > room; i++) {
+      if (live.indexOf(spillOrder[i]) >= 0) { out.push(spillOrder[i]); }
+    }
+    return out;
   }
 
   function draw(g, lay, opts) {
@@ -1646,10 +1689,21 @@
     if (tipEl.parentNode !== home) { home.appendChild(tipEl); }
     return tipEl;
   }
+  function inSideBar(b) {  // is the control in a vertical toolbar (the column at the side of the view)?
+    for (var x = b; x && x.getAttribute; x = x.parentNode) {
+      if (x.getAttribute('role') === 'toolbar') { return x.getAttribute('aria-orientation') === 'vertical'; }
+    }
+    return false;
+  }
   function tipPlace(b) {
     var r = b.getBoundingClientRect(), t = tipEl, vw = document.documentElement.clientWidth || window.innerWidth;
     var vh = document.documentElement.clientHeight || window.innerHeight, w = t.offsetWidth, h = t.offsetHeight;
     var below = r.bottom + TIP_GAP, above = r.top - TIP_GAP - h;
+    if (inSideBar(b) && r.right + TIP_GAP + w <= vw - 4) {  // a column's button: beside it on the right, never over it
+      t.style.left = Math.round(r.right + TIP_GAP) + 'px';
+      t.style.top = Math.round(Math.max(4, Math.min(vh - h - 4, r.top + r.height / 2 - h / 2))) + 'px';
+      return;
+    }
     // below it, unless that runs off the foot of the screen and there is more room above (a phone's toolbar, say)
     var top = below + h <= vh - 4 || vh - r.bottom >= r.top ? below : above;
     var left = Math.max(4, Math.min(vw - w - 4, r.left + r.width / 2 - w / 2));
@@ -1741,7 +1795,7 @@
     var focusOn = null, scale = 1, tx = 0, ty = 0, lay = null, svg = null;
     var laidOut = false, touched = false, printing = false, lastW = 0, lastH = 0;
     var wrapEl = document.createElement('div'); wrapEl.className = 'smv';
-    var bar = document.createElement('div'); bar.className = 'smv-bar'; bar.setAttribute('role', 'toolbar');
+    var bar = document.createElement('div'); bar.className = 'smv-bar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-orientation', 'horizontal');
     bar.id = opts.uid + '-bar';
     bar.setAttribute('aria-label', 'Controls for the drawing of ' + g.title);
     var menu = document.createElement('div'); menu.className = 'smv-menu'; menu.hidden = true; menu.id = opts.uid + '-more';
@@ -1809,7 +1863,7 @@
       if (wrapEl.classList.contains('smv-full')) { fullByClass(); return; }
       var asked = null;
       try { asked = wrapEl.requestFullscreen ? wrapEl.requestFullscreen() : null; } catch (err) { asked = null; }
-      if (asked && asked.then) { asked.then(function () { setTimeout(function () { fit(); }, 60); }, fullByClass); }  // refused (an iframe, say): fill the page instead
+      if (asked && asked.then) { asked.then(function () { setTimeout(function () { chooseMode(); fit(); }, 60); }, fullByClass); }  // refused (an iframe, say): fill the page instead
       else if (!asked) { fullByClass(); }
     }));
     add('copy', control('Copy', 'Copy the whole drawing as a picture', 'copy', copyDrawing));
@@ -1842,14 +1896,83 @@
       try { bar.scrollIntoView({ block: 'nearest' }); } catch (err) { /* it is placed; the page stays where it is */ }
     }
 
+    /* where the toolbar stands: 'top' (a row above the view) or 'side' (a column at the left edge of the stage, beside the view) */
+    var barMode = 'top', dims = { bw: BAR_BW, th: BAR_TH, ch: BAR_CH };
+    function sideW() { return barMode === 'side' ? dims.bw : 0; }
+    function setBarMode(m, quiet) {
+      if (m === barMode) { return; }
+      var was = document.activeElement;
+      if (!quiet) { toggleMenu(false); }
+      barMode = m;
+      wrapEl.classList.toggle('smv-side', m === 'side');
+      bar.setAttribute('aria-orientation', toolbarAria(m));
+      // The More menu stands right after the toolbar in the page's order, so Tab goes from More into its items
+      if (m === 'side') { stage.insertBefore(bar, stage.firstChild); stage.insertBefore(menu, bar.nextSibling); bar.style.width = dims.bw + 'px'; }
+      else { wrapEl.insertBefore(bar, stage); wrapEl.insertBefore(menu, stage); bar.style.height = ''; bar.style.width = ''; }
+      if (was && was !== document.activeElement && document.body.contains(was)) {
+        try { was.focus({ preventScroll: true }); } catch (err) { was.focus(); }
+      }
+    }
+    // The row's height and the column's width, measured by standing the toolbar both ways, whole, for a moment.
+    function measureBar() {
+      if (!document.body.contains(wrapEl)) { return; }
+      var was = barMode;
+      ORDER.forEach(function (k) { bar.insertBefore(ctl[k], moreBtn); });
+      bar.style.width = '';
+      setBarMode('top', true);
+      var th = bar.offsetHeight;
+      setBarMode('side', true); bar.style.width = '';
+      var bw = bar.offsetWidth;
+      bar.style.height = '0px'; var ch = bar.scrollHeight; bar.style.height = '';  // every control stacked, More included
+      setBarMode(was, true);
+      if (was === 'side') { bar.style.width = dims.bw + 'px'; }
+      if (th > 0) { dims.th = th; }
+      if (bw > 0) { dims.bw = bw; }
+      if (ch > 0) { dims.ch = ch; }
+    }
+    // The fitted scale of a layout with the toolbar each way. `snap` is the view's height and the mode it stood in
+    // before anything was measured (in full screen the view's height is whatever the screen leaves).
+    function modeScalesNow(l, snap) {
+      var W = stage.clientWidth || Math.max(0, (host.clientWidth || 700) - 2);
+      snap = snap || { h: view.clientHeight, mode: barMode };
+      return modeScales(l, W, window.innerHeight, dims, phone(), isFull() ? snap : null);
+    }
+    function chooseMode() {
+      if (phone() || printing) { setBarMode('top'); return; }
+      if (!shown()) { return; }
+      var snap = { h: view.clientHeight, mode: barMode }, had = document.activeElement;
+      measureBar();
+      var sc = modeScalesNow(lay, snap);
+      setBarMode(toolbarMode(sc.top, sc.side, false));
+      if (barMode === 'side') { bar.style.width = dims.bw + 'px'; }
+      reflow();
+      if (had && had !== document.activeElement && document.body.contains(had)) {
+        try { had.focus({ preventScroll: true }); } catch (err) { had.focus(); }
+      }
+    }
+    this.barMode = function () { return barMode; };
+
     var ORDER = Object.keys(ctl);
     var SPILL = ['copy', 'map', 'actual', 'dir', 'words', 'focus', 'find', 'play', 'zout', 'zin', 'full', 'fit'];  // first to go into More
     function reflow() {
+      var side = barMode === 'side';
+      if (side) {  // the column is as tall as the view: set to nothing first, so it never makes the view taller
+        bar.style.height = '0px'; bar.style.height = view.offsetHeight + 'px';
+      }
       if (!bar.clientWidth) { return; }  // not on screen (a folded phone toolbar, a hidden section): nothing to measure
       var had = document.activeElement, spilled = [];
       ORDER.forEach(function (k) { bar.insertBefore(ctl[k], moreBtn); });
-      for (var i = 0; i < SPILL.length && bar.scrollWidth > bar.clientWidth + 1; i++) {
-        spilled.push(SPILL[i]); bar.removeChild(ctl[SPILL[i]]);
+      if (side) {
+        var cs = window.getComputedStyle ? getComputedStyle(bar) : null, sizes = {};
+        var pad = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 10;
+        var gap = cs ? parseFloat(cs.rowGap) || 4 : 4;
+        ORDER.forEach(function (k) { sizes[k] = ctl[k].hidden ? 0 : ctl[k].offsetHeight; });
+        spilled = spillFor(ORDER, SPILL, sizes, moreBtn.offsetHeight, bar.clientHeight - pad, gap);
+        spilled.forEach(function (k) { bar.removeChild(ctl[k]); });
+      } else {
+        for (var i = 0; i < SPILL.length && bar.scrollWidth > bar.clientWidth + 1; i++) {
+          spilled.push(SPILL[i]); bar.removeChild(ctl[SPILL[i]]);
+        }
       }
       ORDER.forEach(function (k) { if (spilled.indexOf(k) >= 0) { menu.insertBefore(ctl[k], labelsSw); } });
       if (had && had !== document.activeElement && document.body.contains(had)) {  // moving a control takes its focus away: give it back
@@ -1857,8 +1980,18 @@
         else { try { had.focus({ preventScroll: true }); } catch (err) { had.focus(); } }
       }
     }
+    this.spilled = function () { return ORDER.filter(function (k) { return ctl[k].parentNode === menu; }); };
     function placeMenu() {
-      var wr = wrapEl.getBoundingClientRect(), br = moreBtn.getBoundingClientRect();
+      var wr = menu.parentNode.getBoundingClientRect(), br = moreBtn.getBoundingClientRect();
+      if (barMode === 'side' && !phone()) {  // beside the column, level with More at its foot, and never above the viewer
+        var left = Math.round(br.right - wr.left + 6);
+        menu.style.top = ''; menu.style.right = ''; menu.style.left = left + 'px';
+        menu.style.bottom = Math.max(4, Math.round(wr.bottom - br.bottom)) + 'px';
+        menu.style.maxHeight = Math.max(120, Math.round(br.bottom - wr.top - 4)) + 'px';
+        menu.style.maxWidth = Math.max(160, Math.round(wr.width - left - 6)) + 'px';
+        return;
+      }
+      menu.style.left = ''; menu.style.maxHeight = ''; menu.style.maxWidth = '';
       if (phone()) {  // the toolbar sits low on a phone: the menu opens upwards from it
         menu.style.top = ''; menu.style.bottom = Math.round(wr.bottom - br.top + 4) + 'px';
       } else { menu.style.bottom = ''; menu.style.top = Math.round(br.bottom - wr.top + 4) + 'px'; }
@@ -1900,7 +2033,7 @@
         if (!g.hidden) { document.body.classList.add('ctx-open'); }
       }
     }
-    function fullByClass() { if (!wrapEl.classList.toggle('smv-full')) { guestsHome(); } setFullBtn(); setTimeout(function () { fit(); }, 60); }
+    function fullByClass() { if (!wrapEl.classList.toggle('smv-full')) { guestsHome(); } setFullBtn(); setTimeout(function () { chooseMode(); fit(); }, 60); }
     function isFull() { return document.fullscreenElement === wrapEl || wrapEl.classList.contains('smv-full'); }
     function setFullBtn() {
       if (isFull()) { setControl(fullBtn, 'Leave full screen', 'Leave full screen', 'unfull'); }
@@ -1908,7 +2041,7 @@
     }
     function leaveFull() {
       if (document.fullscreenElement === wrapEl && document.exitFullscreen) { settle(document.exitFullscreen()); }
-      if (wrapEl.classList.contains('smv-full')) { wrapEl.classList.remove('smv-full'); guestsHome(); setFullBtn(); setTimeout(function () { fit(); }, 60); }
+      if (wrapEl.classList.contains('smv-full')) { wrapEl.classList.remove('smv-full'); guestsHome(); setFullBtn(); setTimeout(function () { chooseMode(); fit(); }, 60); }
     }
     this.isFull = isFull;
     this.wrap = wrapEl;
@@ -1965,14 +2098,12 @@
                start: g.start.filter(function (s) { return keep.has(s); }), boxes: g.boxes || [],
                fails: (g.fails || []).filter(function (x) { return (keep.has(x.f) || x.f === '*') && keep.has(x.t); }) };
     }
-    // The view a layout would open in: as wide as the drawing's stage (it opens whole, so no map takes a rail beside
-    // it), as tall as sizePort would make it. Full screen: the view as it is.
-    function portFor(l) {
-      var w = stage.clientWidth || Math.max(0, (host.clientWidth || 700) - 2), h;
-      if (isFull() && view.clientHeight) { h = view.clientHeight; } else { h = portHeight(l, w); }
-      return { w: Math.max(1, w), h: Math.max(1, h) };
+    // The largest scale a layout fits at on this screen, with the toolbar where it would stand best (a phone has one way).
+    function bestScale(l) {
+      var sc = modeScalesNow(l);
+      return phone() ? sc.top : Math.max(sc.top, sc.side);
     }
-    function pickDir(lr, tb) { return openingDir(fitScale(lr, portFor(lr)), fitScale(tb, portFor(tb)), phone()); }
+    function pickDir(lr, tb) { return openingDir(bestScale(lr), bestScale(tb), phone()); }
     // Highlights (a flow, an explained path) live on the drawing's elements; a rebuild carries them across.
     var HL = ['hl-done', 'hl-now', 'hl-problem'];
     var HL_KINDS = [['node', 'data-state'], ['edge', 'data-n'], ['edge-row', 'data-n'], ['smv-label', 'data-ns']];
@@ -2029,18 +2160,20 @@
       svg.querySelector('.smv-view').setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ') scale(' + scale.toFixed(4) + ')');
       updateMini();
     }
-    function portHeight(l, w) {
+    function portHeight(l, w, extra) {
       // On a phone, a flow's step bar sits under the drawing: the two together must fit the screen, so its buttons stay in reach.
       var under = phone() && flowBar && wrapEl.classList.contains('smv-flowing') ? flowBar.offsetHeight + status.offsetHeight : 0;
-      return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under);
+      return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under, extra);
     }
     function sizePort() {
-      if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(lay, stage.clientWidth) + 'px'; }
+      if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(lay, stage.clientWidth - sideW(), barMode === 'side' ? dims.th : 0) + 'px'; }
     }
     // The whole drawing, at the largest size that shows it whole, never past actual size; zooming in is the reader's.
     function opening() {
       if (!shown()) { return; }
+      chooseMode();
       fit(1);
+      if (barMode === 'side') { reflow(); }  // the view has its height now: the column takes it
     }
     function fit(most) {  // the whole drawing in view; the Fit control may enlarge a small one a little; opening, turning, labels and focus never
       if (!shown()) { return; }
@@ -2116,7 +2249,7 @@
     // Judged against the room without the map, so showing the map (docked beside the view, so the view is narrower
     // while it shows) never hides it again.
     function miniNeeded() {
-      var p = portSize(), w = stage.clientWidth || p.w;
+      var p = portSize(), w = (stage.clientWidth || p.w + sideW()) - sideW();
       return !!lay && !!p.w && (lay.w * scale > w + 4 || lay.h * scale > p.h + 4);
     }
     function updateMini() {
@@ -2128,7 +2261,7 @@
       grip.setAttribute('aria-valuenow', String(Math.round(getPrefs().miniW)));
       grip.setAttribute('aria-valuetext', 'Map ' + Math.round(getPrefs().miniW) + ' pixels wide');
       if (mini.hidden) { return; }
-      var large = st === 'max', sw = stage.clientWidth || p.w;
+      var large = st === 'max', sw = (stage.clientWidth || p.w + sideW()) - sideW();
       var mw = large ? Math.min(sw * 0.6, 560) : Math.min(getPrefs().miniW, sw * (phone() ? 0.35 : 0.45));
       // As tall as the map is at that width, capped: a panel at the top beside the view, never a full-height column.
       var room = Math.max(40, p.h * (large ? 1 : 0.6) - 40);  // the map's head takes about 34px
@@ -2477,7 +2610,7 @@
       wasFull = now;
       if (now) { view.style.height = ''; } else { guestsHome(); }
       setFullBtn();
-      setTimeout(function () { fit(); reflow(); }, 60);
+      setTimeout(function () { chooseMode(); fit(); reflow(); }, 60);
     };
     this.exitFull = leaveFull;
     this.forPrint = function (on) {  // on paper the whole drawing shows, not the part in view
@@ -2490,13 +2623,26 @@
         wrapEl.classList.add('smv-printing');
       } else { wrapEl.classList.remove('smv-printing'); apply(); }
     };
-    this.resized = function () { resized(); reflow(); placeBar(); };
+    this.resized = function () { if (phone()) { setBarMode('top'); } resized(); reflow(); placeBar(); };
     this.prefsChanged = function () {
       var p = getPrefs();
       wrapEl.classList.toggle('smv-labels', p.labels);
       labelsSw.setAttribute('aria-checked', p.labels ? 'true' : 'false');
-      updateMini(); reflow(); placeBar();
+      updateMini();
+      // Words beside the icons make the column wider: an untouched drawing is fitted again, the toolbar placed anew;
+      // one the reader has moved (or a flow playing) keeps its zoom, but the column is measured again and takes its new width
+      var changed = p.labels !== labelsSeen, first = labelsSeen === null;
+      labelsSeen = p.labels;
+      if (changed && !first && laidOut && !touched && !wrapEl.classList.contains('smv-flowing')) { opening(); }
+      else if (changed && !first && laidOut && barMode === 'side' && !phone()) {
+        var was = dims.bw;
+        measureBar(); bar.style.width = dims.bw + 'px';
+        reflow(); if (dims.bw !== was) { apply(); }  // the view is narrower or wider now: the drawing takes the new size
+      }
+      reflow(); placeBar();
+      if (!menu.hidden) { placeMenu(); }  // the column may be wider now: the open menu moves to stay beside it
     };
+    var labelsSeen = null;
 
     // Nothing on the page changes until the drawing has been built: a failure leaves the plain fallback as it was.
     build();
@@ -3059,7 +3205,7 @@
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
                  notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
                  layout: layout, draw: draw, rowGeom: rowGeom, panInto: panInto, panWith: panWith, KEEP: KEEP,
-                 fitScale: fitScale, openingDir: openingDir, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
+                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, BAR_CH: BAR_CH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }

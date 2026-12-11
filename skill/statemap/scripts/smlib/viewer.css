@@ -93,6 +93,24 @@ svg.sm g.node rect.sev-ring{stroke:var(--smv-sev)!important;stroke-width:1.75px!
 .smv:has(>.ctx.ctx-in-view:not([hidden])) .smv-port{min-height:340px}
 /* Above the step bar, however many lines its caption takes: the viewer measures the bar into --smv-flow-h */
 .smv.smv-flowing .ctx.ctx-in-view{bottom:calc(var(--smv-flow-h,76px) + 8px)}
+/* The toolbar at the side: where the drawing is tall and there is blank room beside it, the controls stand in a column down
+   the left edge of the stage (the viewer places it; a phone never has it). Same buttons, same order, top to bottom; More at
+   the foot; a divider on its right. It is as tall as the view (the viewer sets that), so it never makes the view taller. */
+.smv.smv-side .smv-bar{position:relative;z-index:7;flex:none;align-self:flex-start;flex-direction:column;flex-wrap:nowrap;align-items:stretch;box-sizing:border-box;overflow:visible;border-bottom:0;border-right:1px solid #E3E5E8;border-top-left-radius:9px}
+.smv.smv-side:not(.smv-flowing):has(>.smv-status:empty) .smv-bar{border-bottom-left-radius:9px}
+.smv.smv-side .smv-bar>.smv-btn,.smv.smv-side .smv-bar .smv-findw>.smv-btn{width:100%}
+.smv.smv-side.smv-labels .smv-bar .smv-btn{justify-content:flex-start}
+.smv.smv-side .smv-bar .smv-more{margin:auto 0 0}
+.smv.smv-side .smv-bar .smv-findw{display:flex;position:relative}
+/* Find opens as a small floating field to the right of its button, over the drawing, so the column keeps its width */
+.smv.smv-side .smv-bar .smv-find{position:absolute;left:calc(100% + 8px);top:50%;transform:translateY(-50%);z-index:9;width:170px;box-shadow:0 4px 14px rgba(0,0,0,.16)}
+.smv.smv-side .ctx.ctx-in-view{top:8px}
+/* the frame's rounded corners: the view and the map take the right-hand ones, now that no row sits above them */
+.smv.smv-side .smv-stage:not(:has(>.smv-mini:not([hidden]))) .smv-port{border-top-right-radius:9px}
+.smv.smv-side .smv-mini:not([hidden]){border-top-right-radius:9px;overflow:hidden}
+.smv.smv-side:not(.smv-flowing):has(>.smv-status:empty) .smv-stage:not(:has(>.smv-mini:not([hidden]))) .smv-port{border-bottom-right-radius:9px}
+.smv.smv-side:not(.smv-flowing):has(>.smv-status:empty) .smv-mini:not([hidden]){border-bottom-right-radius:9px}
+.smv.smv-side.smv-full .smv-bar,.smv.smv-side:fullscreen .smv-bar,.smv.smv-side.smv-full .smv-port,.smv.smv-side:fullscreen .smv-port,.smv.smv-side.smv-full .smv-mini,.smv.smv-side:fullscreen .smv-mini{border-radius:0!important}
 /* Phones (a narrow screen or a finger for a pointer): one round button opens the controls; the drawing takes most of the screen */
 @media (max-width:639.98px),(pointer:coarse){
  .smv .smv-fab{display:inline-flex;position:absolute;right:10px;bottom:10px;z-index:6;min-width:44px;min-height:44px;border-radius:22px;box-shadow:0 2px 8px rgba(0,0,0,.22)}
