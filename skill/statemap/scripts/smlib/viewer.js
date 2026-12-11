@@ -178,6 +178,74 @@
     }
     return n;
   }
+  /* ---------- a note beside a line ----------
+     A few words drawn beside the line of one path while a flow is on its step, such as "no admin check here": in clear
+     space, NOTE_GAP from its own line, at least NOTE_CLEAR from every other line, stage, box and word block, and on the
+     canvas. Where no such place exists it is not drawn: the words are in the step bar anyway. Pure, for the tests. */
+  var NOTE_FS = 11, NOTE_PAD = 5, NOTE_H = 17, NOTE_GAP = 4, NOTE_CLEAR = 3, NOTE_REACH = 10;
+  function rectGap(a, b) {
+    var dx = Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w)), dy = Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h));
+    if (dx < 0 && dy < 0) { return Math.max(dx, dy); }
+    return Math.sqrt(Math.max(dx, 0) * Math.max(dx, 0) + Math.max(dy, 0) * Math.max(dy, 0));
+  }
+  function segBox(p, q) { return { x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(p[0] - q[0]), h: Math.abs(p[1] - q[1]) }; }
+  function notePlace(L, n, w, h) {
+    var own = [], others = [], blocks = [], discs = [];
+    function addLine(pts, mine) {
+      for (var i = 0; pts && i + 1 < pts.length; i++) { (mine ? own : others).push([pts[i], pts[i + 1]]); }
+    }
+    function block(at, lab) { if (at && lab) { blocks.push({ x: at.x - lab.w / 2, y: at.y - lab.h / 2, w: lab.w, h: lab.h }); } }
+    L.edges.forEach(function (e) {
+      var x = e.e || {};
+      addLine(e.pts, !x.start && !x.link && !x.fail && (x.ns || []).indexOf(n) >= 0);
+      block(e.labelAt, e.lab);
+    });
+    L.boxes.forEach(function (b) {
+      var it = b.it;
+      if (it.kind === 'state' || it.kind === 'startdot' || it.kind === 'any') { discs.push({ cx: b.cx, cy: b.cy, r: it.R }); }
+      if (it.kind === 'any' && it.capAt) { blocks.push({ x: it.capAt.x - it.capW / 2, y: it.capAt.y - it.capH / 2, w: it.capW, h: it.capH }); }
+      if (it.kind === 'bbox') {
+        var x = b.cx - it.rw / 2, y = b.cy - it.rh / 2;
+        blocks.push({ x: x, y: y, w: it.rw, h: it.rh }); blocks.push({ x: x, y: y - 16, w: it.kindW, h: 14 });
+      }
+      (it.rings || []).forEach(function (rg) { addLine(rg.pts, (rg.e.ns || []).indexOf(n) >= 0); block(rg.at, rg.lab); });
+    });
+    function clear(r) {
+      if (r.x < NOTE_CLEAR || r.y < NOTE_CLEAR || r.x + r.w > L.w - NOTE_CLEAR || r.y + r.h > L.h - NOTE_CLEAR) { return false; }
+      var near = Infinity, i;
+      for (i = 0; i < own.length; i++) {
+        var g = rectGap(segBox(own[i][0], own[i][1]), r);
+        if (g < NOTE_CLEAR) { return false; }
+        near = Math.min(near, g);
+      }
+      if (near > NOTE_REACH) { return false; }
+      for (i = 0; i < others.length; i++) { if (rectGap(segBox(others[i][0], others[i][1]), r) < NOTE_CLEAR) { return false; } }
+      for (i = 0; i < blocks.length; i++) { if (rectGap(blocks[i], r) < NOTE_CLEAR) { return false; } }
+      for (i = 0; i < discs.length; i++) {
+        var c = discs[i], dx = Math.max(r.x - c.cx, 0, c.cx - r.x - r.w), dy = Math.max(r.y - c.cy, 0, c.cy - r.y - r.h);
+        if (Math.sqrt(dx * dx + dy * dy) - c.r < NOTE_CLEAR) { return false; }
+      }
+      return true;
+    }
+    var segs = own.slice().sort(function (a, b) {  // the longest stretch of its line first, then the rest
+      return Math.abs(b[1][0] - b[0][0]) + Math.abs(b[1][1] - b[0][1]) - Math.abs(a[1][0] - a[0][0]) - Math.abs(a[1][1] - a[0][1]);
+    });
+    var at = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9];
+    for (var s = 0; s < segs.length; s++) {
+      var p = segs[s][0], q = segs[s][1], dx = q[0] - p[0], dy = q[1] - p[1], len = Math.sqrt(dx * dx + dy * dy);
+      if (len < 1) { continue; }
+      var nx = -dy / len, ny = dx / len, off = NOTE_GAP + (Math.abs(nx) * w + Math.abs(ny) * h) / 2;
+      for (var k = 0; k < at.length; k++) {
+        for (var side = 1; side >= -1; side -= 2) {
+          var cx = p[0] + dx * at[k] + nx * side * off, cy = p[1] + dy * at[k] + ny * side * off;
+          var r = { x: cx - w / 2, y: cy - h / 2, w: w, h: h };
+          if (clear(r)) { return r; }
+        }
+      }
+    }
+    return null;
+  }
+
   // One box per outside part. A box is drawn as a copy beside each stage it touches only where that crosses fewer
   // lines, or saves a long dotted run (a copy has to save more than COPY_COST px of dotted line to be worth drawing).
   var COPY_COST = 900;
@@ -1241,6 +1309,16 @@
              ty: axis(y0, y0 + r.h * scale, sp.y * scale + ty, room.t, room.b, ty) };
   }
 
+  // As panInto, with a second box that must be in view too (the note on a step's line): the step and it together
+  // where they fit, and the note at least where they do not.
+  function panWith(box, also, room, scale, tx, ty) {
+    if (!also) { return panInto(box, box.start, room, scale, tx, ty); }
+    var x = Math.min(box.x, also.x), y = Math.min(box.y, also.y);
+    var both = { x: x, y: y, w: Math.max(box.x + box.w, also.x + also.w) - x, h: Math.max(box.y + box.h, also.y + also.h) - y };
+    var to = panInto(both, box.start, room, scale, tx, ty);
+    return panInto(also, null, room, scale, to.tx, to.ty);
+  }
+
   // The largest scale that shows a layout whole in a view, never past actual size.
   function fitScale(l, port) { return Math.min(port.w / l.w, port.h / l.h, 1); }
   // Which way round a drawing opens, from the scale each way fits at: the larger; on a tie, left to right on a wide
@@ -1468,7 +1546,10 @@
     minimise: ['M5 18h14'],
     maximise: ['M5 5h14v14H5z'],
     restore: ['M8 8h11v11H8z', 'M5 16V5h11'],
-    tools: ['M4 7h9M17 7h3M4 17h3M11 17h9', RING(15, 7, 2), RING(9, 17, 2)]
+    tools: ['M4 7h9M17 7h3M4 17h3M11 17h9', RING(15, 7, 2), RING(9, 17, 2)],
+    why: [RING(12, 12, 9), 'M9.5 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.4v.6', { d: 'M12 16.8v.01', w: 3 }],
+    overview: ['M4 6h16M4 12h16M4 18h10'],
+    steps: ['M4 18h5v-6h5V6h6']
   };
   function icon(name) {
     var s = el('svg', { viewBox: '0 0 24 24', width: 18, height: 18, 'aria-hidden': 'true', focusable: 'false', 'class': 'smv-ico' });
@@ -2145,10 +2226,11 @@
     }
     // A flow keeps the reader's view: it never zooms, and moves only when the step is not wholly in view, by the
     // least that brings it in; smoothly, unless motion is to be kept down.
-    function glide(box, instant) {
+    // `also`: a box that must be in view too (see panWith).
+    function glide(box, instant, also) {
       var p = portSize();
       if (!p.w || !p.h || !box) { return; }
-      var to = panInto(box, box.start, freeRoom(), scale, tx, ty);
+      var to = panWith(box, also, freeRoom(), scale, tx, ty);
       if (Math.abs(to.tx - tx) < 0.5 && Math.abs(to.ty - ty) < 0.5) { return; }  // already in view: nothing moves
       var x1 = to.tx, y1 = to.ty, my = ++glideId;
       touched = true;
@@ -2164,7 +2246,7 @@
       requestAnimationFrame(frame);
     }
     // `gentle`: move only if no part of the step is in view at all (the whole flow opens where the reader is).
-    this.toStep = function (step, instant, gentle) {
+    this.toStep = function (step, instant, gentle, also) {
       curStep = step;
       var box = stepBox(step);
       markMini(box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : null, step.problem);
@@ -2173,7 +2255,7 @@
         var room = freeRoom(), x0 = box.x * scale + tx, y0 = box.y * scale + ty;
         if (x0 + box.w * scale > room.l && x0 < room.r && y0 + box.h * scale > room.t && y0 < room.b) { return; }
       }
-      glide(box, instant);
+      glide(box, instant, also || null);
     };
     /* A flow's movement lives in the drawing, in its own units, so it pans and zooms with it: the moving dashes just
        above the lines and under the words, the token on top of everything. A rebuild makes them afresh. */
@@ -2181,6 +2263,11 @@
       if (!svg || !step || !step.n) { return null; }
       var n = +step.n, ln = svg.querySelector('g.edge[data-n="' + n + '"]') || svg.querySelector('g.edge[data-ns~="' + n + '"]');
       return ln ? ln.querySelector('path:not(.hit)') : null;
+    };
+    // Where a note for this step's line goes in this drawing, or null: none fits in clear space.
+    this.notePlace = function (step, text) {
+      if (!lay || !step || !step.n || !text) { return null; }
+      return notePlace(lay, +step.n, Math.ceil(measure(text, NOTE_FS, 600)) + 2 * NOTE_PAD, NOTE_H);
     };
     this.stageAt = function (id) {
       var nd = id && svg ? nodeFor(id) : null, c = nd && nd.querySelector('circle.body');
@@ -2436,6 +2523,24 @@
     fb.hold.setAttribute('aria-pressed', 'false');
     fb.whole = control('Whole flow', 'Whole flow: show every step moving at once', 'whole', flowShowWhole);
     fb.stop = control('Stop', 'Stop the flow', 'close', stopFlow);
+    // How it happens: the overall account (Why), and a choice between the overview and each step's own account.
+    fb.why = control('Why', 'Why: how this happens, in a few sentences', 'why', function () { flowWhy(fb.why); });
+    fb.ov = control('Overview', 'Overview: the whole flow, and how it happens', 'overview', function () { flowView('overview'); });
+    fb.sbs = control('Step by step', 'Step by step: what lets each step happen', 'steps', function () { flowView('step'); });
+    fb.view = document.createElement('span'); fb.view.className = 'smv-flow-view'; fb.view.setAttribute('role', 'group');
+    fb.view.setAttribute('aria-label', 'Explain it as');
+    fb.ov.setAttribute('data-fb', 'overview'); fb.sbs.setAttribute('data-fb', 'stepwise');
+    fb.view.appendChild(fb.ov); fb.view.appendChild(fb.sbs);
+    // Under the caption, going step by step: one line on what lets the step happen, opening in place to the full account.
+    fb.mrow = document.createElement('div'); fb.mrow.className = 'smv-flow-mech'; fb.mrow.hidden = true;
+    fb.mech = document.createElement('button'); fb.mech.type = 'button'; fb.mech.className = 'smv-flow-mline';
+    fb.mech.setAttribute('aria-expanded', 'false'); fb.mech.setAttribute('aria-controls', 'smv-flow-card');
+    fb.mech.setAttribute('data-tip', 'How this step happens'); fb.mech.setAttribute('data-fb', 'mline');
+    fb.mtext = document.createElement('span'); fb.mech.appendChild(fb.mtext);
+    fb.mech.addEventListener('click', function () { flowCard(!(flow && flow.cardOpen)); });
+    fb.card = document.createElement('div'); fb.card.id = 'smv-flow-card'; fb.card.className = 'smv-flow-card'; fb.card.hidden = true;
+    fb.card.setAttribute('role', 'region'); fb.card.setAttribute('aria-label', 'How this step happens');
+    fb.mrow.appendChild(fb.mech); fb.mrow.appendChild(fb.card);
     fb.cap = document.createElement('button'); fb.cap.type = 'button'; fb.cap.className = 'smv-flow-cap';
     fb.cap.setAttribute('data-tip', 'Explain this step');
     fb.count = document.createElement('span'); fb.count.className = 'smv-flow-count';
@@ -2452,9 +2557,10 @@
       x[1].setAttribute('data-fb', x[0]); row.appendChild(x[1]);
     });
     row.appendChild(fb.cap);
+    fb.why.setAttribute('data-fb', 'why'); row.appendChild(fb.why); row.appendChild(fb.view);
     fb.stop.setAttribute('data-fb', 'stop'); row.appendChild(fb.stop);
     fb.live = document.createElement('div'); fb.live.className = 'smv-sr'; fb.live.setAttribute('role', 'status'); fb.live.setAttribute('aria-live', 'polite');
-    flowBar.appendChild(fb.prog); flowBar.appendChild(row); flowBar.appendChild(fb.live);
+    flowBar.appendChild(fb.prog); flowBar.appendChild(row); flowBar.appendChild(fb.mrow); flowBar.appendChild(fb.live);
   }
   function instanceFor(h) {
     make(h);
@@ -2476,7 +2582,9 @@
   function flowInView(inst, st, gentle) {
     if (!inst) { return; }
     inst.flowSized();  // measured with this caption, before the view moves
-    inst.toStep(st, reduced(), gentle);
+    // In step by step, the note on the step's line ("no admin check here") is brought into view with the step.
+    var m = flow && flow.mode === 'step' ? flow.m : null, note = m && m.mark && inst.notePlace ? inst.notePlace(st, m.mark) : null;
+    inst.toStep(st, reduced(), gentle, note);
     if (!inst.isFull()) {
       try { inst.wrap.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); } catch (err) { inst.wrap.scrollIntoView(false); }
     }
@@ -2506,6 +2614,7 @@
     var how = reduced() ? 'Press Next to go one step at a time.' : 'Press Play to go step by step.';
     flowCaption('The whole flow', words, 'The whole flow: ' + words + ' Press to go through it step by step.',
                 'Whole flow shown, ' + n + (n === 1 ? ' step. ' : ' steps. ') + how, n, n, 'The whole flow, ' + n + ' steps');
+    flowMech();
     if (inst) { flowInView(inst, steps[0], true); }  // the reader's view stays, unless the start is nowhere in it
     flowMotion();
   }
@@ -2521,6 +2630,7 @@
     var count = 'Step ' + (i + 1) + ' of ' + n + (st.problem ? ', the problem' : '');
     flowCaption(count, words, count + ': ' + words + ' Press for an explanation of this step.', count + '. ' + words,
                 i + 1, n, 'Step ' + (i + 1) + ' of ' + n);
+    flowMech();
     flowInView(inst, st, false);
     flowMotion();
   }
@@ -2647,7 +2757,100 @@
       if (tokPlace()) { f.raf = frame(tick); }
     });
   }
-  function flowMotion() { beltsDraw(); tokRun(); }
+  function flowMotion() { beltsDraw(); tokRun(); noteDraw(); }
+
+  /* how it happens, from the page (cfg.mech(i): one step's account; cfg.overview(trigger, view): the overall one) */
+  function flowMech() {
+    var m = flow.mode === 'step' && flow.cfg.mech ? flow.cfg.mech(flow.i) : null;
+    flow.m = m;
+    fb.mrow.hidden = fb.mech.hidden = !m;
+    if (!m) { flowCard(false, true); return; }
+    fb.mtext.textContent = m.line;
+    fb.mech.setAttribute('aria-label', m.line + '. Press for how this step happens.');
+    if (flow.cardOpen) { cardFill(m); }
+  }
+  function cardFill(m) {
+    var c = fb.card, i = flow.i;
+    function add(tag, text, cls) { var e = document.createElement(tag); e.textContent = text; if (cls) { e.className = cls; } c.appendChild(e); return e; }
+    c.textContent = '';
+    add('p', 'Step ' + (i + 1) + ': ' + m.happens, 'smv-card-h');
+    var dl = document.createElement('dl'); c.appendChild(dl);
+    function row(dt, dd) { if (!dd) { return null; } var a = document.createElement('dt'), b = document.createElement('dd'); a.textContent = dt; b.textContent = dd; dl.appendChild(a); dl.appendChild(b); return b; }
+    row('What lets it happen', m.lets);
+    row('What should have stopped it' + (m.gap !== 'none' && m.gapw ? ' (' + m.gapw.toLowerCase() + ')' : ''), m.stop);
+    if (m.q && m.a) { row(m.q, m.a); }
+    if (m.ev && m.ev.length) {
+      var dd = row('Where in the code', ' ');
+      dd.textContent = '';
+      m.ev.forEach(function (e, k) {
+        var a = document.createElement('a'); a.href = e.h; a.textContent = e.t; a.className = 'ev';
+        if (k) { var sp = document.createElement('span'); sp.textContent = ' '; dd.appendChild(sp); }
+        dd.appendChild(a);
+      });
+    }
+    if (m.src) { add('p', m.src, 'smv-card-src'); }
+  }
+  // The step's full account, opened in place under its line (and the issue card's own account opened too), or closed.
+  function flowCard(on, quiet) {
+    if (!flow) { return; }
+    on = !!(on && flow.m);
+    var was = !!flow.cardOpen;
+    flow.cardOpen = on;
+    fb.card.hidden = !on;
+    fb.mech.setAttribute('aria-expanded', on ? 'true' : 'false');
+    if (on) {
+      cardFill(flow.m); flowPause();
+      if (flow.cfg.opened) { flow.cfg.opened(); }
+      fb.live.textContent = 'How step ' + (flow.i + 1) + ' happens, shown under its line.';
+    } else if (was && !quiet) { fb.live.textContent = 'Closed.'; }
+    if (flow.inst) { flow.inst.flowSized(); }
+  }
+  function flowWhy(trigger) {
+    if (!flow || !flow.cfg.overview) { return; }
+    flowPause();
+    flow.cfg.overview(trigger || fb.why, flow.inst ? flow.inst.wrap : null);
+  }
+  // Overview: the whole flow and its overall account. Step by step: the first (or current) step, its account open.
+  function flowView(which) {
+    if (!flow) { return; }
+    if (which === 'overview') {
+      if (flow.mode !== 'whole') { flowShowWhole(); }
+      flowWhy(fb.ov);
+    } else {
+      if (flow.mode === 'whole') { flowStep(1); }
+      flowCard(true);
+      flowShowState();
+    }
+  }
+  // Goes to one step (from the overview's numbered chain), with its account open when asked.
+  function flowTo(i, open) {
+    if (!flow || i < 0 || i >= flow.cfg.steps.length) { return; }
+    flow.playing = false; flowFreeze(false);
+    flowGo(i); flow.chosen = true;
+    if (open) { flowCard(true); }
+    flowShowState(); flowSched();
+    try { fb.mech.focus({ preventScroll: true }); } catch (err) { /* focus stays */ }
+  }
+
+  /* the note beside the line where the check should be: drawn while its step is shown, in clear space or not at all */
+  function noteClear() {
+    if (flow && flow.note && flow.note.parentNode) { flow.note.parentNode.removeChild(flow.note); }
+    if (flow) { flow.note = null; }
+  }
+  function noteDraw() {
+    if (!flow) { return; }
+    noteClear();
+    var m = flow.m, inst = flow.inst, st = flow.cfg.steps[flow.i];
+    if (flow.mode !== 'step' || !m || !m.mark || !inst || !inst.notePlace) { return; }
+    var r = inst.notePlace(st, m.mark), lay = r ? inst.motionLayer() : null;
+    if (!lay) { return; }
+    var g = el('g', { 'class': 'smv-note smv-note-' + (m.gap === 'missing' ? 'missing' : 'weak') });
+    el('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 4 }, g);
+    var t = el('text', { x: r.x + r.w / 2, y: r.y + r.h / 2, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': NOTE_FS }, g);
+    t.textContent = m.mark;
+    lay.top.insertBefore(g, lay.top.firstChild);  // under the token
+    flow.note = g;
+  }
   // A drawing was rebuilt (turned, labels, focus, full screen): its movement is made again in the new drawing.
   function flowRedrawn() { if (flow) { flowMotion(); } }
   // Holds every movement still, or sets it going again from where it stopped.
@@ -2673,6 +2876,9 @@
     fb.hold.hidden = !whole || red;  // the whole flow's own pause; going step by step, Play and Pause do it
     fb.hold.setAttribute('aria-pressed', flow.frozen ? 'true' : 'false');
     fb.whole.hidden = whole;
+    var how = !!flow.cfg.mech;  // how it happens: only for a flow that has an account
+    fb.why.hidden = !flow.cfg.overview; fb.view.hidden = fb.ov.hidden = fb.sbs.hidden = !how;
+    fb.ov.setAttribute('aria-pressed', whole ? 'true' : 'false'); fb.sbs.setAttribute('aria-pressed', whole ? 'false' : 'true');
     fb.back.setAttribute('aria-disabled', whole || flow.i <= 0 ? 'true' : 'false');
     fb.next.setAttribute('aria-disabled', !whole && last ? 'true' : 'false');
     fb.cap.setAttribute('data-tip', whole ? 'Go through it step by step' : 'Explain this step');
@@ -2736,7 +2942,7 @@
     makeFlowBar();
     installGlobals();
     flow = { cfg: cfg, i: -1, mode: 'whole', playing: false, frozen: false, timer: null, inst: null, trigger: cfg.trigger || null,
-             belts: [], tok: null, raf: 0, acc: 0, since: null, chosen: false };
+             belts: [], tok: null, raf: 0, acc: 0, since: null, chosen: false, m: null, cardOpen: false, note: null };
     flowBar.setAttribute('aria-label', 'Steps of ' + (cfg.title || 'the flow'));
     flowWhole();  // it opens on the whole flow moving; Play goes step by step
     flowShowState(); flowSched();
@@ -2745,7 +2951,8 @@
   function stopFlow() {
     if (!flow) { return; }
     var f = flow, hadFocus = flowBar.contains(document.activeElement);
-    clearTimeout(f.timer); beltsClear(); tokClear();
+    clearTimeout(f.timer); beltsClear(); tokClear(); noteClear();
+    fb.mrow.hidden = true; fb.card.hidden = true; fb.mech.setAttribute('aria-expanded', 'false');
     flow = null;
     if (f.inst) { f.inst.dropFlowBar(); }
     if (flowBar.parentNode) { flowBar.parentNode.removeChild(flowBar); }
@@ -2764,6 +2971,7 @@
     }
     else if (e.key === 'ArrowRight' && !inPort) { flowStep(1); }
     else if (e.key === 'ArrowLeft' && !inPort) { flowStep(-1); }
+    else if (e.key === 'Escape' && flow.cardOpen) { flowCard(false); try { fb.mech.focus({ preventScroll: true }); } catch (err) { fb.mech.focus(); } }
     else if (e.key === 'Escape') { stopFlow(); }
     else { return; }
     e.preventDefault();
@@ -2814,8 +3022,9 @@
   window.SMV = { start: start, ensure: make,
                  exitFull: function () { instances.forEach(function (i) { i.exitFull(); }); },
                  fullHost: function () { for (var i = 0; i < instances.length; i++) { if (instances[i].isFull()) { return instances[i].wrap; } } return null; },
-                 flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; },
-                 layout: layout, draw: draw, rowGeom: rowGeom, openingLeft: openingLeft, panInto: panInto, KEEP: KEEP,
+                 flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
+                 notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
+                 layout: layout, draw: draw, rowGeom: rowGeom, openingLeft: openingLeft, panInto: panInto, panWith: panWith, KEEP: KEEP,
                  fitScale: fitScale, openingDir: openingDir, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };

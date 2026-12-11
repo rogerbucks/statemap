@@ -104,6 +104,44 @@ cache or null. At most 8; skip the ones every reader knows. Each entry has three
 - Do not explain statemap's own words (stage, path, finding, verdict...): the tool already does.
 - Never put a secret value in a term. Leave `terms` out when nothing needs explaining.
 
+### How this happens (`mechanism`)
+
+For every finding you **confirm** or leave **uncertain**, also say how the problem comes about, from what you read
+in the code. A reader of the report asks two things first: *is there a feature that allows this, or is something
+just not taken away?* and *why can they get through without the right?* Answer both. Add the optional `mechanism`:
+
+```json
+"mechanism": {
+  "overall": ["The impersonate route lets a signed-in user become admin as anyone they name.",
+              "Any signed-in user can call it: it is open to every account, not only admins.",
+              "The only check on it is the signed-in check; nothing checks that the caller is already an admin.",
+              "So any user can make themselves an admin and act as someone else.",
+              "This is a feature that hands out admin, not admin rights left behind: the user was never an admin before."],
+  "steps": [{"step": 2,
+             "happens": "A signed-in user sends the impersonate request with someone else's user number.",
+             "lets": "The impersonate route sets the session's role to admin and its user to the number sent.",
+             "evidence": [{"file": "path/in/repo.py", "line": 34, "end_line": 39}],
+             "stop": "A check that the caller is already an admin, before the role is changed.",
+             "gap": "weak",
+             "question": "Why can someone without admin rights get through?",
+             "answer": "The route checks only that they are signed in, which every user is.",
+             "mark": "checks signed-in only"}]
+}
+```
+
+- `overall`: three to six plain sentences, one per item: what feature or behaviour exists, who can reach it,
+  what check is there, what check is missing or too weak, and so what happens.
+- `steps`: one entry for each step of the path the brief lists under the finding ("Path steps"), using the
+  same numbers. Leave out a step you have nothing to add to; the report words it from the model.
+- `lets`: the fact in the code that lets the step happen (the route, handler, rule or setting), with the
+  `evidence` lines that show it. A step whose `gap` is not `none` must have evidence.
+- `stop`: the check you would expect, and `gap` says what is wrong with it: `missing` (there is none), `weak`
+  (it proves too little, such as signed in instead of admin), `wrong_place` (it runs too late or somewhere the path
+  does not pass), `bypassed` (there is a way round it) or `none` (an ordinary step).
+- `mark`: at most 34 characters, drawn beside the line in the report's drawing where the check should be, such as
+  `no admin check here` or `checks signed-in only`. Only on the step where the check is missing or weak.
+- Plain words, as for `plain`; say where a secret is, never its value. No `mechanism` on a finding you reject.
+
 When all verdicts are written, run:
 
 ```

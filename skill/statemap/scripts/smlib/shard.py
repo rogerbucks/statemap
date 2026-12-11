@@ -483,8 +483,8 @@ def brief_verify(out: Path, cfg: dict[str, Any], batch: int, second: bool = Fals
             + (f"- Why it is back for checking: {f['recheck']['reason']} (earlier verdict: "
                f"{(f.get('previous_verdict') or {}).get('status', 'none')}; judge the claim afresh)\n"
                if f.get("recheck") else "")
-            +
-            f"- Write: `{out / 'verdicts' / (f['id'] + suffix)}`"
+            + path_steps(f, model)
+            + f"- Write: `{out / 'verdicts' / (f['id'] + suffix)}`"
         )
     text = _fill(_template("verify"), {
         "BATCH": str(batch) + (" (independent second opinion)" if second else ""),
@@ -497,6 +497,58 @@ def brief_verify(out: Path, cfg: dict[str, Any], batch: int, second: bool = Fals
         "VALIDATE": _cmd(out) + " validate --verdicts",
     })
     return _write_brief(out, f"verify-{'second-' if second else ''}{batch:02d}.md", text)
+
+
+def path_steps(f: dict[str, Any], model: dict[str, Any]) -> str:
+    """The steps of the finding's path as the report numbers them, so a mechanism's `step` numbers line up."""
+    from . import plain
+    walk = plain.walk_for_finding(f, model, plain.plain_finding(f, model)["what"])
+    lines = [f"  {i}. {st['caption']}" for i, st in enumerate(walk, 1) if st.get("n") or st.get("state")]
+    if not lines:
+        return "- Path steps: none (it is about a whole part or the project): write only the mechanism's `overall`\n"
+    return "- Path steps, as the report numbers them:\n" + "\n".join(lines) + "\n"
+
+
+EXPLAIN_BATCH = 8
+
+
+EXPLAINABLE = ("confirmed", "uncertain", "reopened", "needs_decision")  # a verifier has looked; not ruled out, not fixed
+
+
+def explain_batches(model: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """Findings a verifier has looked at and not ruled out, with no mechanism read from the code yet, most severe first."""
+    todo = [f for f in model.get("findings", []) if f.get("status") in EXPLAINABLE
+            and (f.get("verdict_mechanism") or {}).get("source") not in ("verified", "explained")]
+    todo.sort(key=lambda f: (sev_rank(f["severity"]), f["id"]))
+    return [todo[i:i + EXPLAIN_BATCH] for i in range(0, len(todo), EXPLAIN_BATCH)]
+
+
+def brief_explain(out: Path, cfg: dict[str, Any], batch: int) -> Path:
+    """A read-only brief: say how each finding comes about, from the code, without judging it again."""
+    model = _load_model(out, cfg)
+    batches = explain_batches(model)
+    if not batches:
+        raise StatemapError("no confirmed or uncertain finding is waiting for an explanation")
+    _check_batch(batch, batches)
+    items = []
+    for f in batches[batch - 1]:
+        ev = "; ".join(f"{e['file']}:{e['line']}" for e in (f.get("verdict_evidence") or f.get("evidence") or [])[:6]) or "(no evidence lines)"
+        items.append(
+            f"### {f['id']} · {f['check']} · {f['severity']} · {f.get('status', 'candidate')}\n"
+            f"- Machine: `{f.get('machine', '-')}`\n- Claim: {f['message']}\n- Evidence: {ev}\n"
+            + (f"- The verifier's ruling: {f['verdict_reason']}\n" if f.get("verdict_reason") else "")
+            + path_steps(f, model)
+            + f"- Write: `{out / 'explanations' / (f['id'] + '.json')}`"
+        )
+    text = _fill(_template("explain"), {
+        "BATCH": str(batch),
+        "REPO": str(cfg["repo"]),
+        "FINDINGS": fence("\n\n".join(items)),
+        "SCHEMA": str(SCHEMA_DIR / "explain.schema.json"),
+        "CHECKS": str(REFERENCES_DIR / "checks.md"),
+        "VALIDATE": _cmd(out) + " validate --explanations",
+    })
+    return _write_brief(out, f"explain-{batch:02d}.md", text)
 
 
 AUDIT_BATCH = 6
@@ -880,6 +932,10 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
             lines.append(f"verify: {len(v1)} batch(es) on {m['verify']}  ({S} brief verify <n>)")
         if v2:
             lines.append(f"verify second opinion: {len(v2)} batch(es) on {m['verify_second']}  ({S} brief verify <n> --second)")
+        eb = explain_batches(model) if not v1 and not v2 else []  # after verification: only what it left unexplained
+        if eb:
+            lines.append(f"explain (optional; how each problem comes about, read from the code): {len(eb)} batch(es) on "
+                         f"{m.get('explain', 'strong')}  ({S} brief explain <n>, then {S} explanations)")
         rb = review_batches(model)
         if rb:
             lines.append("fix review (adversarial; fixes and fragility): " + ", ".join(

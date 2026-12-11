@@ -113,7 +113,8 @@ and security views and judge findings; fixes run only when asked. The table says
 | 5e | optional: `S plan feature <id> "<text>"` or `S plan workback [<capability>]`; `S validate --planned`; `S plan status`; `S plan accept <id>` | scripts and subagents, the user accepts |
 | 6 | `S analyse`; `S brief verify <n>` and `S brief verify <n> --second`; `S verdicts` | script, subagents |
 | 6c | if verifiers reported gaps: `S brief audit <n>` again (gap files lead), `S build`, `S analyse` | subagents, script |
-| 7 | `S finish` (build, analyse, verdicts, fixes, reviews, snapshot, tasks, render) | script |
+| 6d | optional: `S brief explain <n>`; `S explanations` (how each finding comes about, for findings a verifier did not explain) | subagents, script |
+| 7 | `S finish` (build, analyse, verdicts, explanations, fixes, reviews, snapshot, tasks, render) | script |
 | 7b | `S diff [--against <snapshot id or previous>]`; `S inventory --since <git ref>` for a scoped re-run | script |
 | 8 | on request: `S brief fix <n> --workdir <worktree>`, `S fixes`, `S brief review <n> --workdir <worktree>`, `S reviews`, re-run 1 to 7 | subagents, script |
 
@@ -365,7 +366,17 @@ own capability.
    `S brief verify <n> --second` for every second-opinion batch (`deepest`). Run them in
    parallel, up to `max_parallel` at once. The second verifiers must not see the first
    verifiers' rulings, so run every batch before `S verdicts`.
-3. `S verdicts`. Where two verifiers disagree, the finding becomes `uncertain`.
+3. `S verdicts`. Where two verifiers disagree, the finding becomes `uncertain`. A verifier who
+   confirms a finding, or leaves it uncertain, also writes **how it happens** (`mechanism`): an
+   overall account (is there a feature that allows it, or is something just not taken away; why
+   can someone get through without the right) and, per step of its path, what lets it happen,
+   what should have stopped it and whether that check is missing, too weak, in the wrong place
+   or got round, with the lines that show it. `S verdicts` keeps it on the finding.
+   **Explain what is left (optional, 6d):** `S plan` lists `S brief explain <n>` batches
+   (`strong`, read-only) for confirmed and uncertain findings with no such account; each writes
+   `explanations/<F-id>.json` and runs `S validate --explanations`; then `S explanations`
+   applies them without changing any ruling. A finding with no account read from the code
+   still gets one worded from the model, and the report says which is which.
 4. **Close the gaps verifiers saw.** Verifiers record real defects that no finding reports
    (`missed` in their verdicts); `S verdicts` keeps them as gaps. If any are open, run the
    audit batches `S plan` lists (files with gaps come first), then `S build` and
@@ -396,6 +407,14 @@ own capability.
   next. "Show how this happens" walks a finding's path through its machine, one captioned
   step at a time, with play, pause and step controls; it moves only when asked, and with
   `prefers-reduced-motion` it shows the same path as a static highlight with numbered steps.
+  **How this happens:** every finding with a path has a collapsed "How this happens" in its card
+  (with scripting off too): an overview in a few sentences, then each step with what lets it
+  happen, what should have stopped it and the evidence lines, labelled "checked against the code"
+  or "from the model, not yet checked against the code". In the drawing, the step bar's Why
+  button opens the overview (a numbered chain whose items go to their step), an Overview / Step
+  by step choice switches between the two, going step by step shows a line under the caption
+  that opens in place to the step's full account, and a short note such as "no admin check here"
+  is drawn beside the line where the check should be, in clear space or not at all.
   A sticky contents list works without the script.
 - **Plain labels and "Check this".** Extractors give every stage and move a plain `label`; the report
   builds its sentences from them and keeps the code name in small print. A stage or move without one is

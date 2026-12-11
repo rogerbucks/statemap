@@ -49,6 +49,19 @@
 .smv-flow-count{font-weight:600}
 .smv-flow-float{position:fixed;left:12px;right:12px;bottom:12px;z-index:55;border:1px solid #DADCE0;border-radius:10px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .smv-flow [hidden]{display:none!important}
+/* How it happens: the Overview / Step by step choice, the step's one line and its full account opened in place, and the note in the drawing */
+.smv-flow-view{display:inline-flex;gap:2px;flex:none}
+.smv-flow-view .smv-btn[aria-pressed=true]{background:#E6ECF7;border-color:#2B3A67;color:#1B2547}
+.smv-flow-mech{padding:0 8px 6px}
+.smv-flow-mline{display:block;width:100%;text-align:left;font:inherit;font-size:13px;line-height:1.35;padding:4px 8px;border:1px solid #E3E5E8;border-left:3px solid #9A5B00;border-radius:6px;background:#FFFFFF;color:#202124;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+.smv-flow-mline:hover span{text-decoration:underline}.smv-flow-mline:focus-visible{outline:2px solid #1A56DB;outline-offset:1px}
+.smv-flow-mline[aria-expanded=true]{border-bottom-left-radius:0;border-bottom-right-radius:0}
+.smv-flow-card{font-size:13px;line-height:1.4;padding:6px 10px;border:1px solid #E3E5E8;border-top:0;border-radius:0 0 6px 6px;max-height:min(40vh,320px);overflow-y:auto;color:#202124}
+.smv-flow-card p{margin:0 0 4px}.smv-flow-card .smv-card-h{font-weight:600}.smv-flow-card dl{margin:0}.smv-flow-card dt{font-weight:600;margin-top:4px}.smv-flow-card dd{margin:0 0 2px}
+.smv-flow-card .smv-card-src{color:#5F6368;margin-top:6px}.smv-flow-card a{color:#1A56DB}
+.smv-note rect{fill:#FFFFFF;stroke-width:1.5}.smv-note text{fill:#202124;font-weight:600;font-family:system-ui,sans-serif}
+.smv-note-weak rect{stroke:#9A5B00}.smv-note-missing rect{stroke:#B3261E}
+@media (forced-colors:active){.smv-note rect{stroke:CanvasText;fill:Canvas}.smv-note text{fill:CanvasText}}
 /* The flow's movement, in the drawing: white dashes moving along each lit line from its start to its end (a conveyor),
    quieter on the steps already done; and one token, focus blue with a white halo so it reads over any line */
 .smv-belt{stroke:#FFFFFF;stroke-width:1.6;opacity:.95}.smv-belt-quiet{stroke-width:1.1;opacity:.7}

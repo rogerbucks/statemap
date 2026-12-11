@@ -78,6 +78,7 @@ class Ctx:
         self.repo = Path(model["repo"])
         self.link_template = link_template
         self.walks: dict[str, list[dict[str, Any]]] = {}
+        self.mechs: dict[str, dict[str, Any]] = {}
         self.host_ids: set[str] = set()
         self._anchors: dict[str, str] | None = None
         self.by_machine: dict[str, list[dict]] = defaultdict(list)
@@ -830,7 +831,7 @@ def interaction_data(ctx: Ctx) -> str:
         steps = [] if f.get("status") == "rejected" else walk_of(f, ctx)
         findings[f["id"]] = {"h": re.sub(r"[`*]", "", p["what"]), "why": re.sub(r"[`*]", "", p["why"]), "impact": re.sub(r"[`*]", "", p["impact"]),
                              "todo": re.sub(r"[`*]", "", p["todo"]), "sure": p["sure"], "ruled": f.get("status") == "rejected",
-                             "reason": re.sub(r"[`*]", "", p["ruled_out"]), "steps": steps,
+                             "reason": re.sub(r"[`*]", "", p["ruled_out"]), "steps": steps, "mech": mech_data(f, ctx),
                              "ev": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in f.get("evidence", [])[:6]]}
     blob = json.dumps({"machines": machines, "findings": findings, "terms": plain.GLOSSARY}, ensure_ascii=False, separators=(",", ":"))
     return blob.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
@@ -851,6 +852,96 @@ def status_group(status: str) -> str:
     if status in ("candidate", "uncertain"):
         return "pending"
     return "real"
+
+
+GAP_LEAD = {"missing": "No check here", "weak": "Check too weak", "wrong_place": "Check in the wrong place",
+            "bypassed": "Check got round", "none": ""}
+
+
+def mech_of(f: dict[str, Any], ctx: Ctx) -> dict[str, Any]:
+    """How this finding happens (plain.mechanism), worked out once per finding."""
+    if f["id"] not in ctx.mechs:
+        ctx.mechs[f["id"]] = plain.mechanism(f, ctx.model, walk_of(f, ctx))
+    return ctx.mechs[f["id"]]
+
+
+def mech_source_line(m: dict[str, Any]) -> str:
+    """Where the account came from, said once for the whole of it, and naming any step worded from the model when the
+    overview was checked against the code: nothing is called checked that was not."""
+    own = plain.SOURCE_WORDS.get(m["source"], "")
+    if m["source"] == "model":
+        return f"This account is {own}."
+    loose = [str(s["step"]) for s in m["steps"] if s.get("source", m["source"]) != m["source"]]
+    if not loose:
+        return f"This account is {own}."
+    many = len(loose) > 1
+    nums = ", ".join(loose[:-1]) + " and " + loose[-1] if many else loose[0]
+    return (f"The overview is {own}; step{'s' if many else ''} {nums} {'are' if many else 'is'} "
+            f"{plain.SOURCE_WORDS['model']}.")
+
+
+def mech_step_source(s: dict[str, Any], m: dict[str, Any]) -> str:
+    """A step's own label, only where it differs from the account's."""
+    src = s.get("source", m["source"])
+    return f"This step is {plain.SOURCE_WORDS.get(src, '')}." if src != m["source"] else ""
+
+
+def mech_line(s: dict[str, Any]) -> str:
+    """One short line for a step: what is wrong with the check here, or what lets the step happen."""
+    gap, mark = s.get("gap", "none"), s.get("mark", "")
+    if s.get("line"):  # the step's own line (a path's closing result; overlapping conditions)
+        return s["line"]
+    if gap == "missing" and mark:  # the note says it already ("no admin check here")
+        return mark[:1].upper() + mark[1:]
+    if gap != "none":
+        return f"{GAP_LEAD.get(gap, 'Check')}: {mark or s.get('stop', '')}".rstrip(": ")
+    first = re.split(r"(?<=[.!?])\s+", s.get("lets", ""))[0]
+    return "What lets it happen: " + first
+
+
+def mech_data(f: dict[str, Any], ctx: Ctx) -> dict[str, Any] | None:
+    """The mechanism as the page script shows it, without markup: the overall account, where it came from, and per
+    step (by its number in the walk) a short line and the full card."""
+    if f.get("status") == "rejected":
+        return None
+    m = mech_of(f, ctx)
+    plainly = lambda t: re.sub(r"[`*]", "", t or "")  # noqa: E731
+    steps = {}
+    for s in m["steps"]:
+        steps[str(s["step"])] = {
+            "line": plainly(mech_line(s)), "happens": plainly(s.get("happens")), "lets": plainly(s.get("lets")),
+            "stop": plainly(s.get("stop")), "gap": s.get("gap", "none"), "gapw": GAP_LEAD.get(s.get("gap", "none"), ""),
+            "q": plainly(s.get("question")), "a": plainly(s.get("answer")), "mark": plainly(s.get("mark")),
+            "src": f"This step is {plain.SOURCE_WORDS.get(s.get('source', m['source']), '')}.",
+            "own": s.get("source", m["source"]) == m["source"],
+            "ev": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in (s.get("evidence") or [])[:4]]}
+    return {"o": [plainly(x) for x in m["overall"]], "src": mech_source_line(m), "steps": steps}
+
+
+def how_details(f: dict[str, Any], ctx: Ctx, tm: Any) -> str:
+    """The card's "How this happens": the overall account and each step, with what let it happen, what should have
+    stopped it and the lines that show it. Collapsed, and complete with scripting off; the drawing opens it."""
+    m = mech_of(f, ctx)
+    if not m["overall"]:
+        return ""
+    mdt = lambda t: tm.mark(md(t))  # noqa: E731
+    base = "how-" + slug(f["id"])
+    items = []
+    for s in m["steps"]:
+        gap = s.get("gap", "none")
+        stop = (f'<dt>What should have stopped it{" (" + esc(GAP_LEAD[gap].lower()) + ")" if gap != "none" else ""}</dt>'
+                f'<dd>{mdt(s["stop"])}</dd>')
+        qa = (f'<dt>{mdt(s["question"])}</dt><dd>{mdt(s["answer"])}</dd>' if s.get("question") and s.get("answer") else "")
+        ev = f'<dt>Where in the code</dt><dd class="evs">{ctx.links(s["evidence"])}</dd>' if s.get("evidence") else ""
+        own = mech_step_source(s, m)
+        own = f'<p class="how-src muted">{esc(own)}</p>' if own else ""
+        items.append(f'<li id="{base}-{s["step"]}" value="{s["step"]}"{" class=gap" if gap != "none" else ""}>'
+                     f'<p>{mdt(s["happens"])}</p>{own}<dl class="plain">'
+                     f'<dt>What lets it happen</dt><dd>{mdt(s["lets"])}</dd>{stop}{qa}{ev}</dl></li>')
+    steps = f'<h6>Step by step</h6><ol class="how-steps">{"".join(items)}</ol>' if items else ""
+    return (f'<details class="how" id="{base}"><summary>How this happens</summary>'
+            f'<p class="how-src muted">{esc(mech_source_line(m))}</p>'
+            f'<h6>Overview</h6><p class="how-o">{" ".join(mdt(x) for x in m["overall"])}</p>{steps}</details>')
 
 
 def walk_of(f: dict[str, Any], ctx: Ctx) -> list[dict[str, Any]]:
@@ -1234,7 +1325,7 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     walk = ""
     if not ruled:
         steps = walk_of(f, ctx)
-        walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx)}{steps_ol(steps)}</div>'
+        walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx)}{steps_ol(steps)}{how_details(f, ctx, tm)}</div>'
                 f'<dl class="plain"><dt>What to do</dt><dd>{mdt(p["todo"])}</dd>'
                 f'<dt>How sure we are</dt><dd>{mdt(p["sure"])}</dd></dl>'
                 '<p class="concern muted">Spot a concern with this one? Note its issue number.</p>')
@@ -1832,6 +1923,8 @@ dfn.term{font-style:normal;border-bottom:1px dotted currentColor}
 details.words-here{margin:8px 0 2px;font-size:14px}details.words-here>summary{cursor:pointer;color:var(--muted)}
 details.words-here dl{margin:6px 0 0}details.words-here dt{font-weight:600;margin-top:6px}details.words-here dd{margin:2px 0 0 14px}details.words-here dd p{margin:2px 0}
 ol.issues{list-style:none;padding:0;margin:0}ol.issues>li{margin:0 0 22px}.fnum{color:var(--muted);font-weight:700;margin-right:4px}.walk-in{margin:10px 0;padding:8px 10px;border:1px solid var(--rule);border-radius:8px;background:var(--bg)}.walk-in h5{margin:0 0 6px;font-size:15px}.focus{margin:0 0 8px}.focus figcaption{font-size:13px;color:var(--muted);margin-bottom:4px}.concern{font-size:13px;margin:6px 0 0}details.tech summary{cursor:pointer}.walk{margin:8px 0}.walk summary{cursor:pointer;font-weight:600}.walk .problem,.wsteps .problem{font-weight:600}
+details.how{margin:8px 0 0}details.how>summary{cursor:pointer;font-weight:600}details.how h6{margin:8px 0 4px;font-size:14px}.how-src{font-size:13px;margin:4px 0}.how-o{margin:0 0 6px}ol.how-steps{margin:0;padding-left:22px}ol.how-steps>li{margin:0 0 8px}ol.how-steps>li>p{margin:0 0 2px}ol.how-steps li.gap>p{font-weight:600}ol.how-steps dl.plain{margin:0}
+ol.how-chain{padding-left:22px}ol.how-chain li{margin:0 0 6px}ol.how-chain .linkish{vertical-align:top}.ctx .linkish{font:inherit;text-align:left;padding:0;border:0;background:none;color:var(--focus);text-decoration:underline;cursor:pointer}.how-gap{color:#9A5B00;font-weight:600}
 .tools button,.ctx button,button.walk-btn,button.flow-btn,button.why-btn{font:inherit;min-height:32px;padding:3px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
 button.walk-btn{margin-left:8px;font-size:13px}button.why-btn{min-height:28px;padding:0 8px;font-size:12px;margin-left:6px}button.flow-btn{font-size:13px;min-height:28px}
 .ctx{position:fixed;z-index:60;right:12px;bottom:12px;width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;background:var(--card);color:var(--fg);border:2px solid var(--line);border-radius:12px;padding:8px 14px 10px;box-shadow:0 4px 18px rgba(0,0,0,.28)}
@@ -2087,22 +2180,46 @@ function explainStep(i,el,wrap){
   if(t){edgeBody(m,t);}else if(m&&st.state&&m.ex[st.state]){stateBody(m,st.state);}
 }
 // A flow plays inside the drawing (see the viewer): it opens on the whole flow moving, and this page says what each step marks.
-function startWalk(title,steps,scope,trigger,evidenceEls){
+// How this happens: the overall account, as a short numbered chain whose items go to their step.
+function howCard(){return cur&&cur.scope?cur.scope.querySelector('details.how'):null;}
+function overview(trigger,wrap){
+  var mc=cur&&cur.mech;if(!mc){return;}
+  var dt=howCard();if(dt){dt.open=true;}  // the card's own account opens too, for reading on after the flow
+  openPanel('How this happens',trigger,wrap);
+  pB.appendChild(mk('p',mc.o.join(' ')));
+  pB.appendChild(mk('h3','Step by step'));
+  var ol=mk('ol','','how-chain');
+  cur.steps.forEach(function(st,i){
+    var s=mc.steps[String(i+1)],li=mk('li'),b=mk('button',String(st.caption||'').replace(/^Step \\d+\\.\\s*/,''),'linkish');
+    b.type='button';b.setAttribute('aria-label','Go to step '+(i+1)+': '+b.textContent);
+    b.addEventListener('click',function(){closePanel();SMV.flowTo(i,true);});
+    li.appendChild(b);
+    if(s&&s.gap!=='none'){li.appendChild(mk('span',' '+s.line.replace(/[.!?\\s]+$/,'')+'.','how-gap'));}
+    if(s&&!s.own){li.appendChild(mk('span',' '+s.src,'muted'));}
+    ol.appendChild(li);
+  });
+  pB.appendChild(ol);
+  pB.appendChild(mk('p',mc.src,'muted'));
+}
+function startWalk(title,steps,scope,trigger,evidenceEls,mech){
   if(!window.SMV||!SMV.flow||!steps.length){return;}
   SMV.stopFlow();closePanel();
-  flowScope=scope;cur={steps:steps,list:scope?scope.querySelector('ol.wsteps'):null};
+  flowScope=scope;cur={steps:steps,list:scope?scope.querySelector('ol.wsteps'):null,mech:mech||null,scope:scope};
   hlEv=evidenceEls||[];
   SMV.flow({title:title,steps:steps,trigger:trigger,
     hostFor:function(i){return hostOf(where(steps[i]));},
     show:function(i,whole){draw(i,whole);},
     explain:explainStep,
+    mech:mech?function(i){return mech.steps[String(i+1)]||null;}:null,
+    overview:mech?overview:null,
+    opened:function(){var dt=howCard();if(dt){dt.open=true;}},
     clear:function(){if(cur&&cur.list){all('li',cur.list).forEach(function(li){li.removeAttribute('aria-current');});}cur=null;flowScope=null;clearHL();}});
 }
 
 function explainFinding(fid,trigger){
   var f=DATA.findings[fid];if(!f){return;}
   var card=d.getElementById(fid),evs=card?all('a.ev',card):[];
-  if(!f.ruled&&f.steps.length){startWalk('How this happens',f.steps,card,trigger,evs);return;}
+  if(!f.ruled&&f.steps.length){startWalk('How this happens',f.steps,card,trigger,evs,f.mech);return;}
   openPanel('Finding',trigger);
   pB.appendChild(mk('p',f.h,'fwhat'));
   if(f.ruled){pB.appendChild(mk('p','Ruled out: '+f.reason));}

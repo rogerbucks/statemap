@@ -256,7 +256,8 @@ class Report(unittest.TestCase):
             if 'ruled' in card.split(">", 1)[0]:
                 self.assertIn("<dt>Why it was a false alarm</dt>", card)
             else:
-                dts = re.findall(r"<dt>([^<]+)</dt>", card)
+                # the card's own questions; "How this happens" has its own, inside its collapsed account
+                dts = re.findall(r"<dt>([^<]+)</dt>", re.sub(r'<details class="how".*?</details>', "", card, flags=re.S))
                 self.assertEqual(dts, QUESTIONS)
             self.assertLess(card.index('<h4 class="fwhat">'), card.index('class="tech"'))
             self.assertIn("Technical detail", card)

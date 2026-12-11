@@ -159,6 +159,8 @@ def finding_texts(finding: dict[str, Any], model: dict[str, Any] | None = None) 
 
         p = plain.plain_finding(finding, model)
         texts += [p.get(k, "") for k in ("what", "why", "impact", "todo", "sure", "ruled_out")]
+        if finding.get("status") != "rejected":  # how it happens, as the card's "How this happens" shows it
+            texts += plain.mechanism_text(plain.mechanism(finding, model))
     else:
         texts += [finding.get("verdict_plain", ""), finding.get("verdict_impact", "")]
     texts += [finding.get("message", ""), finding.get("suggestion", ""), finding.get("verdict_reason", "")]

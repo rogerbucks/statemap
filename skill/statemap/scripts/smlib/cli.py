@@ -17,7 +17,9 @@ from .inventory import extractable, fragment_state, run_inventory
 from .model import build
 from .render import render
 from .shard import (
+    EXPLAINABLE,
     brief_audit,
+    brief_explain,
     brief_extract,
     brief_fix,
     brief_mission,
@@ -51,7 +53,16 @@ from .util import (
     write_json,
     write_text,
 )
-from .validate import check_fix, check_opportunities, check_review, check_simplify, check_verdict, validate_paths
+from .validate import (
+    check_explain,
+    check_fix,
+    check_opportunities,
+    check_review,
+    check_simplify,
+    check_verdict,
+    inventory_files,
+    validate_paths,
+)
 
 
 def cmd_init(args, out: Path) -> int:
@@ -142,6 +153,8 @@ def cmd_brief(args, out: Path) -> int:
         path = brief_review(out, cfg, int(args.target), args.workdir)
     elif args.kind == "fix":
         path = brief_fix(out, cfg, int(args.target), args.workdir, args.run_tests)
+    elif args.kind == "explain":
+        path = brief_explain(out, cfg, int(args.target))
     else:
         path = brief_verify(out, cfg, int(args.target), second=args.second)
     print(path)
@@ -165,12 +178,18 @@ def cmd_validate(args, out: Path) -> int:
             for e in errors:
                 print(f"  error: {e}")
         return 1 if bad else 0
-    if args.verdicts or args.fixes or args.reviews:
+    if args.verdicts or args.fixes or args.reviews or args.explanations:
         cfg = load_config(out)
         src = bundle_paths(out, cfg["name"])["source"]
-        ids = {f["id"] for f in read_json(src).get("findings", [])} if src.exists() else None
-        folder, checker = (("fixes", check_fix) if args.fixes else ("reviews", check_review) if args.reviews
-                           else ("verdicts", check_verdict))
+        found = read_json(src).get("findings", []) if src.exists() else None
+        ids = {f["id"] for f in found} if found is not None else None
+        files = inventory_files(out)
+        ruled = {f["id"] for f in found or [] if f.get("status") == "rejected"}
+        checkers = {"fixes": check_fix, "reviews": check_review,
+                    "verdicts": lambda rec, ids: check_verdict(rec, ids, files),
+                    "explanations": lambda rec, ids: check_explain(rec, ids, files, ruled)}
+        folder = "fixes" if args.fixes else "reviews" if args.reviews else "explanations" if args.explanations else "verdicts"
+        checker = checkers[folder]
         bad = 0
         for path in sorted((out / folder).glob("*.json")):
             rec, err = _read_record(path)
@@ -310,7 +329,39 @@ def _save_then_archive(out: Path, cfg: dict[str, Any], model: dict[str, Any], do
 
 
 def _finding_files(f: dict[str, Any]) -> set[str]:
-    return {e["file"] for e in (f.get("evidence") or []) + (f.get("verdict_evidence") or []) if e.get("file")}
+    mech = [e for s in ((f.get("verdict_mechanism") or {}).get("steps") or []) for e in s.get("evidence") or []]
+    return {e["file"] for e in (f.get("evidence") or []) + (f.get("verdict_evidence") or []) + mech if e.get("file")}
+
+
+def _keep_mechanism(f: dict[str, Any], vs: list[dict[str, Any]], hashes: dict[str, str]) -> None:
+    """How the problem comes about, as the first verifier who wrote one read it from the code. A ruled-out finding
+    keeps none; a finding whose verifiers wrote none keeps one an explainer added earlier, unless the lines it was
+    read from have changed since."""
+    got = next(((v["mechanism"], v.get("verifier", "")) for v in vs if v.get("mechanism") and v["verdict"] != "rejected"), None)
+    had = f.get("verdict_mechanism") or {}
+    if f.get("status") == "rejected":
+        f.pop("verdict_mechanism", None)
+    elif got:
+        f["verdict_mechanism"] = dict(got[0], source="verified", by=got[1])
+    elif had.get("source") != "explained" or _mechanism_stale(f, hashes):
+        f.pop("verdict_mechanism", None)
+
+
+def _mechanism_stale(f: dict[str, Any], hashes: dict[str, str]) -> bool:
+    """Whether a file the mechanism was read from has changed since (or was never recorded when it was read)."""
+    then = f.get("verdict_hashes") or {}
+    mech = [e["file"] for s in ((f.get("verdict_mechanism") or {}).get("steps") or []) for e in s.get("evidence") or []
+            if e.get("file")]
+    return any(then.get(p) != hashes.get(p) for p in mech)
+
+
+def _mech_steps_outside(f: dict[str, Any], model: dict[str, Any], mech: dict[str, Any] | None) -> list[int]:
+    """Step numbers in a written mechanism that the finding's path, as the report shows it, does not have."""
+    if not mech or not mech.get("steps"):
+        return []
+    from . import plain
+    n = len(plain.walk_for_finding(f, model, plain.plain_finding(f, model)["what"]))
+    return sorted({s["step"] for s in mech["steps"] if not 1 <= s["step"] <= n})
 
 
 GAP_TEXT_SIMILAR = 0.3  # share of words in common (stopwords left out) for two gaps on the same lines to be one defect
@@ -405,6 +456,7 @@ def cmd_verdicts(args, out: Path) -> int:
     done: list[Path] = []
     new: dict[str, dict[str, dict[str, Any]]] = {}
     refused = skipped = gaps_added = 0
+    files = inventory_files(out)
     vdir = out / "verdicts"
     for path in sorted(vdir.glob("*.json")) if vdir.exists() else []:
         v, err = _read_record(path)
@@ -412,7 +464,7 @@ def cmd_verdicts(args, out: Path) -> int:
             warn(f"{path.name}: unreadable ({err})")
             refused += 1
             continue
-        errors = check_verdict(v, set(index))
+        errors = check_verdict(v, set(index), files)
         if errors:
             warn(f"{path.name}: {errors[0]}")
             refused += 1
@@ -422,6 +474,10 @@ def cmd_verdicts(args, out: Path) -> int:
             skipped += 1
             done.append(path)
             continue
+        outside = _mech_steps_outside(index[v["finding"]], model, v.get("mechanism"))
+        if outside:  # the ruling stands; steps the report's path does not have are dropped, and said so
+            warn(f"{path.name}: mechanism step(s) {', '.join(map(str, outside))} are not on the finding's path; left out")
+            v["mechanism"]["steps"] = [s for s in v["mechanism"]["steps"] if s["step"] not in outside]
         new.setdefault(v["finding"], {})[path.stem] = v
         gaps_added += _add_gaps(model, v)
         done.append(path)
@@ -464,6 +520,7 @@ def cmd_verdicts(args, out: Path) -> int:
         f.pop("verdict_terms", None)
         if terms:
             f["verdict_terms"] = list(terms.values())
+        _keep_mechanism(f, vs, hashes)
         evs = [e for v in vs for e in v.get("evidence", [])]
         if evs:
             f["verdict_evidence"] = evs
@@ -481,6 +538,45 @@ def cmd_verdicts(args, out: Path) -> int:
     open_gaps = [g for g in model.get("gaps", []) if g["status"] == "open"]
     if gaps_added or open_gaps:
         print(f"{gaps_added} new gap(s) reported by verifiers; {len(open_gaps)} open: `statemap plan` lists the audit batches that re-read them")
+    return 1 if refused else 0
+
+
+def cmd_explanations(args, out: Path) -> int:
+    """Apply new explain records (how a finding comes about, read from the code), then move them to
+    explanations/applied/. The finding's ruling does not change; a verifier's own mechanism is never replaced."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    hashes = model.get("file_hashes", {})
+    index = {f["id"]: f for f in model.get("findings", [])}
+    ruled = {fid for fid, f in index.items() if f.get("status") not in EXPLAINABLE}
+    files = inventory_files(out)
+    done: list[Path] = []
+    applied = refused = skipped = 0
+    edir = out / "explanations"
+    for path in sorted(edir.glob("*.json")) if edir.exists() else []:
+        rec, err = _read_record(path)
+        errors = [err] if err else check_explain(rec, set(index), files, ruled)
+        if not errors:
+            outside = _mech_steps_outside(index[rec["finding"]], model, rec["mechanism"])
+            if outside:
+                errors = [f"mechanism step(s) {', '.join(map(str, outside))} are not on the finding's path"]
+        if errors:
+            warn(f"{path.name}: {errors[0]}")
+            refused += 1
+            continue
+        f = index[rec["finding"]]
+        if (f.get("verdict_mechanism") or {}).get("source") == "verified":
+            skipped += 1  # the verifier's own account stays
+            done.append(path)
+            continue
+        f["verdict_mechanism"] = dict(rec["mechanism"], source="explained", by=rec.get("explainer", ""))
+        # Its lines join the ones the ruling rests on, so a change to them sends the finding back for checking.
+        f["verdict_hashes"] = {**(f.get("verdict_hashes") or {}),
+                               **{p: hashes[p] for p in sorted(_finding_files(f)) if p in hashes}}
+        applied += 1
+        done.append(path)
+    _save_then_archive(out, cfg, model, done)
+    print(f"applied {applied} explanation(s), {skipped} skipped (a verifier already explained it), refused {refused}")
     return 1 if refused else 0
 
 
@@ -787,7 +883,8 @@ def cmd_render(args, out: Path) -> int:
 def cmd_finish(args, out: Path) -> int:
     """Run every closing step, then exit non-zero if any of them did (a refused record, say)."""
     steps = [cmd_build, cmd_analyse]
-    steps += [fn for fn, d in ((cmd_verdicts, "verdicts"), (cmd_fixes, "fixes"), (cmd_reviews, "reviews")) if (out / d).exists()]
+    steps += [fn for fn, d in ((cmd_verdicts, "verdicts"), (cmd_explanations, "explanations"), (cmd_fixes, "fixes"),
+                               (cmd_reviews, "reviews")) if (out / d).exists()]
     steps += [cmd_snapshot, cmd_tasks, cmd_render]
     codes = [fn(args, out) for fn in steps]
     failed = [fn.__name__[4:] for fn, c in zip(steps, codes) if c]
@@ -1030,7 +1127,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--all", action="store_true", help="re-extract every file, not only new or changed ones")
     s = sub.add_parser("brief", help="write the brief a subagent follows for one shard, component or batch")
     s.add_argument("kind", choices=["extract", "audit", "lift", "security", "simplify", "opportunities", "verify", "fix",
-                                    "review"])
+                                    "review", "explain"])
     s.add_argument("target", help="shard id (S01), wave (W1: every shard in it), component name, or batch number")
     s.add_argument("--second", action="store_true", help="verify: brief for the independent second verifier")
     s.add_argument("--workdir", help="fix, review: the branch or worktree the fixes are in")
@@ -1041,6 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--verdicts", action="store_true")
     s.add_argument("--fixes", action="store_true")
     s.add_argument("--reviews", action="store_true")
+    s.add_argument("--explanations", action="store_true", help="check explain records (all in explanations/)")
     s.add_argument("--simplify", action="store_true", help="check simplify records (default: all in simplify/)")
     s.add_argument("--opportunities", action="store_true",
                    help="check opportunities records (default: all in opportunities/)")
@@ -1055,6 +1153,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("analyse", help="stage 6: run the checks")
     s.add_argument("--only", help="comma-separated check ids")
     sub.add_parser("verdicts", help="stage 6: apply verifier verdicts to findings")
+    sub.add_parser("explanations", help="stage 6: apply explain records (how each finding comes about) to findings")
     s = sub.add_parser("render", help="stage 7: write the HTML report")
     s.add_argument("--link-template", help="evidence link, e.g. vscode://file/{abs}:{line}")
     s = sub.add_parser("finish", help="build, analyse, apply verdicts and render in one go")
@@ -1094,7 +1193,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     # Options only some subcommands define read as unset on the others.
     for name, default in (("only", None), ("link_template", None), ("since", None), ("workdir", None),
-                          *((f, False) for f in ("verdicts", "fixes", "reviews", "simplify", "opportunities", "planned",
+                          *((f, False) for f in ("verdicts", "fixes", "reviews", "explanations", "simplify", "opportunities", "planned",
                                                  "second", "run_tests", "with_planned"))):
         if not hasattr(args, name):
             setattr(args, name, default)
