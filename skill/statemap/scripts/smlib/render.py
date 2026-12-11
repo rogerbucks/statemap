@@ -155,14 +155,36 @@ class Ctx:
 
 NODE_FS, LABEL_FS, NUM_FS, FLAG_FS = 12, 11, 10, 10  # px: a stage's name, a path's words, its number, a problem word
 NODE_LH, LABEL_LH = 15, 13  # px between lines of a stage's name, and of a path's words
-NODE_CHARS, LABEL_CHARS = 22, 24  # wrap widths, in characters
-NODE_H_MIN, NODE_W_MIN, RING = 34, 70, 4  # a stage's smallest box, and how far a problem ring sits outside it
+LABEL_CHARS = 24  # wrap width of a path's words, in characters
+STAGE_RADIUS = 14  # px: the corner radius of a stage's box (never more than half its height)
+STAGE_WRAP = (96, 200)  # px: the narrowest and widest a stage's name may be wrapped; at most STAGE_LINES lines
+STAGE_LINES = 3
+PAD_X, PAD_Y = 14, 10  # px: room between a stage's words and the side / top of its box
+NODE_H_MIN, NODE_W_MIN, RING = 40, 104, 4  # a stage's smallest box, and how far a problem ring sits outside it
+END_INSET, END_RADIUS = 4, 10  # a finishing stage's second outline: how far in, and its corner radius
 PORT_GAP = 12.0  # px between lines leaving or meeting the same side of a box
 DOT_ROOM = 12.0  # px from a start dot's middle to the nearest line beside it
 CLEAR = 4.0  # px the layout keeps between unrelated things (the check asks for at least 2)
 NEAR = 16.0  # px: a block of words is at most this far from its own line
 SPREADS = 8  # how many times the drawing may be spread out before it gives up on a block of words
 SOFT_SEVERITIES = ("low", "info")  # quiet: the soft fill stays, the outline and a ring take the severity grey
+
+
+def _radius(h: float) -> float:
+    return min(STAGE_RADIUS, h / 2)
+
+
+def _wrap_name(name: str) -> list[str]:
+    """A stage's name on as few lines as it can have (at most STAGE_LINES), at a width from STAGE_WRAP; of those the
+    smallest box. Words are never broken unless one alone is wider than the widest line, and never cut short."""
+    best = None
+    for wpx in range(STAGE_WRAP[0], STAGE_WRAP[1] + 1, 4):
+        ls = geom.wrap_px(name, wpx, NODE_FS)
+        width = max(geom.text_w(x, NODE_FS) for x in ls)
+        key = (len(ls) if len(ls) <= STAGE_LINES else 99 + len(ls), max(NODE_W_MIN, width + 2 * PAD_X) * max(NODE_H_MIN, len(ls) * NODE_LH + 2 * PAD_Y))
+        if best is None or key < best[0]:
+            best = (key, ls)
+    return best[1]
 
 
 def _shares(lo: float = 0.08, hi: float = 0.92, step: float = 0.04) -> list[float]:
@@ -269,17 +291,19 @@ class _Plan:
         self.loop_step = loop_step
         for s in states:
             sev = ctx.state_flags.get((m["id"], s["id"]))
-            lines = [(ln, NODE_FS) for ln in geom.wrap(plain.state_name(s), NODE_CHARS)]
+            lines = [(ln, NODE_FS) for ln in _wrap_name(plain.state_name(s))]
             if sev:
                 lines.append((f"▲ {sev}", FLAG_FS))
-            w = max(NODE_W_MIN, max(geom.text_w(ln, fs, ln.startswith("▲")) for ln, fs in lines) + 24,
-                    loop_step[s["id"]] * ((loops.get(s["id"], 0) + 1) // 2) + 16)  # wide enough for its ways back into itself, side by side
+            w = max(NODE_W_MIN, max(geom.text_w(ln, fs, ln.startswith("▲")) for ln, fs in lines) + 2 * PAD_X,
+                    loop_step[s["id"]] * ((loops.get(s["id"], 0) + 1) // 2) + 2 * STAGE_RADIUS + 12)  # wide enough for its ways back into itself, side by side, on the straight top and bottom
             # Tall enough that the lines leaving or meeting one side keep PORT_GAP apart; their numbers and words go out
             # in the gaps between columns, which widen when they need more room, so the box never stretches for them.
             # A start stage keeps the middle of its left side for its start dot, with the lines coming in above and below.
             ins = len(sides[(s["id"], "l")]) - 1 if s["id"] in start else 0
-            h = max(NODE_H_MIN, len(lines) * NODE_LH + 14, (ports[s["id"]] + 1) * PORT_GAP,
-                    2 * (DOT_ROOM + PORT_GAP * ((ins + 1) // 2)) if ins else 0)
+            # Lines meet the straight part of a side, clear of the rounded corners.
+            straight = 2 * STAGE_RADIUS
+            h = max(NODE_H_MIN, len(lines) * NODE_LH + 2 * PAD_Y, straight + max(ports[s["id"]] - 1, 0) * PORT_GAP + 2,
+                    straight + 2 * (DOT_ROOM + PORT_GAP * ((ins + 1) // 2)) if ins else 0)
             self.node[s["id"]] = {"s": s, "sev": sev, "lines": lines, "w": w, "h": h, "pad": RING if sev else 0,
                                   "loops": loops.get(s["id"], 0)}
 
@@ -374,8 +398,9 @@ class _Plan:
                     up = len(groups) // 2
                     ys = [nd["cy"] - DOT_ROOM - PORT_GAP * (up - 1 - i) for i in range(up)] + \
                          [nd["cy"] + DOT_ROOM + PORT_GAP * i for i in range(len(groups) - up)]
-                else:
-                    ys = [nd["y"] + nd["h"] * (i + 1) / (len(groups) + 1) for i in range(len(groups))]
+                else:  # along the straight part of the side, clear of the corners
+                    lo, hi = nd["y"] + STAGE_RADIUS, nd["y"] + nd["h"] - STAGE_RADIUS
+                    ys = [lo + (hi - lo) * (i + 1) / (len(groups) + 1) for i in range(len(groups))]
                 at = dict(zip(groups, ys))
                 for _, n, role in ends:
                     self.port[(n, role)] = at[stem(n, tr[n], role)]
@@ -421,7 +446,7 @@ class _Plan:
                 j = loop_k[t["from"]]
                 loop_k[t["from"]] += 1
                 step = self.loop_step[t["from"]]
-                sx = a["box"][2] - 10 - step * (j // 2) - 22
+                sx = a["box"][2] - STAGE_RADIUS - 6 - step * (j // 2) - 22
                 ex = sx + 22
                 if j % 2 == 0:
                     top = a["box"][1]
@@ -662,12 +687,12 @@ def _draw(m: dict[str, Any], ctx: Ctx, plan: _Plan, numbered: list[tuple[int, di
         tip = f"{plain.state_name(s)}: {plain.STATE_KIND_PLAIN.get(s['kind'], s['kind'])}" + (f" · name in the code: {s['id']}" if s["id"] != plain.state_name(s) else "") \
             + (f" · trust {s['trust']}" if s.get("trust") else "") + (f" · requires {s['requires']}" if s.get("requires") else "") + (f" · open problem: {sev}" if sev else "")
         parts.append(f'<g class="node{" sev-" + esc(sev) if sev else ""}" data-state="{esc(s["id"])}"><title>{esc(tip)}</title>'
-                     f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{w:.1f}" height="{h}" rx="6" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{dash}/>')
+                     f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{w:.1f}" height="{h}" rx="{_radius(h)}" fill="{fill}" stroke="{stroke}" stroke-width="{sw}"{dash}/>')
         if outline == "double":
             inner = "#FFFFFF" if not soft else stroke
-            parts.append(f'<rect x="{x0 + 4:.1f}" y="{y0 + 4:.1f}" width="{w - 8:.1f}" height="{h - 8}" rx="3" fill="none" stroke="{inner}" stroke-width="1.5"/>')
+            parts.append(f'<rect x="{x0 + END_INSET:.1f}" y="{y0 + END_INSET:.1f}" width="{w - 2 * END_INSET:.1f}" height="{h - 2 * END_INSET}" rx="{min(END_RADIUS, (h - 2 * END_INSET) / 2):g}" fill="none" stroke="{inner}" stroke-width="1.5"/>')
         if sev:  # a problem: an outer ring as well as the colour, and its word inside the box
-            parts.append(f'<rect class="sev-ring" x="{x0 - RING:.1f}" y="{y0 - RING:.1f}" width="{w + 2 * RING:.1f}" height="{h + 2 * RING}" rx="8" '
+            parts.append(f'<rect class="sev-ring" x="{x0 - RING:.1f}" y="{y0 - RING:.1f}" width="{w + 2 * RING:.1f}" height="{h + 2 * RING}" rx="{_radius(h) + RING:g}" '
                          f'fill="none" stroke="{ctx.sev_colour(sev)}" stroke-width="1.5"/>')
         cy = y0 + h / 2
         top = cy - len(nd["lines"]) * NODE_LH / 2
@@ -1792,8 +1817,8 @@ def full(ctx: Ctx, paths: dict[str, Path]) -> str:
               'A <strong>medium, high or critical</strong> problem fills its stage in the severity colour, with white words. '
               'A <strong>low or info</strong> problem stays quiet: the stage keeps its pale fill, with a grey outline and a grey outer ring. '
               'There are no lines without an arrowhead: every line is a path, apart from the dotted lines to the dark boxes described below.</li>'
-              '<li><strong>In the live drawing</strong> (when scripts run), stages are <strong>filled circles</strong> with their names inside. '
-              'A circle with a <strong>second ring</strong> is an end: no path leaves it. A medium, high or critical problem fills the circle in its colour and adds an outer ring; '
+              '<li><strong>In the live drawing</strong> (when scripts run), stages are <strong>filled rounded boxes</strong> with their names inside. '
+              'A box with a <strong>second outline</strong> is an end: no path leaves it. A medium, high or critical problem fills the box in its colour and adds an outer ring; '
               'a low or info one leaves it pale, with a grey outline and outer ring. '
               'Each path is its own line with <strong>its words written along it</strong>; “Numbers only” shows just the numbers. '
               '<strong>Dark boxes</strong> are parts whose inside is not drawn there, named above the box: an <em>outside system</em>, '
@@ -1949,6 +1974,7 @@ svg.sm .hl-done path{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .h
 svg.sm .hl-problem path{stroke:PROBLEMCOL!important;stroke-width:3.8!important}
 svg.sm path.hit{stroke:transparent!important}svg.sm .edge-row.hl-done>rect,svg.sm .edge-row.hl-now>rect{fill:HLCOL!important}svg.sm .edge-row.hl-problem>rect{fill:PROBLEMCOL!important}svg.sm .edge.hl-done circle,svg.sm .edge.hl-now circle{stroke:HLCOL!important;stroke-width:2.6!important}svg.sm .edge.hl-problem circle{stroke:PROBLEMCOL!important;stroke-width:3!important}
 svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
+svg.sm .node.hl-done rect.hl-ring,svg.sm .node.hl-now rect.hl-ring{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem rect.hl-ring{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .node.hl-done rect.body,svg.sm .node.hl-now rect.body{stroke:HLCOL!important;stroke-width:3.5!important}svg.sm .node.hl-problem rect.body{stroke:PROBLEMCOL!important;stroke-width:3.5!important}
 svg.sm .node.hl-done circle.hl-ring,svg.sm .node.hl-now circle.hl-ring{stroke:HLCOL!important;stroke-width:3!important}svg.sm .node.hl-problem circle.hl-ring{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .node.hl-done circle.body,svg.sm .node.hl-now circle.body{stroke:HLCOL!important;stroke-width:3.5!important}svg.sm .node.hl-problem circle.body{stroke:PROBLEMCOL!important;stroke-width:3.5!important}svg.sm .edge-row.hl-done text.w,svg.sm .edge-row.hl-now text.w{fill:HLCOL!important;font-weight:600}svg.sm .edge-row.hl-problem text.w{fill:PROBLEMCOL!important;font-weight:600}
 li.hl-done,li.hl-now,li.hl-problem,tr.hl-done,tr.hl-now,tr.hl-problem{border-left:4px solid var(--focus);background:var(--rule)}
 a.hl-ev{outline:3px solid var(--focus);outline-offset:2px;background:var(--rule)}

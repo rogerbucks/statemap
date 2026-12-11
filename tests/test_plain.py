@@ -464,7 +464,9 @@ class Geometry(unittest.TestCase):
         self.assertEqual(" ".join(t for t in texts if t in name), name, "the stage's whole name is in its box, over several lines")
         for label in [t["label"] for t in m["transitions"]]:
             self.assertIn(label, " ".join(texts), "every path's words are there in full")
-        self.assertTrue(all(len(t) <= 24 for t in texts if t in name), "the name wraps at a sensible width")
+        named = [t for t in texts if t in name]
+        self.assertTrue(all(geom.text_w(t, render.NODE_FS) <= render.STAGE_WRAP[1] for t in named), "the name wraps at a sensible width")
+        self.assertLessEqual(len(named), render.STAGE_LINES, "the name is on at most three lines")
 
     def test_no_code_path_cuts_a_label_short(self):
         src = (ROOT / "skill/statemap/scripts/smlib/render.py").read_text()
