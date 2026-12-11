@@ -1,18 +1,18 @@
 /* statemap state machine viewer.
-   A layered drawing made for state machines. Stages are filled circles with their names inside; each path is its
+   A layered drawing made for state machines. Stages are filled rounded boxes with their names inside; each path is its
    own line with its words beside it, always reading level: left to right in a gap the line leaves for them, top to
    bottom just beside the upright line, its number next to the line and its words running away from it; dark boxes stand for parts whose
    inside is not drawn here (an outside system, a sub-process drawn elsewhere, code the review did not read). A path
    that can happen from any stage starts at a small dashed ring beside the stage it leads to; where a path can fail,
    a quiet dashed line goes to the stage a failure leads to.
-   Nothing is drawn over a circle, a box or another path's words. Controls for small and large machines, each an icon
+   Nothing is drawn over a stage, a box or another path's words. Controls for small and large machines, each an icon
    with its name (words beside it on request): fit, zoom, pan, 1:1, direction, words or numbers only, find a stage,
    focus on a stage, show the flow step by step, full screen, copy as a picture, and a map docked in a corner, as tall
    as the map itself.
    On a phone the controls fold into one button. Choices (labels shown, the map's size) stay in this browser only.
    No outside code; the page reads without it (each drawing keeps a plain fallback underneath).
    Colour means something or it is grey: problems red to amber, the path being followed blue, everything else neutral.
-   Stages are pale circles with a dark blue-grey outline and dark names: the outline turns blue, and thicker, on the stage
+   Stages are pale rounded boxes with a dark blue-grey outline and dark names: the outline turns blue, and thicker, on the stage
    being followed or focused, so it stands out from every other stage. */
 (function () {
   'use strict';
@@ -25,11 +25,19 @@
   };
   var SEV_RANK = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
   // Path words: at most about 200px wide, on at most three lines, with a small pad either side of the gap. Top to bottom
-  // they sit beside their upright line, LGAP clear of it, and wrap narrower (LABEL_MAX_TB) to suit a narrow screen.
+  // they sit beside their upright line, LGAP clear of it, and wrap narrower (LABEL_MAX_TB) than left to right.
   // Words always read level: they are never turned.
-  var LABEL_MAX = 200, LABEL_MAX_TB = 112, LINES_TB = 6, LPAD = 6, LFS = 12, LLH = 15, BADGE = 18, LGAP = 3;
-  // Stage circles: up to three centred lines, at least 8px clear inside the edge, never under 56px across.
-  var FS = 12.5, LINE_H = 16, CIRCLE_MIN = 56, CLEAR = 8, RING_GAP = 4, PORT = 11;
+  var LABEL_MAX = 200, LABEL_MAX_TB = 160, LINES_TB = 4, LPAD = 6, LFS = 12, LLH = 15, BADGE = 18, LGAP = 3;
+  // Stages are rounded boxes: up to three centred lines, wrapped between STAGE_WRAP_MIN and STAGE_WRAP_MAX px of text,
+  // PAD_X either side and PAD_Y above and below, never under STAGE_MIN_W x STAGE_MIN_H. A finishing stage has a second
+  // outline END_INSET inside the first (corner radius END_RADIUS); a problem has one RING_GAP outside it.
+  // A DEVIATION from the sizes above, shared with nobody: where a stage's lines cannot meet level (a step of a few px
+  // that reads as a mistake), layout() makes that stage up to JOG_GROW_MAX px taller (wider across the flow), in steps
+  // of 8, and may move a stage that has a single line so its port lines up. The no-script fallback drawing does not do
+  // this, so its boxes can be shorter than the live ones by up to that much; the names still fit either way.
+  var FS = 12.5, LINE_H = 16, RING_GAP = 4, PORT = 11;
+  var STAGE_RADIUS = 14, PAD_X = 14, PAD_Y = 10, STAGE_MIN_W = 104, STAGE_MIN_H = 40, STAGE_WRAP_MIN = 96, STAGE_WRAP_MAX = 200;
+  var END_INSET = 4, END_RADIUS = 10, JOG_GROW_MAX = 48;
   // Dark boxes: the kind word above the box, the name, then a short purpose.
   var TAB = 16, KFS = 10.5, NAME_MAX = 200, PURPOSE_MAX = 230, BPAD_X = 12, BPAD_Y = 9;
   var KIND_WORD = { outside: 'outside system', sub: 'sub-process', unread: 'not read' };
@@ -75,25 +83,45 @@
   function listN(ns) { return ns.length === 1 ? String(ns[0]) : ns.slice(0, -1).join(', ') + ' and ' + ns[ns.length - 1]; }
 
   /* ---------- shapes ---------- */
-  // The smallest circle that holds the name on at most three lines, with CLEAR px inside its edge.
-  function fitR(lines) {
-    var tw = widest(lines, FS, 600), th = lines.length * LINE_H;
-    return Math.max(CIRCLE_MIN / 2, Math.sqrt(tw * tw + th * th) / 2 + CLEAR);
+  // Where the outline of a rounded box (or a circle: radius equal to both half-sizes) stands: `a` is its half-size on the
+  // axis asked about, `b` its half-size on the other axis, `r` its corner radius, `d` the offset along the other axis.
+  function outline(a, b, r, d) {
+    d = Math.abs(d);
+    if (d >= b) { return a - r; }
+    var flat = b - r;
+    if (d <= flat) { return a; }
+    var k = d - flat;
+    return a - r + Math.sqrt(Math.max(0, r * r - k * k));
   }
-  function circleFit(name) {
-    var best = null, w, lines;
-    var word = widest(String(name).split(/\s+/), FS, 600);  // never narrower than its longest word: words break only if they must
-    for (w = Math.max(36, Math.ceil(word)); w <= Math.max(360, word); w += 6) {
-      lines = wrap(name, w, FS, 600);
-      if (lines.length > 3) { continue; }
-      var r = fitR(lines), score = r + 5 * lines.length;  // a little bigger is better than one more line to read
-      if (!best || score < best.score - 0.25) { best = { lines: lines, r: r, score: score }; }
+  // The box that holds a stage's name: the name on as few lines as it can, at most three, wrapped between
+  // STAGE_WRAP_MIN and STAGE_WRAP_MAX px of text, then the smallest area. Words are never broken unless one alone is
+  // wider than the widest line; never cut.
+  function stageFit(name) {
+    var best = null, w, seen = dict();  // keyed by the names' own words: dict() has no inherited keys ("constructor")
+    var word = widest(String(name).split(/\s+/), FS, 600);
+    function size(ls) {
+      var tw = Math.ceil(widest(ls, FS, 600));
+      return { lines: ls, bw: Math.max(STAGE_MIN_W, tw + 2 * PAD_X), bh: Math.max(STAGE_MIN_H, ls.length * LINE_H + 2 * PAD_Y) };
     }
-    for (w = 420; !best; w += 60) {  // one very long word: widen until it fits on three lines
-      lines = wrap(name, w, FS, 600);
-      if (lines.length <= 3) { best = { lines: lines, r: fitR(lines) }; }
+    function consider(ls) {
+      var key = ls.join('\n');
+      if (ls.length > 3 || seen[key]) { return; }
+      seen[key] = true;
+      var c = size(ls);
+      c.area = c.bw * c.bh;
+      if (!best || c.lines.length < best.lines.length || (c.lines.length === best.lines.length && c.area < best.area - 0.5)) { best = c; }
     }
+    for (w = STAGE_WRAP_MIN; w <= STAGE_WRAP_MAX; w += 2) { consider(wrap(name, Math.max(w, Math.min(Math.ceil(word), STAGE_WRAP_MAX)), FS, 600)); }
+    for (w = STAGE_WRAP_MAX + 40; !best; w += 40) { consider(wrap(name, w, FS, 600)); }  // far too long: widen until three lines hold it
     return best;
+  }
+  // A stage's sizes from its body (bw x bh): the outer outline stands `pad` outside it where a problem ring is drawn.
+  function stageSize(it) {
+    it.rad = Math.min(STAGE_RADIUS, it.bh / 2);
+    it.pad = it.sev ? RING_GAP + 1.5 : 0;
+    it.hw = it.bw / 2 + it.pad; it.hh = it.bh / 2 + it.pad; it.orad = it.rad + it.pad;
+    it.w = 2 * it.hw; it.h = 2 * it.hh;
+    return it;
   }
   function badgeW(n) { var k = String(n).length; return k > 1 ? 10 + 7 * k : BADGE; }
   // A label block is lu wide and lv tall, always level on screen (it is never turned).
@@ -190,7 +218,7 @@
   }
   function segBox(p, q) { return { x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(p[0] - q[0]), h: Math.abs(p[1] - q[1]) }; }
   function notePlace(L, n, w, h) {
-    var own = [], others = [], blocks = [], discs = [];
+    var own = [], others = [], blocks = [], shapes = [];
     function addLine(pts, mine) {
       for (var i = 0; pts && i + 1 < pts.length; i++) { (mine ? own : others).push([pts[i], pts[i + 1]]); }
     }
@@ -202,7 +230,8 @@
     });
     L.boxes.forEach(function (b) {
       var it = b.it;
-      if (it.kind === 'state' || it.kind === 'startdot' || it.kind === 'any') { discs.push({ cx: b.cx, cy: b.cy, r: it.R }); }
+      if (it.kind === 'state') { shapes.push({ cx: b.cx, cy: b.cy, hw: it.hw, hh: it.hh, r: it.orad }); }  // a rounded box
+      if (it.kind === 'startdot' || it.kind === 'any') { shapes.push({ cx: b.cx, cy: b.cy, hw: it.R, hh: it.R, r: it.R }); }  // a circle
       if (it.kind === 'any' && it.capAt) { blocks.push({ x: it.capAt.x - it.capW / 2, y: it.capAt.y - it.capH / 2, w: it.capW, h: it.capH }); }
       if (it.kind === 'bbox') {
         var x = b.cx - it.rw / 2, y = b.cy - it.rh / 2;
@@ -221,9 +250,9 @@
       if (near > NOTE_REACH) { return false; }
       for (i = 0; i < others.length; i++) { if (rectGap(segBox(others[i][0], others[i][1]), r) < NOTE_CLEAR) { return false; } }
       for (i = 0; i < blocks.length; i++) { if (rectGap(blocks[i], r) < NOTE_CLEAR) { return false; } }
-      for (i = 0; i < discs.length; i++) {
-        var c = discs[i], dx = Math.max(r.x - c.cx, 0, c.cx - r.x - r.w), dy = Math.max(r.y - c.cy, 0, c.cy - r.y - r.h);
-        if (Math.sqrt(dx * dx + dy * dy) - c.r < NOTE_CLEAR) { return false; }
+      for (i = 0; i < shapes.length; i++) {  // a rounded box is its inner rectangle grown by the corner radius
+        var c = shapes[i], inner = { x: c.cx - (c.hw - c.r), y: c.cy - (c.hh - c.r), w: 2 * (c.hw - c.r), h: 2 * (c.hh - c.r) };
+        if (rectGap(inner, r) - c.r < NOTE_CLEAR) { return false; }
       }
       return true;
     }
@@ -279,6 +308,16 @@
       var right = layoutOnce(g, Object.assign({}, opts, { allRight: true }), split, carry);
       if (right.jogs < best.jogs && right.crossings <= best.crossings) { best = right; }
     }
+    // A box is shorter than a circle was, so where its lines cannot meet level (a step of a few px that reads as a mistake),
+    // the stages at the ends of those lines grow a little taller, as far as that helps.
+    var extra = dict();
+    for (var round = 0; best.jogs && best.jogIds.length && round < JOG_GROW_MAX / 8; round++) {
+      var more = Object.assign(dict(), extra);
+      best.jogIds.forEach(function (id) { more[id] = (more[id] || 0) + 8; });
+      var again = layoutOnce(g, Object.assign({}, best.opts, { extra: more }), best.split, best.carry);
+      if (again.jogs >= best.jogs || again.crossings > best.crossings) { break; }
+      best = again; extra = more;
+    }
     return best;
   }
   function layoutOnce(g, opts, split, carry) {
@@ -287,10 +326,10 @@
     var items = dict(), order = [];
     function add(it) { items[it.id] = it; order.push(it); return it; }
     g.states.forEach(function (s) {
-      var fit = circleFit(s.name || ''), nRings = (s.end ? 1 : 0) + (s.sev ? 1 : 0);
-      var R = fit.r + RING_GAP * nRings + (nRings ? 1.5 : 0);
-      add({ id: s.id, kind: 'state', sk: s.kind || 'normal', end: !!s.end, sev: s.sev, name: s.name, lines: fit.lines,
-            r: fit.r, R: R, w: 2 * R, h: 2 * R, rings: [] });
+      var fit = stageFit(s.name || '');
+      var st = add(stageSize({ id: s.id, kind: 'state', sk: s.kind || 'normal', end: !!s.end, sev: s.sev, name: s.name, lines: fit.lines,
+                               bw: fit.bw, bh: fit.bh, rings: [] }));
+      if (opts.extra && opts.extra[s.id]) { growAcross(st, opts.extra[s.id]); }  // taller, where its lines could not meet level
     });
     if (!order.length) { return { boxes: [], edges: [], w: 32, h: 32, crossings: 0, dir: LR ? 'LR' : 'TB', dotted: 0, copies: 0 }; }
     var startIds = [];
@@ -518,7 +557,7 @@
     var minL = Math.min.apply(null, order.map(function (it) { return layer[it.id]; }));
     order.forEach(function (it) { layer[it.id] -= minL; });
 
-    // 3. Ranks: stages on even ranks, words on the odd rank after their path leaves, so words never meet a circle.
+    // 3. Ranks: stages on even ranks, words on the odd rank after their path leaves, so words never meet a stage.
     var ranks = [];
     function put(it, r) { it.rank = r; (ranks[r] = ranks[r] || []).push(it); }
     order.forEach(function (it) { put(it, 2 * layer[it.id]); });
@@ -644,9 +683,20 @@
     });
     setPos();
     // Where lines may meet a shape, across the flow, measured from its drawn centre.
+    // A stage or marker has half-sizes along and across the flow; a stage is a rounded box, a marker a small circle.
+    function halfAlong(itm) { return itm.kind === 'state' ? (LR ? itm.hw : itm.hh) : itm.R; }
+    function halfAcross(itm) { return itm.kind === 'state' ? (LR ? itm.hh : itm.hw) : itm.R; }
+    function cornerR(itm) { return itm.kind === 'state' ? itm.orad : itm.R; }
+    // How far across the flow the outline stands from the centre, at `x` along it.
+    function acrossAt(itm, x) { return outline(halfAcross(itm), halfAlong(itm), cornerR(itm), x); }
+    // A stage's ports go along its straight side and a little into its corners; a marker's within 0.7 of its radius.
+    function portReach(itm) { return itm.kind === 'state' ? Math.max(3, halfAcross(itm) - 0.1 * cornerR(itm)) : 0.7 * itm.R; }
+    function growAcross(itm, d) { if (LR) { itm.bh += d; } else { itm.bw += d; } stageSize(itm); }
+    function growAlong(itm, d) { if (LR) { itm.bw += d; } else { itm.bh += d; } stageSize(itm); }
     function portRange(itm, side) {
       if (itm.kind === 'state' || itm.kind === 'any') {
-        var near = (itm.rings.length ? 0.35 : 0.7) * itm.R, far = (itm.ringH2 ? 0.35 : 0.7) * itm.R;
+        var reach = portReach(itm);
+        var near = (itm.rings.length ? 0.5 : 1) * reach, far = (itm.ringH2 ? 0.5 : 1) * reach;
         return SIDE < 0 ? [-near, far] : [-far, near];  // the side the arcs are on keeps clear of other lines
       }
       if (itm.kind === 'bbox') {
@@ -657,27 +707,27 @@
     }
     // How far along the flow from its centre a line at `dv` across meets the shape's edge.
     function edgeU(itm, dv) {
-      if (itm.kind === 'state' || itm.kind === 'any') { return Math.sqrt(Math.max(0, itm.R * itm.R - dv * dv)); }
+      if (itm.kind === 'state' || itm.kind === 'any') { return outline(halfAlong(itm), halfAcross(itm), cornerR(itm), dv); }
       if (itm.kind === 'bbox') { return LR ? itm.rw / 2 : itm.rh / 2; }
       return 0;
     }
-    // Paths back into the same stage: small arcs on the circle.
-    // Left to right, at most two, side by side on top of the circle: the first arc's words sit beside its top on the far
+    // Paths back into the same stage: small arcs on the box's edge.
+    // Left to right, at most two, side by side on top of the box: the first arc's words sit beside its top on the far
     // side, the second's on the near side, so the words of one never sit inside the other, and each block stands on the
     // level of its own arc's top, its numbers at the end nearest its arc and the words running away from it.
-    // Top to bottom, every path has an arc of its own, standing out to the right of the circle (and the left too, when the
+    // Top to bottom, every path has an arc of its own, standing out to the right of the box (and the left too, when the
     // right is full), one under another, and its words sit level just past the arc's tip, the number level with the arc.
-    // The arcs keep to the middle of the circle's side, clear of the lines that meet it at the top and bottom.
+    // The arcs keep to the middle of the box's side, clear of the lines that meet it at the top and bottom.
     var RA = 7, RISE = 14, RISE_MAX = 19, WGAP = 2;  // WGAP: the block's padding (LPAD) is the rest of the room between an arc and its words
-    // Top to bottom: arcs within 0.85 of the radius from the middle, their blocks 4px apart, and a circle grows by at most
-    // RING_GROW to make room for them; past that, they share two arcs as left to right.
-    var RING_SPAN = 0.85, RING_SEP = 4, RING_GROW = 24;
+    // Top to bottom: arcs stay RING_EDGE px inside the box's half-height from the middle, their blocks 4px apart, and a box
+    // grows by at most RING_GROW to make room for them; past that, they share two arcs as left to right.
+    var RING_EDGE = 4, RING_SEP = 4, RING_GROW = 24;
     function ringGeom(itm) {
       itm.ringH = 0; itm.ringLo = 0; itm.ringHi = 0;
       var n = itm.rings.length;
       if (!n) { return; }
       if (!LR) { ringGeomTB(itm); return; }
-      var R = itm.R, T = R + RISE;
+      var R = halfAcross(itm), T = R + RISE;
       itm.rings.forEach(function (rg, k) {
         var dir = k ? -1 : 1, x = n > 1 ? dir * (RA + 4) : 0, lv = rg.lab.lv, lu = rg.lab.lu;
         var near = x + dir * (RA + WGAP);  // the words' edge nearest the arc
@@ -691,7 +741,7 @@
     }
     function ringGeomTB(itm) {
       // On the right, the side arcs go, while they fit along it; past that, shared between both sides (never the left
-      // where a dark box hangs beside the stage), so the circle grows as little as it can.
+      // where a dark box hangs beside the stage), so the box grows as little as it can.
       function stack(list) {
         var total = list.reduce(function (t, rg) { return t + rg.lab.lv; }, 0) + RING_SEP * Math.max(0, list.length - 1);
         var top = -total / 2, far = 0;
@@ -699,39 +749,40 @@
         return { total: total, far: far };
       }
       var right = itm.rings.slice(), left = [], one = stack(right);
-      if (one.far > RING_SPAN * itm.R && itm.rings.length > 1 && !hungOn[itm.id]) {
+      if (one.far > halfAlong(itm) - RING_EDGE && itm.rings.length > 1 && !hungOn[itm.id]) {
         var hr = 0, hl = 0; right = [];
         itm.rings.forEach(function (rg) {
           if (hr <= hl) { right.push(rg); hr += rg.lab.lv + RING_SEP; } else { left.push(rg); hl += rg.lab.lv + RING_SEP; }
         });
       }
-      var a = stack(right), b = stack(left), R = Math.max(itm.R, Math.max(a.far, b.far) / RING_SPAN);
-      // Where each arc's tip stands: RISE clear of the circle at its outer corner, so an arc off the middle is no taller
-      // than one on it. A block reaching nearer the middle than its arc would meet the circle there, so the tip stands
-      // out further (rising at most RISE_MAX) and the block with it; if even that is not enough, the circle grows.
-      function tips(R) {
+      var a = stack(right), b = stack(left), H0 = halfAlong(itm), H = Math.max(H0, Math.max(a.far, b.far) + RING_EDGE), av = halfAcross(itm), cr = cornerR(itm);
+      function edgeAt(x, Hh) { return outline(av, Hh, cr, x); }  // where the outline stands across the flow, `x` along it
+      // Where each arc's tip stands: RISE clear of the box's outline at the arc's outer foot, so an arc off the middle is no
+      // taller than one on it. A block reaching nearer the middle than its arc would meet the outline there, so the tip
+      // stands out further (rising at most RISE_MAX) and the block with it; if even that is not enough, the box grows.
+      function tips(Hh) {
         var all = [];
         [[right, 1], [left, -1]].forEach(function (sd) {
           sd[0].forEach(function (rg) {
-            var x = rg.along, out2 = (Math.abs(x) + RA) * (Math.abs(x) + RA), inner = Math.max(0, Math.abs(x) - rg.lab.lv / 2);
-            var edge = Math.sqrt(Math.max(0, R * R - inner * inner)) + 3;
-            var T = Math.max(Math.sqrt((R + RISE) * (R + RISE) - out2), edge - LGAP);
-            all.push({ rg: rg, side: sd[1], T: T, ok: T <= Math.sqrt((R + RISE_MAX) * (R + RISE_MAX) - out2) });
+            var x = rg.along, foot = edgeAt(Math.abs(x) + RA, Hh), inner = Math.max(0, Math.abs(x) - rg.lab.lv / 2);
+            var edge = edgeAt(inner, Hh) + 3;
+            var T = Math.max(foot + RISE, edge - LGAP);
+            all.push({ rg: rg, side: sd[1], T: T, ok: T <= foot + RISE_MAX });
           });
         });
         return all;
       }
-      var placed = tips(R);
-      for (var tries = 0; tries < 200 && placed.some(function (p) { return !p.ok; }); tries++) { R += 2; placed = tips(R); }
+      var placed = tips(H);
+      for (var tries = 0; tries < 200 && placed.some(function (p) { return !p.ok; }); tries++) { H += 2; placed = tips(H); }
       itm.ringH2 = 0;
-      if (R - itm.R > RING_GROW && itm.rings.length > 2) { ringSharedTB(itm); return; }
-      var grow = R - itm.R;
-      if (grow > 0) { itm.r += grow; itm.R += grow; itm.w = itm.h = 2 * itm.R; }
+      if (H - H0 > RING_GROW && itm.rings.length > 2) { ringSharedTB(itm); return; }
+      var grow = H - H0;
+      if (grow > 0) { growAlong(itm, 2 * grow); }
       placed.forEach(function (p) {
         var rg = p.rg, x = rg.along, lv = rg.lab.lv, lu = rg.lab.lu;
         rg.geo = { x: x, T: p.T, lv: lv, lu: lu, cu: x, cl: p.T + LGAP + lu / 2, side: p.side };
         rg.lab.mirror = p.side < 0; rg.lab.near = null;  // on the left the number is at the block's right, next to its arc
-        var reach = p.T + LGAP + lu + 2 - R;
+        var reach = p.T + LGAP + lu + 2 - av;
         if (p.side > 0) { itm.ringH = Math.max(itm.ringH, reach); } else { itm.ringH2 = Math.max(itm.ringH2, reach); }
       });
       itm.ringLo = itm.ringHi = Math.max(a.total / 2, b.total / 2, RA + 2);
@@ -745,7 +796,7 @@
         part.forEach(function (x) { all = all.concat(x.e.list); });
         return { e: merged(all), lab: sized(stackLabels(part.map(function (x) { return x.lab; }))) };
       });
-      var R = itm.R, T = R + RISE;
+      var R = halfAcross(itm), T = R + RISE;
       itm.rings.forEach(function (rg, k) {
         var dir = k ? -1 : 1, x = dir * (RA + 4), lv = rg.lab.lv, lu = rg.lab.lu, mid = dir * (2 + lv / 2);
         rg.geo = { x: x, T: T, lv: lv, lu: lu, cu: mid, cl: T + LGAP + lu / 2 };
@@ -768,12 +819,16 @@
       var nOut = 0, nIn = startIds.indexOf(itm.id) >= 0 ? 1 : 0;
       chains.forEach(function (ch) { if (ch[0] === itm) { nOut++; } if (ch[ch.length - 1] === itm) { nIn++; } });
       var n = Math.max(nOut, nIn);
-      if (itm.kind === 'state' || itm.kind === 'any') {
+      if (itm.kind === 'state') {  // grows across the flow until every line has a port of its own on its straight side
+        var span = function () { return (itm.rings.length ? 1.5 : 2) * portReach(itm); };
+        for (var gi = 0; n > 1 && span() < PORT * (n - 1) + 16 && gi < 400; gi++) { growAcross(itm, 2); }
+        ringGeom(itm);
+      } else if (itm.kind === 'any') {
         var reach = itm.rings.length ? 1.05 : 1.4, need = PORT * (n - 1) + 16, grow = 0;
         if (n > 1 && reach * itm.R < need) { grow = need / reach - itm.R; }
-        if (grow > 0) { itm.r += grow; itm.R += grow; }
+        if (grow > 0) { itm.R += grow; }
         itm.w = itm.h = 2 * itm.R;
-        if (itm.kind === 'any') { anyGeom(itm); } else { ringGeom(itm); }
+        anyGeom(itm);
       } else if (LR) {
         itm.rh = Math.max(itm.rh, PORT * (n - 1) + 16); itm.h = itm.rh + 2 * TAB;
       } else {
@@ -1012,6 +1067,12 @@
       else { edge.va = target; s.vb = target; if (Math.abs(edge.vb - target) <= 0.5) { edge.va = edge.vb; } }
       return true;
     }
+    function nudge(x, s, key, want) {  // move a stage that has only this line so its port is at `want`, if its neighbours give room
+      var n = (x.inPorts || []).length + (x.outPorts || []).length, dv = want - s[key];
+      if (n !== 1 || x.kind !== 'state' || x.hangOn || hungOn[x.id] || Math.abs(dv) > 2 * JOG || !pointFree(x, x.v + dv)) { return false; }
+      x.v += dv; s[key] = want;
+      return true;
+    }
     function unjog(ch, ci) {
       for (var i = 0; i + 1 < ch.length; i++) {
         var s = segOf[ci + ':' + i], d = s.vb - s.va;
@@ -1023,8 +1084,11 @@
                  moveRun(ch, ci, i, true, s.vb + dir * wide) || moveRun(ch, ci, i, false, s.va - dir * wide);
         }
         if (done) { continue; }
-        // or a port at either end steps out to make the turn a clear one
+        // or a stage with only this one line moves along the rank to meet it level (a box is shorter than a circle was,
+        // so its ports reach less far across the flow); or a port at either end steps out to make the turn a clear one
         var b = ch[i + 1], a = ch[i];
+        if (real(b) && i + 2 === ch.length && nudge(b, s, 'vb', s.va)) { continue; }
+        if (real(a) && i === 0 && nudge(a, s, 'va', s.vb)) { continue; }
         if (real(b) && i + 2 === ch.length && portPush(b, b.inPorts, s, 'vb', s.va + dir * JOG, -1)) { continue; }
         if (real(a) && i === 0) { portPush(a, a.outPorts, s, 'va', s.vb - dir * JOG, 1); }
       }
@@ -1152,12 +1216,12 @@
       var lbl = ch.filter(function (x) { return x.kind === 'label'; })[0];
       if (lbl) { var c = P(lbl.u, beside(lbl) ? lbl.v + (lbl.left ? -1 : 1) * (LGAP + lbl.w / 2) : lbl.v); owner.labelAt = { x: c[0], y: c[1] }; }
     });
-    // A hung box's line: straight across the flow from the circle to the box. Top to bottom it is level and its words
+    // A hung box's line: straight across the flow from the stage to the box. Top to bottom it is level and its words
     // sit in a gap along it; left to right it is upright and its words sit level just beside it.
     edges.forEach(function (ed) {
       if (!ed.hung) { return; }
       var s = items[ed.f], b = items[ed.t], d = SIDE < 0 ? 1 : -1;
-      var v1 = boxV(s) + d * s.R, v2 = boxV(b) - d * (LR ? b.rh / 2 : b.rw / 2);
+      var v1 = boxV(s) + d * halfAcross(s), v2 = boxV(b) - d * (LR ? b.rh / 2 : b.rw / 2);
       ed.pts = [P(s.u, v1), P(s.u, v2)]; ed.gap = null;
       if (ed.lab) {
         var vm = (v1 + v2) / 2, hl = ed.lab.lu / 2, cm = P(LR ? s.u + LGAP + ed.lab.lu / 2 : s.u, vm);
@@ -1166,8 +1230,8 @@
       }
     });
     var boxes = order.map(function (itm) {
-      var c = P(itm.u, boxV(itm)), cu = itm.u, cv = boxV(itm), R = itm.R;
-      function fl(x) { return Math.sqrt(Math.max(0, R * R - x * x)); }
+      var c = P(itm.u, boxV(itm)), cu = itm.u, cv = boxV(itm);
+      function fl(x) { return acrossAt(itm, x); }
       (itm.rings || []).forEach(function (rg) {  // the arc of a path back into this stage, and where its words sit
         var q = rg.geo;
         function Q(du, level) { return P(cu + du, cv + SIDE * (q.side || 1) * level); }
@@ -1195,8 +1259,14 @@
       for (var i = 0; i + 1 < ed.pts.length; i++) { dotted += Math.abs(ed.pts[i][0] - ed.pts[i + 1][0]) + Math.abs(ed.pts[i][1] - ed.pts[i + 1][1]); }
     });
     order.forEach(function (itm) { if (itm.kind === 'bbox') { nBox++; kinds[itm.idx] = true; } });
+    var jogIds = [];  // the stages at the ends of lines that step across the flow by too little to read as a turn
+    edges.forEach(function (ed) {
+      if (!ed.pts || !jogCount([ed.pts])) { return; }
+      [ed.f, ed.t].forEach(function (id) { if (items[id] && items[id].kind === 'state' && jogIds.indexOf(id) < 0) { jogIds.push(id); } });
+    });
     return { boxes: boxes, edges: edges, w: Math.ceil(W), h: Math.ceil(H), crossings: crossCount(drawn), dir: LR ? 'LR' : 'TB',
-             dotted: Math.round(dotted), copies: nBox - Object.keys(kinds).length, jogs: jogCount(drawn) };
+             dotted: Math.round(dotted), copies: nBox - Object.keys(kinds).length, jogs: jogCount(drawn),
+             jogIds: jogIds, opts: opts, split: split, carry: carry };
   }
   function jogCount(drawn) {  // steps across a line too short to read as a turn
     var n = 0;
@@ -1459,16 +1529,18 @@
       var extra = (it.end ? ', an end: no way out' : '') + (it.sev ? ', open problem: ' + it.sev : '');
       var grp = el('g', { 'class': 'node', 'data-state': it.id, 'data-name': it.name, tabindex: 0, role: 'button', 'aria-label': it.name + extra }, boxLayer);
       el('title', {}, grp).textContent = it.name + (it.end ? ' (an end: no way out)' : '') + (it.sev ? ' (open problem: ' + it.sev + ')' : '');
-      el('circle', { 'class': 'hl-ring', cx: b.cx, cy: b.cy, r: (it.R + 3).toFixed(1), fill: 'none', stroke: 'none' }, grp);
-      el('circle', { 'class': 'body', cx: b.cx, cy: b.cy, r: it.r.toFixed(1), fill: fill, stroke: edge, 'stroke-width': quiet ? 1 : 2 }, grp);
-      var rr = it.r;
-      if (it.end) {  // a stage with no way out: a second ring
-        rr += RING_GAP;
-        el('circle', { 'class': 'end-ring', cx: b.cx, cy: b.cy, r: rr.toFixed(1), fill: 'none', stroke: edge, 'stroke-width': 1.5 }, grp);
+      function box(cls, inset, rx, attrs) {  // a rounded outline `inset` px inside the body (outside when negative)
+        var o = { 'class': cls, x: (b.cx - it.bw / 2 + inset).toFixed(1), y: (b.cy - it.bh / 2 + inset).toFixed(1),
+                  width: (it.bw - 2 * inset).toFixed(1), height: (it.bh - 2 * inset).toFixed(1), rx: rx.toFixed(1) };
+        return el('rect', Object.assign(o, attrs), grp);
       }
-      if (it.sev) {  // a problem: an outer ring as well as the colour, and the word in its name for a screen reader
-        rr += RING_GAP;
-        el('circle', { 'class': 'sev-ring', cx: b.cx, cy: b.cy, r: rr.toFixed(1), fill: 'none', stroke: C.sev[it.sev], 'stroke-width': 1.75 }, grp);
+      box('hl-ring', -(it.pad + 3), it.orad + 3, { fill: 'none', stroke: 'none' });
+      box('body', 0, it.rad, { fill: fill, stroke: edge, 'stroke-width': quiet ? 1 : 2 });
+      if (it.end) {  // a stage with no way out: a second outline just inside the first
+        box('end-ring', END_INSET, END_RADIUS, { fill: 'none', stroke: edge, 'stroke-width': 1.5, style: '--smv-edge:' + edge });
+      }
+      if (it.sev) {  // a problem: an outer outline as well as the colour, and the word in its name for a screen reader
+        box('sev-ring', -RING_GAP, it.rad + RING_GAP, { fill: 'none', stroke: C.sev[it.sev], 'stroke-width': 1.75, style: '--smv-sev:' + C.sev[it.sev] });
       }
       var ty = b.cy - it.lines.length * LINE_H / 2 + 12;
       it.lines.forEach(function (l, i) {
@@ -2232,8 +2304,8 @@
       return notePlace(lay, +step.n, Math.ceil(measure(text, NOTE_FS, 600)) + 2 * NOTE_PAD, NOTE_H);
     };
     this.stageAt = function (id) {
-      var nd = id && svg ? nodeFor(id) : null, c = nd && nd.querySelector('circle.body');
-      return c ? { x: +c.getAttribute('cx'), y: +c.getAttribute('cy') } : null;
+      var nd = id && svg ? nodeFor(id) : null, c = nd && nd.querySelector('rect.body');
+      return c ? { x: +c.getAttribute('x') + c.getAttribute('width') / 2, y: +c.getAttribute('y') + c.getAttribute('height') / 2 } : null;
     };
     this.stageName = function (id) {
       var nd = id && svg ? nodeFor(id) : null;
@@ -2389,9 +2461,9 @@
     }
     find.addEventListener('input', runFind);
     function centreOn(node) {
-      var r = node.querySelector('circle.body'), p = portSize();
+      var r = node.querySelector('rect.body'), p = portSize();
       if (!r || !p.w || !p.h) { return; }
-      var x = +r.getAttribute('cx'), y = +r.getAttribute('cy');
+      var x = +r.getAttribute('x') + r.getAttribute('width') / 2, y = +r.getAttribute('y') + r.getAttribute('height') / 2;
       if (scale < 0.8) { scale = 1; }
       touched = true; glideId++;
       tx = p.w / 2 - x * scale; ty = p.h / 2 - y * scale; apply();
