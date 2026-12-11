@@ -1385,7 +1385,9 @@
     return sideScale >= topScale - 1e-6 ? 'side' : 'top';
   }
   // The scale a layout `l` fits at with the toolbar each way, in a stage `W` wide on a screen `ih` high; `dims` holds the
-  // column's width (bw) and the row's height (th). `full` ({ h, mode }) is the view's height and mode in full screen, where
+  // column's width (bw), the row's height (th) and the height the column needs to hold every control (ch). A view too
+  // short for the whole column never takes it (its scale counts as 0): a column that hid controls in More would cost the
+  // reader more than the row's height it gives back. `full` ({ h, mode }) is the view's height and mode in full screen, where
   // the screen decides the height rather than openHeight.
   function modeScales(l, W, ih, dims, onPhone, full) {
     var top, side;
@@ -1397,10 +1399,10 @@
       side = { w: W - dims.bw, h: openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th) };
     }
     [top, side].forEach(function (p) { p.w = Math.max(1, p.w); p.h = Math.max(1, p.h); });
-    return { top: fitScale(l, top), side: fitScale(l, side) };
+    return { top: fitScale(l, top), side: dims.ch && side.h < dims.ch ? 0 : fitScale(l, side) };
   }
   function toolbarAria(mode) { return mode === 'side' ? 'vertical' : 'horizontal'; }
-  var BAR_BW = 46, BAR_TH = 43;  // a column's width and a row's height, until they can be measured
+  var BAR_BW = 46, BAR_TH = 43, BAR_CH = 490;  // a column's width, a row's height and a whole column's height, until measured
   // Which controls go into More so the rest, and More, fit `room` along the toolbar (px). `sizes` holds each control's
   // length along it (0 for one that is hidden); `spillOrder` is the order they go in. Used for the column, whose height
   // is fixed by the view; the row spills by measuring what overflows.
@@ -1895,7 +1897,7 @@
     }
 
     /* where the toolbar stands: 'top' (a row above the view) or 'side' (a column at the left edge of the stage, beside the view) */
-    var barMode = 'top', dims = { bw: BAR_BW, th: BAR_TH };
+    var barMode = 'top', dims = { bw: BAR_BW, th: BAR_TH, ch: BAR_CH };
     function sideW() { return barMode === 'side' ? dims.bw : 0; }
     function setBarMode(m, quiet) {
       if (m === barMode) { return; }
@@ -1921,10 +1923,12 @@
       var th = bar.offsetHeight;
       setBarMode('side', true); bar.style.width = '';
       var bw = bar.offsetWidth;
+      bar.style.height = '0px'; var ch = bar.scrollHeight; bar.style.height = '';  // every control stacked, More included
       setBarMode(was, true);
       if (was === 'side') { bar.style.width = dims.bw + 'px'; }
       if (th > 0) { dims.th = th; }
       if (bw > 0) { dims.bw = bw; }
+      if (ch > 0) { dims.ch = ch; }
     }
     // The fitted scale of a layout with the toolbar each way. `snap` is the view's height and the mode it stood in
     // before anything was measured (in full screen the view's height is whatever the screen leaves).
@@ -2096,7 +2100,7 @@
     }
     // The largest scale a layout fits at on this screen, with the toolbar where it would stand best (a phone has one way).
     function bestScale(l) {
-      var sc = modeScales(l);
+      var sc = modeScalesNow(l);
       return phone() ? sc.top : Math.max(sc.top, sc.side);
     }
     function pickDir(lr, tb) { return openingDir(bestScale(lr), bestScale(tb), phone()); }
@@ -2636,6 +2640,7 @@
         reflow(); if (dims.bw !== was) { apply(); }  // the view is narrower or wider now: the drawing takes the new size
       }
       reflow(); placeBar();
+      if (!menu.hidden) { placeMenu(); }  // the column may be wider now: the open menu moves to stay beside it
     };
     var labelsSeen = null;
 
@@ -3200,7 +3205,7 @@
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
                  notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
                  layout: layout, draw: draw, rowGeom: rowGeom, panInto: panInto, panWith: panWith, KEEP: KEEP,
-                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
+                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, BAR_CH: BAR_CH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }

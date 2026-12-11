@@ -1759,6 +1759,11 @@ out.ms = {};
 });
 out.msFull = [S.modeScales({ w: 233, h: 4000 }, 930, 768, { bw: 46, th: 43 }, false, { h: 600, mode: 'top' }),
               S.modeScales({ w: 233, h: 4000 }, 930, 768, { bw: 46, th: 43 }, false, { h: 600, mode: 'side' })];
+out.colFits = ['small', 'wide', 'tall', 'big'].map(function (k) {
+  var l = { small: { w: 768, h: 194 }, wide: { w: 2571, h: 595 }, tall: { w: 233, h: 4000 }, big: { w: 1249, h: 1858 } }[k];
+  var sc = S.modeScales(l, 1059, 800, { bw: 46, th: 43, ch: S.BAR_CH }, false, null);
+  return { k: k, side: sc.side, mode: S.toolbarMode(sc.top, sc.side, false) };
+});
 out.aria = [S.toolbarAria('side'), S.toolbarAria('top')];
 out.extra = [S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 43) - S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 0),
              S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 43), S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 0),
@@ -1867,6 +1872,26 @@ class ViewRules(unittest.TestCase):
         self.assertNotIn("build(); fit();", self.js, "a rebuilt drawing opens whole at most actual size, like the first time")
         self.assertIn("add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(); }));", self.js,
                       "only the Fit control may enlarge a small drawing a little")
+
+    def test_an_open_menu_moves_with_the_column_when_labels_change_its_width(self):
+        prefs = self.js[self.js.index("this.prefsChanged = function"):self.js.index("var labelsSeen = null;")]
+        self.assertIn("if (!menu.hidden) { placeMenu(); }", prefs)
+
+    def test_a_view_too_short_for_the_whole_column_keeps_the_toolbar_on_top(self):
+        modes = {c["k"]: c["mode"] for c in self.r["colFits"]}
+        self.assertEqual(modes["small"], "top", "a short drawing: the column would hide most controls in More")
+        self.assertEqual(modes["wide"], "top")
+        self.assertEqual(modes["tall"], "side", "a tall drawing: the column holds every control and takes only blank space")
+        self.assertEqual(modes["big"], "side")
+        self.assertIn("bar.style.height = '0px'; var ch = bar.scrollHeight;", self.js, "the whole column's height is measured")
+
+    def test_inside_a_viewer_the_scales_are_worked_out_with_this_screens_sizes(self):
+        # the pure modeScales needs the stage width, the screen and the toolbar's sizes; called with a layout alone it
+        # threw on every drawing's first build, so every call inside a viewer goes through modeScalesNow
+        import re
+        calls = re.findall(r"(?<![\w.])modeScales\(([^)]*)\)", self.js)
+        self.assertEqual([c for c in calls if not c.startswith("l, W, ih, dims") and not c.startswith("l, W, window.innerHeight, dims")], [],
+                         "modeScales is called only with all its arguments")
 
     def test_the_opening_view_shows_the_drawing_whole_and_leaves_room_for_its_controls(self):
         for o in self.r["opens"]:
