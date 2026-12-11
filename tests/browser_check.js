@@ -69,6 +69,48 @@ const TRANSPORT = `(async function () {
   return { articles: arts.length, idle: idle, started: started, afterA: label(A), afterB: label(B), flowBarInB: !!B.querySelector('.smv-flow'), flowBarInA: !!A.querySelector('.smv-flow') };
 })()`;
 
+// Every finding's flow, step by step, in the framed drawing: the note on each step's line is words (a short phrase in clear
+// space) or a numbered marker; a marker opens the step's account with the whole note. Nothing drawn ever carries an ellipsis.
+const NOTES = `(async function () {
+  var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+  var arts = Array.prototype.slice.call(document.querySelectorAll('article.finding')).filter(function (a) { return a.querySelector('button.walk-btn'); });
+  var out = { findings: arts.length, steps: 0, text: [], marker: [], none: 0, framed: 0, ellipsis: [], opened: [], keyed: [] };
+  for (var a = 0; a < arts.length; a++) {
+    var art = arts[a], host = art.querySelector('.smv-host.smv-ready');
+    if (!host) { continue; }
+    art.querySelector('button.walk-btn').click(); await sleep(150);
+    var total = 99;
+    for (var i = 0; i < total && SMV.flowActive(); i++) {
+      SMV.flowTo(i, false); await sleep(40);
+      var bar = (document.querySelector('.smv-flow') || {}).textContent || '', m = /Step (\\d+) of (\\d+)/.exec(bar);
+      if (m) { total = +m[2]; if (+m[1] !== i + 1) { break; } }
+      var svg = host.querySelector('svg.smv-svg'), note = svg && svg.querySelector('.smv-note');
+      var line = (document.querySelector('.smv-flow-mline') || {}).textContent || '';
+      out.steps++;
+      if (svg && svg.querySelector('.smv-frame')) { out.framed++; }
+      svg && svg.querySelectorAll('text').forEach(function (t) { if (/…|\\.\\.\\./.test(t.textContent)) { out.ellipsis.push(t.textContent); } });
+      if (!note) { out.none++; continue; }
+      if (note.classList.contains('smv-marker')) {
+        var label = note.getAttribute('data-marker');
+        out.marker.push({ label: label, aria: note.getAttribute('aria-label'), tab: note.getAttribute('tabindex'), role: note.getAttribute('role') });
+        note.dispatchEvent(new MouseEvent('click', { bubbles: true })); await sleep(60);
+        var card = document.querySelector('.smv-flow-card');
+        out.opened.push({ shown: !!card && !card.hidden, text: card ? card.textContent : '' });
+        card && (card.hidden = true);
+        SMV.flowTo(i, false); await sleep(40);
+        var again = svg.querySelector('.smv-marker');
+        again && again.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await sleep(60);
+        card = document.querySelector('.smv-flow-card');
+        out.keyed.push({ shown: !!card && !card.hidden });
+      } else {
+        out.text.push(note.textContent);
+      }
+    }
+    SMV.stopFlow(); await sleep(50);
+  }
+  return out;
+})()`;
+
 // How large each finding card's machine opens, with its words round it and as the machine alone (the same drawing's data with
 // the card taken out: what the drawing opened at before the frame). `label` is a stage's name in px on screen, `body` the frame's words.
 const SIZES = `(async function () {
@@ -122,6 +164,8 @@ const SIZES = `(async function () {
     out.a11y = await p.eval(A11Y);
     out.keys = await p.eval(KEYS);
     out.transport = await p.eval(TRANSPORT);
+    await p.eval('SMV.stopFlow(); 1');
+    out.notes = await p.eval(NOTES);
     await p.eval('SMV.stopFlow(); 1');
     await p.media('print'); await p.sleep(150);
     out.print = await p.eval(`(function () {

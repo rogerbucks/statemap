@@ -144,6 +144,20 @@ def parts(svg: str) -> dict:
                     out["problems"].append(f"the number {t.text!r} runs out of its badge")
                 if abs((tb[0] + tb[2]) / 2 - (badge[0] + badge[2]) / 2) > 0.6:
                     out["problems"].append(f"the number {t.text!r} is off-centre in its badge")
+        elif "note" in cls:  # a note on a path: its words in a frame, or a square numbered marker; both beside their own line
+            n = g.get("data-n")
+            r = g.find(".//rect")
+            box = (_f(r, "x"), _f(r, "y"), _f(r, "x") + _f(r, "width"), _f(r, "y") + _f(r, "height"))
+            out["boxes"].append((box, ("m", n), f"the {cls[-1]} note on path {n}"))
+            words = list(g.iter("text"))
+            out["texts"] += [t.text or "" for t in words]
+            for t in words:
+                if not _inside(_text_box(t), box, 1.0):
+                    out["problems"].append(f"the note {t.text!r} runs out of its frame")
+                if cls[-1] == "text" and len(t.text or "") > 24:
+                    out["problems"].append(f"the note {t.text!r} is longer than 24 characters")
+                if cls[-1] == "marker" and not re.fullmatch(r"N\d+", t.text or ""):
+                    out["problems"].append(f"the marker {t.text!r} is not numbered N1, N2 ...")
         elif "elab" in cls:
             n = g.get("data-n")
             out["boxes"].append((geom.union([_text_box(t) for t in texts]), ("w", n), f"the words of path {n}"))
@@ -176,8 +190,8 @@ def problems(svg: str) -> list[str]:
             dist = _line_gap(pts, b)
             if dist < GAP:
                 found.append(f"path {n}'s line {'runs on top of' if owner == ('w', n) else 'touches'} {name}")
-            if owner == ("w", n) and dist > NEAR:
-                found.append(f"the words of path {n} are {dist:.0f}px from their line (at most {NEAR:.0f})")
+            if owner in (("w", n), ("m", n)) and dist > NEAR:
+                found.append(f"the {'words' if owner[0] == 'w' else 'note'} of path {n} are {dist:.0f}px from their line (at most {NEAR:.0f})")
         for m, other in p["lines"].items():
             if m <= n or p["ends"][m] == p["ends"][n]:  # two moves between the same two stages share a stem at each end
                 continue

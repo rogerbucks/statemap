@@ -65,6 +65,7 @@
 .smv-flow-card .smv-card-src{color:#5F6368;margin-top:6px}.smv-flow-card a{color:#1A56DB}
 .smv-note rect{fill:#FFFFFF;stroke-width:1.5}.smv-note text{fill:#202124;font-weight:600;font-family:system-ui,sans-serif}
 .smv-note-weak rect{stroke:#9A5B00}.smv-note-missing rect{stroke:#B3261E}
+.smv-marker{cursor:pointer;pointer-events:all}.smv-marker:focus-visible{outline:none}.smv-marker:focus-visible rect{stroke:#1A56DB;stroke-width:3}.smv-marker:hover rect{fill:#F1F3F4}
 @media (forced-colors:active){.smv-note rect{stroke:CanvasText;fill:Canvas}.smv-note text{fill:CanvasText}}
 /* The flow's movement, in the drawing: white dashes moving along each lit line from its start to its end (a conveyor),
    quieter on the steps already done; and one token, focus blue with a white halo so it reads over any line */
