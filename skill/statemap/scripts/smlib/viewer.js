@@ -1295,6 +1295,17 @@
     return tbScale > lrScale ? 'TB' : 'LR';
   }
 
+  // How tall a drawing's view opens: as tall as the drawing is when it fits the stage's width `w`, up to most of the
+  // screen (`ih` high), so a tall drawing opens whole at the largest size the screen allows. On a wide screen the
+  // toolbar, a flow's step bar and the status line sit around the view: CHROME_ROOM px is kept for them, so they and
+  // the drawing fit the screen together. On a phone, `under` is the step bar and status already measured.
+  var CHROME_ROOM = 190;
+  function openHeight(l, w, ih, onPhone, under) {
+    var avail = onPhone ? Math.max(200, ih * 0.82 - under) : Math.max(240, Math.min(ih * 0.85, ih - CHROME_ROOM));
+    var s = Math.min(1, w / l.w);
+    return Math.min(avail, Math.max(onPhone ? Math.min(ih * 0.55, avail) : 140, l.h * s + 16));  // a phone gives the drawing most of the screen
+  }
+
   function draw(g, lay, opts) {
     var uid = opts.uid;
     var onPath = opts.path ? new Set(opts.path) : null;
@@ -1946,14 +1957,10 @@
       svg.querySelector('.smv-view').setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ') scale(' + scale.toFixed(4) + ')');
       updateMini();
     }
-    // As tall as the drawing needs when it fits the stage's width, up to most of the screen: a tall drawing gets the
-    // screen's height, so it opens whole at the largest size the screen allows.
     function portHeight(l, w) {
       // On a phone, a flow's step bar sits under the drawing: the two together must fit the screen, so its buttons stay in reach.
       var under = phone() && flowBar && wrapEl.classList.contains('smv-flowing') ? flowBar.offsetHeight + status.offsetHeight : 0;
-      var avail = phone() ? Math.max(200, window.innerHeight * 0.82 - under) : Math.max(240, window.innerHeight * 0.85);
-      var s = Math.min(1, (w || host.clientWidth || 600) / l.w);
-      return Math.min(avail, Math.max(phone() ? Math.min(window.innerHeight * 0.55, avail) : 140, l.h * s + 16));  // a phone gives the drawing most of the screen
+      return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under);
     }
     function sizePort() {
       if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(lay, stage.clientWidth) + 'px'; }
@@ -2980,7 +2987,7 @@
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
                  notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
                  layout: layout, draw: draw, rowGeom: rowGeom, panInto: panInto, panWith: panWith, KEEP: KEEP,
-                 fitScale: fitScale, openingDir: openingDir, TIP_MS: TIP_MS,
+                 fitScale: fitScale, openingDir: openingDir, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
