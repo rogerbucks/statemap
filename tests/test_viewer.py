@@ -740,7 +740,7 @@ class Component(unittest.TestCase):
         self.assertIn(".smv-fab{display:none}", self.css)
         self.assertIn("mq('(max-width: 639.98px), (pointer: coarse)')", self.js)
         self.assertIn("fab.setAttribute('aria-expanded'", self.js)
-        self.assertIn("phone() ? Math.min(window.innerHeight * 0.55, avail)", self.js)
+        self.assertIn("onPhone ? Math.min(ih * 0.55, avail)", self.js)
         page = (VIEWER.parent / "render.py").read_text()
         self.assertIn("@media (max-width:639.98px),(pointer:coarse){", page, "the explanation is a bottom sheet on a phone")
         for needle in ("data-sheet=min", "data-sheet=full", "id=\"ctx-grip\"", "id=\"ctx-min\"", "grip.addEventListener('pointermove'"):
@@ -758,8 +758,9 @@ class Component(unittest.TestCase):
 
     def test_on_a_phone_the_step_bar_and_the_drawing_fit_the_screen_together(self):
         size = self.js[self.js.index("function portHeight(l, w)"):self.js.index("function opening()")]
-        self.assertIn("window.innerHeight * 0.82 - under", size)
         self.assertIn("flowBar.offsetHeight + status.offsetHeight", size)
+        self.assertIn("phone(), under)", size)
+        self.assertIn("onPhone ? Math.max(200, ih * 0.82 - under)", self.js[self.js.index("function openHeight("):])
         phone = "@media (max-width:639.98px),(pointer:coarse){"
         rules = self.css[self.css.index(phone):]
         rules = rules[:rules.index("\n}") + 2]
@@ -1687,6 +1688,15 @@ out.covered = S.panInto({ x: 600, y: 100, w: 100, h: 50 }, null, { l: 0, t: 0, r
 out.fit = [S.fitScale({ w: 100, h: 100 }, { w: 800, h: 600 }), S.fitScale({ w: 1600, h: 300 }, { w: 800, h: 600 })];
 out.dir = [S.openingDir(0.9, 0.95, false), S.openingDir(0.9, 0.8, true), S.openingDir(1, 1, false), S.openingDir(1, 1, true),
            S.openingDir(0.5, 0.56, false)];
+// opening whole: the view's height from openHeight, then the fit; for tall, wide and small drawings, laptop to big screen, and a phone
+out.opens = [];
+[[314, 897], [1249, 1858], [2571, 595], [100, 80], [751, 1433], [233, 4000]].forEach(function (d) {
+  [[930, 720, false, 0], [930, 768, false, 0], [1500, 1200, false, 0], [281, 812, true, 0], [281, 812, true, 150]].forEach(function (v) {
+    var l = { w: d[0], h: d[1] }, h = S.openHeight(l, v[0], v[1], v[2], v[3]), s = S.fitScale(l, { w: v[0], h: h });
+    out.opens.push({ l: l, w: v[0], ih: v[1], phone: v[2], under: v[3], h: h, s: s });
+  });
+});
+out.CHROME_ROOM = S.CHROME_ROOM;
 // a phone: the step is in view but the note on its line sits just above the view; then a step too tall to share it
 var phone = { l: 0, t: 0, r: 375, b: 300 };
 out.noteBox = { x: 40, y: 10, w: 170, h: 14 };
@@ -1760,11 +1770,34 @@ class ViewRules(unittest.TestCase):
         self.assertEqual(self.r["fit"], [1, 0.5], "a small drawing opens at actual size, never enlarged")
         self.assertEqual(self.r["dir"], ["TB", "LR", "LR", "TB", "TB"])
         self.assertNotIn("1.15", self.js, "no bias towards left to right")
-        self.assertIn("if (f >= READABLE) { fit(1); return; }", self.js)
         self.assertIn("opts.dir = pickDir(lr, tb);", self.js)
         port = self.js[self.js.index("function portFor(l)"):self.js.index("function pickDir(")]
-        self.assertIn("miniState() !== 'min'", port, "the map's rail counts only if it will show")
+        self.assertNotIn("miniState()", port, "it opens whole, so no map takes room beside it")
         self.assertIn("portHeight(l, w)", port, "the height the view will really have")
+
+    def test_every_drawing_opens_whole_fitted_to_the_screen(self):
+        opening = self.js[self.js.index("function opening()"):self.js.index("function fit(most)")]
+        self.assertIn("fit(1);", opening, "the whole drawing, never past actual size")
+        for bad in ("scale =", "tx =", "READABLE"):
+            self.assertNotIn(bad, opening, "no zoomed-in opening for a large drawing")
+        self.assertNotIn("READABLE", self.js, "no smallest size: the drawing always opens whole")
+        self.assertIn("return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under);", self.js)
+
+    def test_the_opening_view_shows_the_drawing_whole_and_leaves_room_for_its_controls(self):
+        for o in self.r["opens"]:
+            lay, w, h, s = o["l"], o["w"], o["h"], o["s"]
+            with self.subTest(o=o):
+                self.assertLessEqual(s, 1, "never past actual size")
+                self.assertLessEqual(lay["w"] * s, w + 1e-6, "whole across")
+                self.assertLessEqual(lay["h"] * s, h + 1e-6, "whole down")
+                if not o["phone"]:
+                    self.assertLessEqual(h + self.r["CHROME_ROOM"], o["ih"], "the toolbar and a flow's step bar fit the screen with it")
+                    if lay["w"] <= w and lay["h"] + 16 <= h:
+                        self.assertEqual(s, 1, "a drawing that fits at actual size opens at actual size")
+                else:
+                    self.assertLessEqual(h + o["under"], o["ih"] * 0.82 + 1e-6, "on a phone the step bar fits under it")
+        big = [o for o in self.r["opens"] if o["ih"] == 1200 and o["l"]["h"] == 4000][0]
+        self.assertGreater(big["h"], 800, "a tall screen is used, with no fixed cap")
 
 
 TIP_HARNESS = FLOW_HARNESS[:FLOW_HARNESS.index("require(process.argv")] + r"""
