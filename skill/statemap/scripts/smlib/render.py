@@ -178,7 +178,10 @@ def _wrap_name(name: str) -> list[str]:
     """A stage's name on as few lines as it can have (at most STAGE_LINES), at a width from STAGE_WRAP; of those the
     smallest box. Words are never broken unless one alone is wider than the widest line, and never cut short."""
     best = None
-    for wpx in range(STAGE_WRAP[0], STAGE_WRAP[1] + 1, 4):
+    # No narrower than the widest word, so a word is split only when it is wider than the widest line.
+    widest = max((geom.text_w(w, NODE_FS) for w in name.split()), default=0)
+    start = min(STAGE_WRAP[1], max(STAGE_WRAP[0], int(widest) + 1))
+    for wpx in sorted({*range(start, STAGE_WRAP[1] + 1, 4), STAGE_WRAP[1]}):
         ls = geom.wrap_px(name, wpx, NODE_FS)
         width = max(geom.text_w(x, NODE_FS) for x in ls)
         key = (len(ls) if len(ls) <= STAGE_LINES else 99 + len(ls), max(NODE_W_MIN, width + 2 * PAD_X) * max(NODE_H_MIN, len(ls) * NODE_LH + 2 * PAD_Y))
