@@ -238,7 +238,7 @@ def annotation_errors(a: dict[str, Any]) -> list[str]:
     return errors
 
 
-def check_verdict(v: Any, finding_ids: set[str] | None = None) -> list[str]:
+def check_verdict(v: Any, finding_ids: set[str] | None = None, files: dict[str, dict] | None = None) -> list[str]:
     errors = schema_validate(v, _schema("verdict"))
     if not errors and finding_ids is not None and v["finding"] not in finding_ids:
         errors.append(f"finding {v['finding']} is not in the current model (stale verdict)")
@@ -246,8 +246,55 @@ def check_verdict(v: Any, finding_ids: set[str] | None = None) -> list[str]:
         errors.append("a confirmed verdict needs evidence lines")
     if not errors:
         errors.extend(_terms_errors(v.get("terms")))
+    if not errors and v.get("mechanism") is not None:
+        if v["verdict"] == "rejected":
+            errors.append("mechanism: a ruled-out finding has no mechanism; say why it is a false alarm in plain instead")
+        errors.extend(mechanism_errors(v["mechanism"], files))
     if secret_hits(v):
         errors.append("verdict contains what looks like a secret value")
+    return errors
+
+
+MECH_SENTENCES = (3, 6)  # the overall account: three to six sentences, as the briefs and the schema say
+
+
+def mechanism_errors(mech: dict[str, Any], files: dict[str, dict] | None = None) -> list[str]:
+    """How a finding comes about, as a verifier or explainer wrote it: a short overall account, each step once, a
+    step that names a missing or weak check shows the lines it rests on, and those lines are in the inventory."""
+    errors: list[str] = []
+    lo, hi = MECH_SENTENCES
+    n = len(mech.get("overall", []))
+    if not lo <= n <= hi:
+        errors.append(f"mechanism.overall: {lo} to {hi} plain sentences, one per item, got {n}")
+    seen: set[int] = set()
+    for i, s in enumerate(mech.get("steps", [])):
+        where = f"mechanism.steps[{i}]"
+        if s["step"] in seen:
+            errors.append(f"{where}: step {s['step']} is explained twice")
+        seen.add(s["step"])
+        if s["gap"] != "none" and not s.get("evidence"):
+            errors.append(f"{where}: a step with a {s['gap']} check needs the evidence lines it rests on")
+        for key in ("happens", "lets", "stop"):
+            if not s[key].strip():
+                errors.append(f"{where}.{key}: is blank")
+        if files is not None:
+            errors.extend(_evidence_errors(s.get("evidence", []), files, where))
+    return errors
+
+
+def check_explain(rec: Any, finding_ids: set[str] | None = None, files: dict[str, dict] | None = None,
+                  ruled_out: set[str] | None = None) -> list[str]:
+    """An explain record: how one finding comes about, read from the code. Never for a ruled-out finding."""
+    errors = schema_validate(rec, _schema("explain"))
+    if not errors and finding_ids is not None and rec["finding"] not in finding_ids:
+        errors.append(f"finding {rec['finding']} is not in the current model")
+    if not errors and ruled_out and rec["finding"] in ruled_out:
+        errors.append(f"finding {rec['finding']} is not one a verifier has kept (confirmed, uncertain, reopened or "
+                      "needs a decision): only those get an explanation")
+    if not errors:
+        errors.extend(mechanism_errors(rec["mechanism"], files))
+    if secret_hits(rec):
+        errors.append("explain record contains what looks like a secret value")
     return errors
 
 

@@ -709,7 +709,7 @@ class Component(unittest.TestCase):
         self.assertIn("wrapEl.insertBefore(b, status)", self.js, "along its bottom edge")
         self.assertIn("flow.cfg.explain(flow.i, fb.cap, flow.inst ? flow.inst.wrap : null)", self.js)
         self.assertIn("behavior: reduced() ? 'auto' : 'smooth'", self.js)
-        glide = self.js[self.js.index("function glide(box, instant)"):self.js.index("this.toStep")]
+        glide = self.js[self.js.index("function glide(box, instant, also)"):self.js.index("this.toStep")]
         self.assertIn("requestAnimationFrame(frame)", glide)
         self.assertIn("if (instant) {", glide)
         self.assertIn("markMini(box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : null, step.problem)", self.js, "the map marks the current step")
@@ -1076,13 +1076,16 @@ class FlowInNode(unittest.TestCase):
         r = self.play("normal")
         for st in ("start", "played0"):
             buttons = [b for b in r[st]["buttons"] if b["icon"]]
-            self.assertEqual(len(buttons), 6)  # back, play or pause, next, pause the whole flow, whole flow, stop
+            # back, play or pause, next, pause the whole flow, whole flow, stop; and why, overview and step by step
+            self.assertEqual(len(buttons), 9)
             for b in buttons:
                 self.assertTrue(b["label"] and b["tip"], b)
                 self.assertIsNone(b["title"], "no native title: the quick tooltip alone, or two would show")
                 self.assertEqual(b["tip"], b["label"], "the tooltip says what is heard")
-            caption = [b for b in r[st]["buttons"] if not b["icon"]]
+            caption = [b for b in r[st]["buttons"] if not b["icon"] and b["fb"] != "mline"]
             self.assertEqual(len(caption), 1)
+            self.assertTrue(all(b["hidden"] for b in r[st]["buttons"] if b["fb"] in ("why", "overview", "stepwise", "mline")),
+                            "a flow with no account of how it happens shows none of its controls")
         def shown(st):
             return {b["fb"] for b in r[st]["buttons"] if b["icon"] and not b["hidden"]}
         self.assertEqual(shown("start"), {"back", "play", "next", "hold", "stop"}, "the whole flow has its own pause")
@@ -1684,6 +1687,13 @@ out.covered = S.panInto({ x: 600, y: 100, w: 100, h: 50 }, null, { l: 0, t: 0, r
 out.fit = [S.fitScale({ w: 100, h: 100 }, { w: 800, h: 600 }), S.fitScale({ w: 1600, h: 300 }, { w: 800, h: 600 })];
 out.dir = [S.openingDir(0.9, 0.95, false), S.openingDir(0.9, 0.8, true), S.openingDir(1, 1, false), S.openingDir(1, 1, true),
            S.openingDir(0.5, 0.56, false)];
+// a phone: the step is in view but the note on its line sits just above the view; then a step too tall to share it
+var phone = { l: 0, t: 0, r: 375, b: 300 };
+out.noteBox = { x: 40, y: 10, w: 170, h: 14 };
+out.notePan = S.panWith({ x: 60, y: 150, w: 120, h: 60, start: { x: 60, y: 150 } }, out.noteBox, phone, 1, 0, -30);
+out.tallPan = S.panWith({ x: 60, y: 40, w: 120, h: 900, start: { x: 60, y: 40 } }, out.noteBox, phone, 1, 0, -500);
+out.noNote = S.panWith({ x: 100, y: 100, w: 200, h: 80 }, null, room, 1.5, -20, -30);
+out.phone = phone;
 out.KEEP = S.KEEP; out.TIP_MS = S.TIP_MS;
 process.stdout.write(JSON.stringify(out));
 """
@@ -1712,15 +1722,28 @@ class ViewRules(unittest.TestCase):
         self.assertEqual(self.r["covered"]["ty"], 0)
         self.assertEqual(self.r["covered"]["tx"], -(700 - 380), "clear of what covers the view")
 
+    def test_the_note_on_a_steps_line_is_brought_into_a_small_view_with_the_step(self):
+        r, ph = self.r["noteBox"], self.r["phone"]
+        for key in ("notePan", "tallPan"):
+            to = self.r[key]
+            y0, x0 = r["y"] + to["ty"], r["x"] + to["tx"]
+            self.assertTrue(ph["t"] <= y0 and y0 + r["h"] <= ph["b"] and ph["l"] <= x0 and x0 + r["w"] <= ph["r"],
+                            f"{key}: the note is inside the visible view, not clipped by its edge")
+        self.assertGreaterEqual(150 + self.r["notePan"]["ty"], 0, "and the step stays in view as well")
+        self.assertEqual(self.r["noNote"], self.r["inView"], "without a note it is panInto as before")
+        into = self.js[self.js.index("function flowInView("):self.js.index("function flowCaption(")]
+        self.assertIn("inst.notePlace(st, m.mark)", into)
+        self.assertIn("inst.toStep(st, reduced(), gentle, note)", into)
+
     def test_a_step_larger_than_the_view_brings_in_where_it_starts(self):
         self.assertEqual(self.r["wideIn"]["tx"], 0, "its start is in view: nothing moves")
         self.assertEqual(self.r["wideOut"]["tx"], 40 - 1000, "its starting side, 40px inside")
 
     def test_a_flow_never_changes_the_zoom(self):
-        flow = self.js[self.js.index("function glide(box, instant)"):self.js.index("this.takeFlowBar")]
+        flow = self.js[self.js.index("function glide(box, instant, also)"):self.js.index("this.takeFlowBar")]
         for bad in ("scale =", "setScale(", "fit(", "opening(", "build(", "sizePort("):
             self.assertNotIn(bad, flow, f"a flow's step must not call {bad}")
-        self.assertIn("panInto(box, box.start, freeRoom(), scale, tx, ty)", flow)
+        self.assertIn("panWith(box, also, freeRoom(), scale, tx, ty)", flow)
         self.assertIn("if (instant) { tx = x1; ty = y1; apply(); return; }", flow, "at once when motion is kept down")
         resized = self.js[self.js.index("function resized()"):self.js.index("/* the map:")]
         self.assertIn("!wrapEl.classList.contains('smv-flowing')", resized, "a size change while a flow plays keeps the zoom")

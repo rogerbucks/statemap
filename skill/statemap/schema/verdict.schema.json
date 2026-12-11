@@ -156,6 +156,10 @@
         }
       }
     },
+    "mechanism": {
+      "$ref": "#/$defs/mechanism",
+      "description": "Optional, wanted for confirmed and uncertain findings: how the problem comes about, read from the code. See references/prompts/verify.md."
+    },
     "terms": {
       "type": "array",
       "maxItems": 8,
@@ -187,6 +191,122 @@
             "maxLength": 360,
             "description": "What it is and does in THIS code, and what a specific value such as 3 means here. One to three short sentences."
           }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "mechanism": {
+      "type": "object",
+      "description": "How this happens: the overall account and, per step of the path the report shows, what lets it happen and what should have stopped it. Plain words; secrets by location only. The same definition is in explain.schema.json.",
+      "required": [
+        "overall"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "overall": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 6,
+          "description": "Three to six plain sentences, one per item: what feature or behaviour exists, who can reach it, what check is there, what check is missing or too weak, and so what happens. Says whether a feature allows it or something is just not taken away.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          }
+        },
+        "steps": {
+          "type": "array",
+          "description": "One entry per step of the path, numbered as the brief lists them. Steps left out are worded from the model.",
+          "items": {
+            "type": "object",
+            "required": [
+              "step",
+              "happens",
+              "lets",
+              "stop",
+              "gap"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "happens": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400,
+                "description": "What happens at this step, in plain words."
+              },
+              "lets": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "description": "What lets it happen: the feature, route, handler or rule in the code that does it."
+              },
+              "evidence": {
+                "type": "array",
+                "description": "The lines that show what lets it happen. Needed when gap is not none.",
+                "items": {
+                  "$ref": "#/$defs/evidence"
+                }
+              },
+              "stop": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 400,
+                "description": "What should have stopped it: the check you would expect here."
+              },
+              "gap": {
+                "type": "string",
+                "enum": [
+                  "missing",
+                  "weak",
+                  "wrong_place",
+                  "bypassed",
+                  "none"
+                ],
+                "description": "missing: no such check; weak: a check that proves too little (signed in instead of admin, say); wrong_place: it is there but runs too late or elsewhere; bypassed: there is a way round it; none: an ordinary step."
+              },
+              "question": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "The question a reader is most likely to ask at this step."
+              },
+              "answer": {
+                "type": "string",
+                "maxLength": 400,
+                "description": "Its answer, in one plain line."
+              },
+              "mark": {
+                "type": "string",
+                "maxLength": 34,
+                "description": "A few words drawn beside the line where the check should be, such as 'no admin check here' or 'checks signed-in only'."
+              }
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "file",
+        "line"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "end_line": {
+          "type": "integer",
+          "minimum": 1
         }
       }
     }

@@ -814,3 +814,478 @@ GLOSSARY = {
     "internal helper": "a function meant to be used only inside its own file (its name starts with an underscore).",
     "entry point": "a place where something from outside the code (a person, a timer, another system) starts it.",
 }
+
+
+# ---------- how this happens: the mechanism behind a finding ----------
+#
+# A walk says *where* a problem is; the mechanism says *how* it comes about: what feature or behaviour exists, who
+# can reach it, what check is there, what check is missing or too weak, and so what happens. It answers the two
+# questions a reader asks first: "is there a feature that allows this, or is something just not taken away?" and
+# "why can they get through without the right?".
+#
+# Two sources. A verifier (or an explainer) who read the code writes one, with evidence lines: shown as "checked
+# against the code". Otherwise it is built here from the model alone, and every sentence says so ("the model
+# shows"): it never states a fact about the code that the model does not record. Its steps line up with the walk's
+# steps, one for one, so the drawing can show each step's own explanation.
+
+GAP_KINDS = ("missing", "weak", "wrong_place", "bypassed", "none")
+GAP_WORDS = {"missing": "missing", "weak": "too weak", "wrong_place": "in the wrong place", "bypassed": "got round",
+             "none": ""}
+SOURCE_WORDS = {"verified": "checked against the code", "explained": "checked against the code",
+                "model": "from the model, not yet checked against the code"}
+MARK_MAX = 34  # characters in the short marker drawn beside a line
+
+CHANNEL_TRIGGER = {"http": "a web request", "queue": "a message from a queue", "cli": "a command typed at the command line",
+                   "ui": "something the person does on the screen", "cron": "a timer", "external": "something outside the code",
+                   "db": "a change in the database", "handoff": "a hand-off from another part"}
+SINK_WORDS = {"sql": "a database command", "shell": "a command run on the computer", "eval": "code the program runs",
+              "deserialise": "data turned back into program objects", "html": "a web page", "file": "a file path",
+              "path": "a file path", "redirect": "a web address the visitor is sent to", "log": "a log line"}
+
+
+def _q(name: str) -> str:
+    return f"“{name}”"
+
+
+def _states(m: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    return {s["id"]: s for s in (m or {}).get("states", [])}
+
+
+def _stage(m: dict[str, Any] | None, sid: str | None) -> str:
+    """A stage in words, quoted: its plain label if it has one."""
+    if not sid or sid == "*":
+        return "any stage"
+    return _q(state_name(_states(m).get(sid, sid)))
+
+
+def _level(m: dict[str, Any] | None, priv: str) -> str:
+    """A privilege level, quoted, with the stage it belongs to in brackets when the machine has one: “user” (signed in)."""
+    for s in (m or {}).get("states", []):
+        if s.get("privilege") == priv and s.get("label"):
+            return f"{_q(priv)} ({s['label'].rstrip('.')})"
+    return _q(priv)
+
+
+def _trigger(t: dict[str, Any]) -> str:
+    """What starts a move, in words, with the event as the code names it."""
+    ch = t.get("channel") or "internal"
+    if t.get("entry") or ch in CHANNEL_TRIGGER:
+        who = CHANNEL_TRIGGER.get(ch, f"a “{ch}” event")
+        return f"{who} (`{t['event']}`)" + (" from outside the code" if t.get("entry") else "")
+    return f"`{t['event']}` happening inside the program"
+
+
+def _auth_words(model: dict[str, Any], m: dict[str, Any] | None, auth: list[str]) -> str:
+    from .checks import IDENTITY_CHECKS
+    order = model.get("privilege_order", [])
+    parts = []
+    for a in auth:
+        if a in order:
+            parts.append(f"a check for {_level(m, a)}")
+        elif IDENTITY_CHECKS.search(a):
+            parts.append(f"a {_q(a)} check, which proves who someone is")
+        else:
+            parts.append(f"a {_q(a)} check, which does not prove who someone is")
+    return " and ".join(parts)
+
+
+def _proven(model: dict[str, Any], auth: list[str] | None) -> str | None:
+    """The highest level the checks prove, by name; None when they prove nothing."""
+    from .checks import proven_rank
+    order = model.get("privilege_order", [])
+    r = proven_rank(model, auth)
+    return order[r] if auth and 0 <= r < len(order) and r > 0 else None
+
+
+def _checks_sentence(model: dict[str, Any], m: dict[str, Any] | None, t: dict[str, Any]) -> str:
+    if t.get("auth"):
+        return f"On this move the model records {_auth_words(model, m, t['auth'])}."
+    return "The model records no sign-in or permission check on this move."
+
+
+def _move_text(t: dict[str, Any], m: dict[str, Any]) -> str:
+    return _plain_text(edge_sentence(t, m, _states(m)))
+
+
+def _lets(model: dict[str, Any], m: dict[str, Any], t: dict[str, Any]) -> str:
+    """What lets a move happen, from the model: what starts it, its condition, the checks recorded on it."""
+    bits = [f"It is started by {_trigger(t)}."]
+    cond = condition_list(t)
+    bits.append(f"It happens only if {'; and '.join(cond)}." if cond else "The model shows no condition on it.")
+    if t.get("auth") or t.get("entry") or t.get("crosses_boundary") or t.get("untrusted_input"):
+        bits.append(_checks_sentence(model, m, t))
+    if t.get("untrusted_input"):
+        bits.append("The model marks what it takes in as untrusted: it could be anything someone sends.")
+    if t.get("writes"):
+        bits.append("It saves to " + ", ".join(f"`{w}`" for w in t["writes"][:4]) + ".")
+    return " ".join(bits)
+
+
+def _mark(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= MARK_MAX else text[:MARK_MAX - 1].rstrip() + "…"
+
+
+def _ev(node: dict[str, Any] | None, limit: int = 4) -> list[dict[str, Any]]:
+    return [dict(e) for e in (node or {}).get("evidence", [])[:limit] if e.get("file") and e.get("line")]
+
+
+def _step_rec(n: int, happens: str, lets: str, evidence: list[dict[str, Any]], stop: str, gap: str,
+              question: str, answer: str, mark: str = "", line: str = "") -> dict[str, Any]:
+    rec = {"step": n, "happens": happens, "lets": lets, "evidence": evidence, "stop": stop, "gap": gap,
+           "question": question, "answer": answer}
+    if mark:
+        rec["mark"] = _mark(mark)
+    if line:  # the step's own short line, where the usual one ("No check here: …") would only repeat the step before
+        rec["line"] = line
+    return rec
+
+
+def _walk_moves(steps: list[dict[str, Any]], model: dict[str, Any]) -> list[tuple[dict[str, Any] | None, dict[str, Any] | None, bool]]:
+    """For each walk step: its machine, its move (None for a step about a stage), and whether it is the closing
+    result of a path (the extra step a path finding ends with, on the same move as the step before it)."""
+    out = []
+    prev_n = prev_m = None
+    for i, st in enumerate(steps):
+        m = _machine(model, st.get("m"))
+        t = m["transitions"][st["n"] - 1] if m and st.get("n") and 0 < st["n"] <= len(m["transitions"]) else None
+        result = bool(st.get("problem") and i > 0 and st.get("n") == prev_n and st.get("m") == prev_m)
+        out.append((m, None if result else t, result))
+        prev_n, prev_m = st.get("n"), st.get("m")
+    return out
+
+
+def _ordinary_step(n: int, model: dict[str, Any], m: dict[str, Any], t: dict[str, Any], why: str = "") -> dict[str, Any]:
+    return _step_rec(n, _move_text(t, m), _lets(model, m, t), _ev(t),
+                     why or "Nothing needs to stop this step: it is an ordinary way along.", "none",
+                     "Why is this step shown?",
+                     "It is the shortest way, in the model, from where this part starts to where the problem is.")
+
+
+def _escalation(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, Any] | None:
+    m = _machine(model, f.get("machine"))
+    frm, _, tid = f.get("subject", "").partition(":")
+    t = _transition(model, f.get("machine"), tid)
+    if not m or not t:
+        return None
+    sts = _states(m)
+    pa, pb = sts.get(frm, {}).get("privilege"), sts.get(t["to"], {}).get("privilege")
+    if not pa or not pb:
+        return None
+    auth = t.get("auth") or []
+    proven = _proven(model, auth)
+    who = machine_ref(m)
+    overall = [
+        f"The model shows a feature in {who}: {_trigger(t)}, which moves someone from {_stage(m, frm)} (level {_q(pa)}) "
+        f"to {_stage(m, t['to'])} (level {_q(pb)}).",
+        f"Anyone who has reached {_stage(m, frm)} can use it" + (", just by sending it." if t.get("entry") else "."),
+        (f"The only check the model records on it is {_auth_words(model, m, auth)}, which proves no more than "
+         f"{_q(proven or pa)}." if auth else "The model records no sign-in or permission check on it."),
+        f"Nothing on it checks for {_q(pb)}, the level it hands out, so anyone at {_q(pa)} can make themselves {_q(pb)} this way.",
+        f"This is not {_q(pb)} access left behind: before the move the person is only {_q(pa)}; the move itself grants "
+        f"{_q(pb)}" + (f" (the model shows it saving {', '.join('`' + w + '`' for w in t['writes'][:3])})" if t.get("writes") else "") + ".",
+    ]
+    gap = "weak" if auth else "missing"
+    mark = f"checks {', '.join(auth)} only, not {pb}" if auth else f"no {pb} check here"
+    stop = (f"A check that the person is already {_q(pb)} before the move. "
+            + (f"The model shows only {_auth_words(model, m, auth)}, which proves less." if auth else "The model shows no check at all."))
+    answer = (f"Because the move asks only for {_q(proven or pa)}, which they already have; nothing on it asks for {_q(pb)}."
+              if auth else f"Because nothing on the move asks who they are, let alone for {_q(pb)}.")
+    out = []
+    for i, (mm, tt, _r) in enumerate(_walk_moves(steps, model), 1):
+        if tt is t or (tt and tt.get("id") == t["id"] and mm is m):
+            out.append(_step_rec(i, _move_text(t, m), _lets(model, m, t), _ev(t), stop, gap,
+                                 f"Why can someone without {_q(pb)} get through?", answer, mark))
+        elif tt and mm:
+            out.append(_ordinary_step(i, model, mm, tt))
+    return {"overall": overall, "steps": out}
+
+
+def _path_parts(f: dict[str, Any], model: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    parts = []
+    for p in f.get("path") or []:
+        mid, _, tid = p.partition("#")
+        m, t = _machine(model, mid), _transition(model, mid, tid)
+        if m and t:
+            parts.append((m, t))
+    return parts
+
+
+def _bypass(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, Any] | None:
+    parts = _path_parts(f, model)
+    if not parts:
+        return None
+    (m0, t0), (mz, tz) = parts[0], parts[-1]
+    req = _states(mz).get(tz["to"], {}).get("requires")
+    if not req:
+        return None
+    end = _stage(mz, tz["to"])
+    auth_all = [a for _, t in parts for a in t.get("auth") or []]
+    held = _proven(model, auth_all)
+    n = len(parts)
+    # Only this path is known: another move into the same stage may well check, so nothing here speaks for the others.
+    if auth_all:
+        so = (f"So anyone who can pass {_auth_words(model, m0, list(dict.fromkeys(auth_all)))} and send "
+              f"`{t0['event']}` reaches {end} without showing they are {_q(req)}.")
+        last = (f"This path asks for {_q(held)} at most, which is less than the {_q(req)} the stage needs." if held else
+                f"The checks on this path prove who someone is, not that they are {_q(req)}.")
+    else:
+        so = f"So anyone who can send `{t0['event']}` reaches {end} without showing they are {_q(req)}."
+        last = "This is not access left behind from earlier: the path starts from outside, and the model shows it open all the way."
+    overall = [
+        f"The model shows a way in from outside: {_trigger(t0)}, in {machine_ref(m0)}.",
+        (f"It leads straight to {end}, which the model marks as needing {_q(req)}." if n == 1 else
+         f"From there, {n} moves lead to {end}, which the model marks as needing {_q(req)}."),
+        ("No move on the way records any sign-in or permission check." if not auth_all else
+         f"The checks on the way prove at most {_q(held or 'nothing')}."),
+        f"Nothing on this path checks for {_q(req)}: the stage says it needs it, but no move on this path asks for it.",
+        so,
+        last,
+    ]
+    gap = "weak" if auth_all else "missing"
+    mark = f"checks {', '.join(dict.fromkeys(auth_all))} only, not {req}" if auth_all else f"no {req} check here"
+    stop = f"A check for {_q(req)} on the way in, or on the move into {end}."
+    q = f"Why can they get through without {_q(req)}?"
+    a = f"No move on this path asks for {_q(req)}" + (f"; the strongest check proves only {_q(held)}." if held else ".")
+    out = []
+    for i, (mm, tt, result) in enumerate(_walk_moves(steps, model), 1):
+        if result:
+            out.append(_step_rec(i, f"The result: someone reaches {end}, which needs {_q(req)}.",
+                                 "Every move on this path lets them through: none of them asks for that level.", _ev(tz),
+                                 stop, gap, q, a, line=f"The result: reaches {end} without {_q(req)}"))
+        elif tt is tz:
+            out.append(_step_rec(i, _move_text(tz, mz), _lets(model, mz, tz), _ev(tz), stop, gap, q, a, mark))
+        elif tt and mm:
+            out.append(_ordinary_step(i, model, mm, tt, f"A check for {_q(req)} here, at the way in, would also close the path."
+                                      if tt.get("entry") else ""))
+    return {"overall": overall, "steps": out}
+
+
+def _taint(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]]) -> dict[str, Any] | None:
+    parts = _path_parts(f, model)
+    if not parts:
+        return None
+    (m0, t0), (mz, tz) = parts[0], parts[-1]
+    sink = tz.get("sink") or "risky"
+    where = SINK_WORDS.get(sink, f"a risky “{sink}” step")
+    overall = [
+        f"The model shows data coming in from outside: {_trigger(t0)}, in {machine_ref(m0)}, which it marks as untrusted "
+        "(it could be anything someone sends).",
+        f"The data travels through {len(parts)} move{'s' if len(parts) > 1 else ''} to {where}, a risky place the model calls "
+        f"a {_q(sink)} sink.",
+        "No move on the way is marked as cleaning or checking the data, and the last one is not marked as using it safely.",
+        f"So whatever is sent can become part of {where}, not just data inside it.",
+        "This is a feature that works as built: what is missing is the cleaning step between taking the data in and using it.",
+    ]
+    stop = f"Cleaning or escaping the data, or a safe way to pass it to {where} that keeps data and command apart."
+    q = "Why is this dangerous if the feature works?"
+    a = f"Because the data reaches {where} exactly as it was sent, so a crafted value can change what the command does."
+    out = []
+    for i, (mm, tt, result) in enumerate(_walk_moves(steps, model), 1):
+        if result:
+            out.append(_step_rec(i, f"The result: untrusted data reaches {where} uncleaned.",
+                                 "No step on the way is marked as cleaning it.", _ev(tz), stop, "missing", q, a,
+                                 line=f"The result: untrusted data reaches {where} uncleaned"))
+        elif tt is tz:
+            out.append(_step_rec(i, _move_text(tz, mz), _lets(model, mz, tz), _ev(tz), stop, "missing", q, a,
+                                 f"not cleaned before {sink}"))
+        elif tt and mm:
+            out.append(_ordinary_step(i, model, mm, tt, "Checking or cleaning the data here, as it comes in, would also work."
+                                      if tt.get("untrusted_input") else ""))
+    return {"overall": overall, "steps": out}
+
+
+# For the other checks: what should have stopped it, whether that is missing or too weak, the marker beside the
+# line, the reader's likely question and its answer, and the sentence that says what the model shows is missing.
+# {stage} is the stage the finding is about, {to} the stage the move goes to. The answer reads from the model only.
+MECH_SPEC: dict[str, dict[str, str]] = {
+    "unguarded-boundary": T(
+        need="A check on who is asking and on what they sent, where it comes in.", gap="missing",
+        mark="no check where it crosses in", q="Who can use this?",
+        a="Anyone who can reach it: the model records no check on who is asking.",
+        missing="It crosses into a part of the system that should be protected, and the model records no check on who "
+                "is asking or what they sent.",
+        so="So anything sent this way is acted on as if it came from someone trusted."),
+    "unhandled-failure": T(
+        need="Somewhere for a failure to go: an error stage, a retry or a message.", gap="missing", mark="no way to handle failure",
+        q="What happens when this step fails?", a="The model shows nowhere for it to go, so nothing handles it here.",
+        missing="The model marks this move as able to fail, and shows no error stage, retry or message for when it does.",
+        so="So when it fails, the model does not show what happens next."),
+    "retry-not-idempotent": T(
+        need="A way to make a repeat harmless, such as a unique key, or no retry.", gap="missing", mark="retried, not safe to repeat",
+        q="Why is trying again a problem?", a="The model marks the step as not safe to repeat, and shows it is tried again.",
+        missing="The model shows this step is tried again after a failure, and marks it as not safe to do twice.",
+        so="So a retry after a half-finished try can do part of the work twice."),
+    "unguarded-shared-write": T(
+        need="A lock or a version check around the save, or one part that is the only one to save.", gap="missing",
+        mark="no lock on this save", q="Why does this only go wrong sometimes?",
+        a="Only when two runs save at the same moment; the model shows nothing stopping that.",
+        missing="The model shows this move saving with no lock, and more than one run or part that can save there.",
+        so="So two runs at the same time can overwrite each other's work."),
+    "nondeterministic-transition": T(
+        need="Conditions that cannot both be true, or a rule for which one wins.", gap="none", mark="another path can apply too",
+        lead="Conditions overlap",
+        q="Which one happens?", a="The model does not say: both can apply at once.",
+        missing="Another move from the same stage, on the same trigger, has a condition that can be true at the same time.",
+        so="So the same situation can lead to two different results."),
+    "uncovered-case": T(
+        need="A path for that case, or a note that nothing should happen.", gap="missing", mark="no path for this case",
+        q="What happens in that case?", a="The model shows no move for it, so it is left where it is.",
+        missing="The moves out of this stage have conditions, and none of them covers every case.",
+        so="So that case can get stuck here with no message."),
+    "dead-end-state": T(
+        need="A way out of the stage, or marking it as a proper end.", gap="missing", mark="no way out",
+        q="What happens to things that arrive here?", a="They stay: the model shows no move out.",
+        missing="The model shows no move leaving {stage}, and it is not marked as an end.",
+        so="So anything that arrives there stays there."),
+    "wait-without-timeout": T(
+        need="A time limit or a way to cancel.", gap="missing", mark="no time limit",
+        q="What if what it waits for never comes?", a="Then it waits for ever: the model shows no time limit or cancel.",
+        missing="The model shows {stage} waiting, and no move out of it is a time limit or a cancel.",
+        so="So if what it waits for never comes, it waits for ever."),
+    "unreachable-state": T(
+        need="A way in, or removing the stage.", gap="missing", mark="nothing leads here",
+        q="How is this stage reached?", a="It is not: the model shows no move into it from where the part starts.",
+        missing="The model shows no move that leads to {stage} from where it starts.",
+        so="So the work meant to happen there never happens."),
+    "error-to-success": T(
+        need="A separate ending for failure that the caller can tell apart.", gap="wrong_place", mark="failure ends as success",
+        q="How can a failure look like success?", a="The model shows the error stage moving to a normal finish.",
+        missing="The model shows the error stage moving on to {to}, which is a normal finish.",
+        so="So whoever called it cannot tell a failure from success."),
+    "terminal-with-exit": T(
+        need="No way out of an end, or not calling the stage an end.", gap="wrong_place", mark="an end with a way out",
+        q="Is this really an end?", a="The model marks it as one, yet shows a move out of it.",
+        missing="The model marks {stage} as an end, yet shows this move leaving it.",
+        so="So work may carry on after it should have stopped."),
+    "undeclared-transition": T(
+        need="The move listed in the plan, or the code not doing it.", gap="missing", mark="not in the plan",
+        q="Who decided this move is allowed?", a="Nobody, as far as the plan shows: the model finds the move in the code, and the plan does not list it.",
+        missing="The model saw this move in the code, and the plan for this part does not list it.",
+        so="So the plan and the code disagree about what may happen."),
+    "declared-not-implemented": T(
+        need="Code that does the move, or taking it out of the plan.", gap="missing", mark="no code seen doing this",
+        q="Does this move happen?", a="The plan says it can; the model saw no code doing it.",
+        missing="The plan lists this move, and the model saw no code doing it.",
+        so="So something people rely on may not exist."),
+    "unsatisfiable-guard": T(
+        need="A condition that can be true.", gap="weak", mark="condition never true",
+        q="Can this move ever happen?", a="No: the model's condition on it can never be true.",
+        missing="The condition on this move can never be true, by the model's own reading of it.",
+        so="So the step behind it never happens."),
+    "cannot-finish": T(
+        need="An exit: success, failure or a time limit.", gap="missing", mark="no exit from here",
+        q="Does it ever stop?", a="Not on its own: the model shows no way from here to a finish or an error.",
+        missing="From {stage}, the model shows no way to reach a finish or an error.",
+        so="So it can go round for ever."),
+    "ui-destructive-unconfirmed": T(
+        need="An “are you sure?” step, or a way to undo.", gap="missing", mark="no “are you sure?”",
+        q="Can it be undone?", a="The model shows no confirm step and no undo.",
+        missing="The model shows this action deleting or destroying something with no confirm step and no undo.",
+        so="So one slip loses the person's work."),
+    "ui-async-feedback": T(
+        need="A sign that it is working, and a clear message if it fails.", gap="missing", mark="no progress or error shown",
+        q="How does the person know it worked?", a="The model shows nothing on screen that tells them.",
+        missing="The model shows this action taking time or able to fail, and no screen that shows progress or an error.",
+        so="So people cannot tell whether it worked."),
+    "ui-dead-end-screen": T(
+        need="A way on: try again, go back, close, or a link home.", gap="missing", mark="no way on",
+        q="What can the person do here?", a="Nothing that moves them on, as far as the model shows.",
+        missing="The model shows no move off the screen {stage}.",
+        so="So people who arrive there are stuck."),
+    "ui-no-empty-state": T(
+        need="A screen for when the list is empty.", gap="missing", mark="no empty-list screen",
+        q="What does a new user see?", a="The model shows nothing for an empty list.",
+        missing="The model shows {stage} with a list, and nothing for when the list is empty.",
+        so="So a new user may see a blank screen."),
+}
+
+
+def _generic(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]], p: dict[str, str]) -> dict[str, Any]:
+    spec = MECH_SPEC.get(f["check"])
+    moves = _walk_moves(steps, model)
+    problem_i = max((i for i, st in enumerate(steps) if st.get("problem")), default=-1)
+    pm, pt, _r = moves[problem_i] if moves and problem_i >= 0 else (None, None, False)
+    if pt is None and f.get("path") and problem_i > 0:  # the closing step of a path is about its last move
+        pm, pt = moves[problem_i - 1][0], moves[problem_i - 1][1]
+    st_id = steps[problem_i].get("state") if problem_i >= 0 else None
+    m = pm or _machine(model, f.get("machine"))
+    vals = {"stage": _stage(m, st_id) if m and st_id else "this stage", "to": _stage(m, pt["to"]) if pt else "the next stage"}
+    if pt and m:
+        fact = f"The model shows a move in {machine_ref(m)}: {_move_text(pt, m)}"
+        lets = _lets(model, m, pt)
+    elif m and st_id:
+        s = _states(m).get(st_id, {"id": st_id, "kind": "normal"})
+        fact = f"The model shows {_stage(m, st_id)} in {machine_ref(m)}, which is {STATE_KIND_PLAIN.get(s.get('kind'), 'a step along the way')}."
+        lets = ""
+    else:
+        fact = f"The model shows this about {machine_ref(m) if m else 'the project as a whole'}, not about one path."
+        lets = ""
+    if spec:
+        overall = [fact] + ([lets.split(". ")[0].rstrip(".") + "."] if lets else []) + [spec["missing"].format(**vals), spec["so"]]
+        need, gap, mark, q, a = spec["need"], spec["gap"], spec["mark"].format(**vals), spec["q"], spec["a"]
+        line = f"{spec['lead']}: {mark}" if spec.get("lead") else ""
+    else:
+        overall = [fact, _plain_text(p["what"]).rstrip(".") + ".", _plain_text(p["why"])]
+        need, gap, mark, q, a = "What the check expects: " + _plain_text(p["todo"]), "none", "", "What should change?", _plain_text(p["todo"])
+        line = ""
+    out = []
+    for i, (mm, tt, _result) in enumerate(moves, 1):
+        if i - 1 == problem_i:
+            if tt and mm:
+                out.append(_step_rec(i, _move_text(tt, mm), _lets(model, mm, tt), _ev(tt), need, gap, q, a, mark, line))
+            elif m and st_id and st_id in _states(m):  # a step about a stage, not a move
+                out.append(_step_rec(i, f"It reaches {_stage(m, st_id)}.", "The model shows: " + state_explain(m, st_id)["what"], _ev(_states(m)[st_id]),
+                                     need, gap, q, a, mark, line))
+            # a finding about a whole machine or the project has no step of its own: the overall account says it all
+        elif tt and mm:
+            out.append(_ordinary_step(i, model, mm, tt))
+    return {"overall": [s for s in overall if s], "steps": out}
+
+
+BUILDERS = {"privilege-escalation": _escalation, "auth-bypass-path": _bypass, "taint-to-sink": _taint}
+
+
+def model_mechanism(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """How this finding comes about, from what the model records alone: an overall account (3 to 6 sentences) and one
+    step per walk step. Never a fact about the code the model does not hold; `source` says so."""
+    what = plain_finding(f, model)
+    if steps is None:
+        steps = walk_for_finding(f, model, what["what"])
+    built = BUILDERS[f["check"]](f, model, steps) if f["check"] in BUILDERS else None
+    if built is None:
+        built = _generic(f, model, steps, what)
+    built["source"] = "model"
+    return built
+
+
+def mechanism(f: dict[str, Any], model: dict[str, Any], steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The mechanism the report shows: the verifier's or explainer's (checked against the code) where there is one,
+    its gaps filled step by step from the model; otherwise the model's own. Each step says where it came from."""
+    own = model_mechanism(f, model, steps)
+    for s in own["steps"]:
+        s["source"] = "model"
+    got = f.get("verdict_mechanism")
+    if not isinstance(got, dict) or not got.get("overall"):
+        return own
+    src = got.get("source") if got.get("source") in ("verified", "explained") else "verified"
+    overall = got["overall"] if isinstance(got["overall"], list) else [x for x in re.split(r"(?<=[.!?])\s+", str(got["overall"])) if x]
+    by_step = {s["step"]: dict(s, source=src) for s in got.get("steps", []) if isinstance(s, dict) and isinstance(s.get("step"), int)}
+    steps_out = []
+    for s in own["steps"]:
+        mine = by_step.pop(s["step"], None)
+        if mine:
+            if mine.get("mark"):
+                mine["mark"] = _mark(mine["mark"])
+            steps_out.append(mine)
+        else:
+            steps_out.append(s)
+    return {"overall": overall, "steps": steps_out, "source": src, "by": got.get("by", "")}
+
+
+def mechanism_text(mech: dict[str, Any]) -> list[str]:
+    """Every sentence a mechanism shows, in order (for the words a reader may want explained)."""
+    out = list(mech.get("overall", []))
+    for s in mech.get("steps", []):
+        out += [s.get("happens", ""), s.get("lets", ""), s.get("stop", ""), s.get("question", ""), s.get("answer", "")]
+    return [x for x in out if x]

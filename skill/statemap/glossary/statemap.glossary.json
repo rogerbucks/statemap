@@ -849,6 +849,39 @@
       "aliases": [],
       "meaning": "One view a person sees in a user interface.",
       "example": "The checkout page."
+    },
+    {
+      "term": "impersonate",
+      "aliases": [
+        "impersonation",
+        "impersonating",
+        "act as someone else"
+      ],
+      "meaning": "To act as another user, seeing and doing what they can. Meant for support staff, so it needs a strong check on who may use it.",
+      "example": "An admin impersonates a customer to see the problem they reported."
+    },
+    {
+      "term": "no check here",
+      "aliases": [],
+      "meaning": "A place where the code should check something, such as who someone is or what they are allowed to do, and does not check at all.",
+      "example": "A page that changes prices but never asks whether the person is an admin."
+    },
+    {
+      "term": "weak check",
+      "aliases": [
+        "check too weak",
+        "too weak"
+      ],
+      "meaning": "A check that is there but proves less than it should, such as checking that someone is signed in when it should check that they are an admin.",
+      "example": "Any signed-in user passes a check meant to let only admins through."
+    },
+    {
+      "term": "mechanism",
+      "aliases": [
+        "how this happens"
+      ],
+      "meaning": "How a problem comes about, step by step: what lets each step happen and what should have stopped it.",
+      "example": "The mechanism: a feature hands out admin rights, and its only check is that you are signed in."
     }
   ]
 }
