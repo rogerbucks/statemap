@@ -1194,8 +1194,35 @@ def viewer_host(data: dict[str, Any], hid: str, fallback: str, mid_attr: str) ->
     return f'<div class="smv-host" id="{esc(hid)}" {mid_attr} data-g="{esc(blob)}">{fallback}</div>'
 
 
-def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
-    """The part of the state machine this finding is about, drawn inside its own card."""
+def card_data(f: dict[str, Any], ctx: Ctx, number: int | None, tm: TermMarks) -> dict[str, Any]:
+    """A finding card's words as the drawing shows them around itself: plain text, no markup. The HTML card keeps
+    saying the same things (it is what scripting off and print show); when the drawing is built the page hides
+    those parts and the drawing's own frame says them, so they zoom with it."""
+    p = plain.plain_finding(f, ctx.model)
+    clean = lambda t: xml_clean(re.sub(r"[`*]", "", str(t or ""))).strip()  # noqa: E731
+    overall = [clean(x) for x in mech_of(f, ctx).get("overall", []) if clean(x)]
+    summary = " ".join(overall[:2]) if overall and len(" ".join(overall[:2])) <= 300 else (overall[0] if overall else "")
+    return {
+        "n": number, "sev": f["severity"], "sevLabel": sev_label(ctx.style, f["severity"]), "sevColour": ctx.sev_colour(f["severity"]),
+        "title": clean(p["what"]), "summary": summary or clean(p["what"]), "why": clean(p["why"]), "impact": clean(p["impact"]),
+        # every place the finding names (the card's own Technical detail lists up to 12); none is lost when the drawing says them
+        "where": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in f.get("evidence", [])[:12]],
+        "todo": clean(p["todo"]), "sure": clean(p["sure"]),
+        "tech": {"check": f["check"], "id": f["id"], "said": clean(f.get("message")), "suggestion": clean(f.get("suggestion")),
+                 "ruling": clean(f.get("verdict_reason")),
+                 # what the card's Technical detail also holds: the machine's own section, and the path of the finding
+                 "machine": {"t": "machine " + clean(f["machine"]), "h": "#" + ctx.anchor(f["machine"])} if f.get("machine") else None,
+                 "path": " → ".join(clean(x) for x in f.get("path", []) if clean(x))},
+        # the words a reader may not know; the drawing marks the first place each appears and opens its meaning on a press
+        "terms": [{"k": f"{tm.base}-{i}", "term": clean(t["term"]), "meaning": clean(t["meaning"]),
+                   "here": clean(t.get("here") or t.get("example")), "forms": [clean(w) for w in t["found"] if clean(w)]}
+                  for i, t in enumerate(tm.found)],
+    }
+
+
+def focus_drawing(f: dict[str, Any], ctx: Ctx, card: dict[str, Any] | None = None) -> str:
+    """The part of the state machine this finding is about, drawn inside its own card. The first drawing of the card
+    carries the card's words (`card`), which the drawing frames itself with."""
     blocks = []
     for i, (m, keep, on_path) in enumerate(focus_parts(f, ctx)):
         nums = {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
@@ -1214,6 +1241,8 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
         fmid = f'data-fmid="{esc(m["id"])}"'
         if sub["states"]:
             data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
+            if card and i == 0:
+                data["card"] = card
             drawing = viewer_host(data, ctx.host_id("v-" + sid), fallback, fmid)
         else:  # nothing to draw: keep the plain fallback rather than an empty viewer
             drawing = f'<div {fmid}>{fallback}</div>'
@@ -1353,7 +1382,7 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     walk = ""
     if not ruled:
         steps = walk_of(f, ctx)
-        walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx)}{steps_ol(steps)}{how_details(f, ctx, tm)}</div>'
+        walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx, card_data(f, ctx, number, tm))}{steps_ol(steps)}{how_details(f, ctx, tm)}</div>'
                 f'<dl class="plain"><dt>What to do</dt><dd>{mdt(p["todo"])}</dd>'
                 f'<dt>How sure we are</dt><dd>{mdt(p["sure"])}</dd></dl>'
                 '<p class="concern muted">Spot a concern with this one? Note its issue number.</p>')
@@ -1894,7 +1923,7 @@ main{display:block;overflow-wrap:anywhere}header{overflow-wrap:anywhere}main:foc
 h1{font-weight:600;margin:18px 0 4px}h2{margin-top:28px;border-bottom:1px solid var(--line);padding-bottom:4px}
 h3.kind{border-left:6px solid;padding-left:8px}
 .alt{position:absolute;opacity:0}
-nav.alts{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--rule);margin:0;padding:8px 20px}
+nav.alts{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--rule);margin:0;padding:8px 20px}
 nav.alts .in{max-width:1160px;margin:0 auto;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
 nav.alts .views{display:flex;gap:8px}
 nav.alts label{border:1px solid var(--line);border-radius:20px;padding:5px 14px;cursor:pointer;min-height:28px;display:inline-block}

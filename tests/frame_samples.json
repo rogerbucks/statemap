@@ -1,0 +1,492 @@
+{
+ "v-m-f-731f33420e-0": {
+  "title": "Task",
+  "start": [],
+  "path": [],
+  "states": [
+   {
+    "id": "done",
+    "name": "finished",
+    "kind": "normal",
+    "sev": null,
+    "end": false
+   },
+   {
+    "id": "archived",
+    "name": "put away in the archive",
+    "kind": "normal",
+    "sev": "medium",
+    "end": false
+   }
+  ],
+  "boxes": [
+   {
+    "kind": "outside",
+    "name": "Web clients (HTTP)",
+    "purpose": "sends POST /tasks/<tid>/restore",
+    "in": [
+     4
+    ],
+    "out": [],
+    "id": "b1"
+   }
+  ],
+  "edges": [
+   {
+    "n": 4,
+    "f": "archived",
+    "t": "done",
+    "label": "a signed-in user restores an archived task, it comes back as finished",
+    "sentence": "From put away in the archive, if a signed-in user restores an archived task, it comes back as finished, it goes to finished.",
+    "sev": "low",
+    "inferred": false
+   }
+  ],
+  "fails": [],
+  "card": {
+   "n": 32,
+   "sev": "medium",
+   "sevLabel": "Medium",
+   "sevColour": "#9A5B00",
+   "title": "Tasks can be 'archived' and restored from the archive, but nothing ever puts a task in the archive.",
+   "summary": "Tasks have an archived stage, and there is even a page to restore a task from the archive. Nothing ever moves a task into the archive.",
+   "why": "Nothing leads to it, so either the code that should lead there is missing, or the stage is left over and does nothing.",
+   "impact": "The restore button can never do anything, and anyone expecting to archive a finished task cannot.",
+   "where": [
+    {
+     "t": "evals/fixtures/tasks/repo/tasks/board.py:12",
+     "h": "file:///Users/roger/Dev/statemap/evals/fixtures/tasks/repo/tasks/board.py"
+    }
+   ],
+   "todo": "Add the missing way in, or delete the stage if it is no longer needed.",
+   "sure": "Fairly sure. Someone checked the code (claude-opus-5-5) and found the problem is real.",
+   "tech": {
+    "check": "unreachable-state",
+    "id": "F-731f33420e",
+    "said": "State archived in tasks.board:Task cannot be reached from ['new']: no transition leads to it.",
+    "suggestion": "Add the missing transition into it, or remove the state if it is dead.",
+    "ruling": "Status.ARCHIVED is declared (board.py:12) and read by restore (board.py:56), but nothing in the tasks fixture ever assigns it: Task starts NEW, create sets OPEN, complete sets DONE, reopen sets OPEN, restore sets DONE. The README and the line's own comment say the archive is only planned. This is a deliberate planted defect in an eval fixture, so it ships to nobody."
+   },
+   "terms": [
+    {
+     "k": "tm-f-731f33420e-0",
+     "term": "task list",
+     "meaning": "A checklist of the confirmed and uncertain findings, most serious first, each with where it is and what to do.",
+     "here": "Task 1: add an exit from the pending stage.",
+     "forms": [
+      "Tasks",
+      "tasks"
+     ]
+    },
+    {
+     "k": "tm-f-731f33420e-1",
+     "term": "state",
+     "meaning": "One situation a thing can be in at a moment, such as waiting, saved or failed. Drawn as a box.",
+     "here": "An order can be in the states placed, paid and shipped.",
+     "forms": [
+      "stage",
+      "State",
+      "state"
+     ]
+    },
+    {
+     "k": "tm-f-731f33420e-2",
+     "term": "transition",
+     "meaning": "A way to get from one state to another, such as when a payment clears and an order goes from waiting to paid.",
+     "here": "The move from placed to paid happens when the payment comes in.",
+     "forms": [
+      "moves",
+      "move",
+      "transition"
+     ]
+    },
+    {
+     "k": "tm-f-731f33420e-3",
+     "term": "declared",
+     "meaning": "Stated in a plan, a list or a design as something that should be possible, whether or not the code does it.",
+     "here": "A plan says refunds can go from paid to refunded.",
+     "forms": [
+      "planned",
+      "declared"
+     ]
+    },
+    {
+     "k": "tm-f-731f33420e-4",
+     "term": "reachable",
+     "meaning": "Something that at least one route leads to, so it can happen.",
+     "here": "A state some move enters.",
+     "forms": [
+      "reached"
+     ]
+    },
+    {
+     "k": "tm-f-731f33420e-5",
+     "term": "unreachable",
+     "meaning": "Nothing leads to it, so it can never happen.",
+     "here": "A stage that no move enters.",
+     "forms": [
+      "cannot be reached"
+     ]
+    }
+   ]
+  }
+ },
+ "v-m-f-2cbd340f16-0": {
+  "title": "Create order",
+  "start": [
+   "received"
+  ],
+  "path": [
+   1
+  ],
+  "states": [
+   {
+    "id": "received",
+    "name": "an order request has arrived",
+    "kind": "initial",
+    "sev": null,
+    "end": false
+   },
+   {
+    "id": "validated",
+    "name": "the items have been checked",
+    "kind": "normal",
+    "sev": null,
+    "end": false
+   },
+   {
+    "id": "inserted",
+    "name": "the order is saved in the database",
+    "kind": "normal",
+    "sev": null,
+    "end": false
+   }
+  ],
+  "boxes": [
+   {
+    "kind": "outside",
+    "name": "Web clients (HTTP)",
+    "purpose": "sends POST /orders",
+    "in": [
+     1
+    ],
+    "out": [],
+    "id": "b1"
+   }
+  ],
+  "edges": [
+   {
+    "n": 1,
+    "f": "received",
+    "t": "validated",
+    "label": "a signed-in user sends an order and its items pass the check",
+    "sentence": "From an order request has arrived, when a signed-in user sends an order and its items pass the check, it goes to the items have been checked.",
+    "sev": "medium",
+    "inferred": false
+   },
+   {
+    "n": 2,
+    "f": "validated",
+    "t": "inserted",
+    "label": "after the checked items are saved as a new order",
+    "sentence": "From the items have been checked, after the checked items are saved as a new order, it goes to the order is saved in the database.",
+    "sev": null,
+    "inferred": false
+   }
+  ],
+  "fails": [],
+  "card": {
+   "n": 66,
+   "sev": "medium",
+   "sevLabel": "Medium",
+   "sevColour": "#9A5B00",
+   "title": "A step in the function “create order” can fail, but nothing deals with the failure.",
+   "summary": "The new-order page reads the items from the request and checks them, with no error handling of its own. A badly formed request can make it fail.",
+   "why": "When something goes wrong, the program has no plan for it.",
+   "impact": "A crash, a half-finished job or a silent wrong result, with nobody told.",
+   "where": [
+    {
+     "t": "evals/fixtures/shop/repo/shop/api/routes.py:7",
+     "h": "file:///Users/roger/Dev/statemap/evals/fixtures/shop/repo/shop/api/routes.py"
+    }
+   ],
+   "todo": "Say where a failure should go (an error stage, a retry or a message to the user).",
+   "sure": "Not sure. The checker could not settle it from the code, or the checkers disagreed. A bad order request is not caught in the order code, but the web framework that might catch it is not in the code we have.",
+   "tech": {
+    "check": "unhandled-failure",
+    "id": "F-2cbd340f16",
+    "said": "create_order_request in shop.api:create_order can fail (POST /orders), but no transition handles the failure.",
+    "suggestion": "Add failure_to, or a failure transition from the same state.",
+    "ruling": "Nothing in routes.py catches a failure of request.json['items'] or validate_items (routes.py:10), but the web framework, require_user and validate_items come from shop.app, which is not in the repo. Whether a bad body becomes a 400 or a 500 depends on that framework. Settled by reading shop.app's error handling."
+   },
+   "terms": [
+    {
+     "k": "tm-f-2cbd340f16-0",
+     "term": "function",
+     "meaning": "A named piece of code that does one job and can be used from other places.",
+     "here": "A function called save_order stores an order.",
+     "forms": [
+      "function"
+     ]
+    },
+    {
+     "k": "tm-f-2cbd340f16-1",
+     "term": "job",
+     "meaning": "A piece of work that runs by itself in the background, not because a person clicked something.",
+     "here": "A nightly job that deletes old files.",
+     "forms": [
+      "job"
+     ]
+    },
+    {
+     "k": "tm-f-2cbd340f16-2",
+     "term": "state",
+     "meaning": "One situation a thing can be in at a moment, such as waiting, saved or failed. Drawn as a box.",
+     "here": "An order can be in the states placed, paid and shipped.",
+     "forms": [
+      "stage",
+      "state"
+     ]
+    },
+    {
+     "k": "tm-f-2cbd340f16-3",
+     "term": "retry",
+     "meaning": "Trying the same action again after it failed.",
+     "here": "Send the email again if the first attempt fails.",
+     "forms": [
+      "retry"
+     ]
+    },
+    {
+     "k": "tm-f-2cbd340f16-4",
+     "term": "verifier",
+     "meaning": "A reader that opens the code and tries to disprove one finding.",
+     "here": "The verifier searched the whole project for who sets that stage.",
+     "forms": [
+      "checkers",
+      "checker"
+     ]
+    },
+    {
+     "k": "tm-f-2cbd340f16-5",
+     "term": "transition",
+     "meaning": "A way to get from one state to another, such as when a payment clears and an order goes from waiting to paid.",
+     "here": "The move from placed to paid happens when the payment comes in.",
+     "forms": [
+      "transition"
+     ]
+    }
+   ]
+  }
+ },
+ "v-m-f-93e3556de7-0": {
+  "title": "Charge job",
+  "start": [
+   "idle"
+  ],
+  "path": [
+   1,
+   2
+  ],
+  "states": [
+   {
+    "id": "idle",
+    "name": "waiting for a payment request",
+    "kind": "initial",
+    "sev": null,
+    "end": false
+   },
+   {
+    "id": "charging",
+    "name": "trying to charge the card",
+    "kind": "normal",
+    "sev": "info",
+    "end": false
+   },
+   {
+    "id": "charged",
+    "name": "finished trying to charge the card",
+    "kind": "normal",
+    "sev": null,
+    "end": false
+   },
+   {
+    "id": "done",
+    "name": "has announced that the payment worked",
+    "kind": "terminal",
+    "sev": null,
+    "end": true
+   }
+  ],
+  "boxes": [
+   {
+    "kind": "unread",
+    "name": "payments.gateway",
+    "purpose": "its code is not in the repo",
+    "in": [],
+    "out": [
+     2
+    ],
+    "id": "b1"
+   }
+  ],
+  "edges": [
+   {
+    "n": 1,
+    "f": "idle",
+    "t": "charging",
+    "label": "a payment request message arrives",
+    "sentence": "From waiting for a payment request, when a payment request message arrives, it goes to trying to charge the card.",
+    "sev": null,
+    "inferred": false
+   },
+   {
+    "n": 2,
+    "f": "charging",
+    "t": "charged",
+    "label": "the card charge goes through",
+    "sentence": "From trying to charge the card, if the card charge goes through, it goes to finished trying to charge the card.",
+    "sev": "high",
+    "inferred": false
+   },
+   {
+    "n": 3,
+    "f": "charging",
+    "t": "charging",
+    "label": "the charge times out and there are tries left, it tries again",
+    "sentence": "From trying to charge the card, if the charge times out and there are tries left, it tries again, it stays in trying to charge the card.",
+    "sev": null,
+    "inferred": false
+   },
+   {
+    "n": 4,
+    "f": "charging",
+    "t": "charged",
+    "label": "the third try also times out, it carries on as if the charge had worked",
+    "sentence": "From trying to charge the card, if the third try also times out, it carries on as if the charge had worked, it goes to finished trying to charge the card.",
+    "sev": null,
+    "inferred": false
+   },
+   {
+    "n": 5,
+    "f": "charged",
+    "t": "done",
+    "label": "after the trying is over, it announces that the payment worked",
+    "sentence": "From finished trying to charge the card, after the trying is over, it announces that the payment worked, it goes to has announced that the payment worked.",
+    "sev": null,
+    "inferred": false
+   }
+  ],
+  "fails": [],
+  "card": {
+   "n": 12,
+   "sev": "high",
+   "sevLabel": "High",
+   "sevColour": "#C2410C",
+   "title": "When charging the card goes wrong, the payment job has no plan for it: it either crashes or, after three timeouts, says the payment worked.",
+   "summary": "The payment job only plans for one kind of problem: the card company being slow to answer. Any other problem, such as a declined card, is not caught, so the job stops with the order still waiting to be paid.",
+   "why": "When something goes wrong, the program has no plan for it.",
+   "impact": "Orders can get stuck waiting for payment forever, or be marked paid when no money was taken.",
+   "where": [
+    {
+     "t": "evals/fixtures/shop/repo/shop/payments/worker.py:8",
+     "h": "file:///Users/roger/Dev/statemap/evals/fixtures/shop/repo/shop/payments/worker.py"
+    }
+   ],
+   "todo": "Say where a failure should go (an error stage, a retry or a message to the user).",
+   "sure": "Fairly sure. Someone checked the code (claude-opus-5-5) and found the problem is real.",
+   "tech": {
+    "check": "unhandled-failure",
+    "id": "F-93e3556de7",
+    "said": "charge in shop.payments:charge_job can fail (gateway.charge(order_id, total)), but no transition handles the failure.",
+    "suggestion": "Add failure_to, or a failure transition from the same state.",
+    "ruling": "charge() catches only gateway.Timeout (worker.py:12); any other gateway error (a declined card, say) escapes the consumer with no payment.failed event and no failed state, leaving the order in pending_payment. The queue runner (shop.queue) is not in the repo, so no retry or dead-letter is visible. Worse, after three timeouts the loop ends and payment.succeeded is published anyway (line 14)."
+   },
+   "terms": [
+    {
+     "k": "tm-f-93e3556de7-0",
+     "term": "job",
+     "meaning": "A piece of work that runs by itself in the background, not because a person clicked something.",
+     "here": "A nightly job that deletes old files.",
+     "forms": [
+      "job"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-1",
+     "term": "timeout",
+     "meaning": "A limit on how long to wait before giving up.",
+     "here": "Give up on the bank after 30 seconds.",
+     "forms": [
+      "timeouts"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-2",
+     "term": "state",
+     "meaning": "One situation a thing can be in at a moment, such as waiting, saved or failed. Drawn as a box.",
+     "here": "An order can be in the states placed, paid and shipped.",
+     "forms": [
+      "stage",
+      "state"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-3",
+     "term": "retry",
+     "meaning": "Trying the same action again after it failed.",
+     "here": "Send the email again if the first attempt fails.",
+     "forms": [
+      "retry",
+      "retries"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-4",
+     "term": "transition",
+     "meaning": "A way to get from one state to another, such as when a payment clears and an order goes from waiting to paid.",
+     "here": "The move from placed to paid happens when the payment comes in.",
+     "forms": [
+      "transition"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-5",
+     "term": "listener",
+     "meaning": "The part of the program that waits for a message or event and acts on it.",
+     "here": "The email sender listens for order paid.",
+     "forms": [
+      "consumer"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-6",
+     "term": "event",
+     "meaning": "Something that happens and makes a move take place, such as a button press, a message arriving or a timer firing.",
+     "here": "The event payment received moves an order from waiting to paid.",
+     "forms": [
+      "event"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-7",
+     "term": "error state",
+     "meaning": "A state that records that something went wrong, so a failure is not mistaken for success.",
+     "here": "A payment ends in failed.",
+     "forms": [
+      "failed state"
+     ]
+    },
+    {
+     "k": "tm-f-93e3556de7-8",
+     "term": "queue",
+     "meaning": "A line of waiting messages. One part adds to it and another takes from it when it is ready.",
+     "here": "Orders wait in a queue until a worker can pack them.",
+     "forms": [
+      "queue"
+     ]
+    }
+   ]
+  }
+ }
+}

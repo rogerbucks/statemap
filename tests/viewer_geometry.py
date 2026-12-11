@@ -50,7 +50,10 @@ Node.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
 Node.prototype.appendChild = function (n) { this.kids.push(n); return n; };
 global.document = { readyState: 'complete', querySelectorAll: function () { return []; },
   createElementNS: function (ns, tag) { return new Node(tag); },
-  createElement: function () { return { getContext: function () { return { font: '', measureText: function (t) { return { width: t.length * 7 }; } }; } }; } };
+  createElement: function () { return { getContext: function () { return { font: '', measureText: function (t) {
+    var px = parseFloat(String(this.font).split(' ')[1]) || 14.5;  // 7px a character; the frame's folded text, under 9px, in proportion
+    return { width: t.length * (px < 9 ? 7 * px / 14.5 : 7) };
+  } }; } }; } };
 require(process.argv[process.argv.length - 1]);
 function turned(root) {  // every element of the drawn picture that would turn what it holds
   var out = [];
@@ -86,6 +89,7 @@ Object.keys(all).forEach(function (name) {
   ['LR', 'TB'].forEach(function (dir) {
     ['full', 'numbers'].forEach(function (labels) {
       var L = window.SMV.layout(g, { dir: dir, labels: labels }), shapes = [], lines = [], words = [];
+      var info = g.card ? window.SMV.frameRoute(g, L) : null, tgt = info && info.target, own = [];  // the problem the callout points at, and what is its own
       function label(at, l, owner) {
         // What is inked (numbers and words), in the block's own frame, then turned onto the page as the viewer does.
         var left = Infinity, right = 0, top = Infinity, bottom = 0, badges = [];
@@ -113,6 +117,9 @@ Object.keys(all).forEach(function (name) {
         id += ' #' + i;
         lines.push({ id: id, f: e.f, t: e.t, pts: e.pts, gap: e.gap || null, start: !!e.e.start });
         if (e.labelAt) { label(e.labelAt, e.lab, id); }
+        if (tgt && tgt.kind === 'edge' && !e.e.start && !e.e.link && !e.e.fail && (e.e.ns || []).indexOf(tgt.id) >= 0) {
+          own.push(id); own.push('words of ' + id);
+        }
       });
       L.boxes.forEach(function (b) {
         var it = b.it;
@@ -126,6 +133,7 @@ Object.keys(all).forEach(function (name) {
             lines.push({ id: id, f: it.id, t: it.id, pts: rg.pts, gap: rg.gap || null, start: false,
                          shared: labels === 'full' && rg.e.ns.length > 1 });  // one arc for several paths' words
             label(rg.at, rg.lab, id);
+            if (tgt && tgt.kind === 'edge' && (rg.e.ns || []).indexOf(tgt.id) >= 0) { own.push(id); own.push('words of ' + id); }
           });
         } else if (it.kind === 'any') {  // the marker for paths from any stage: a small ring, its words beside it
           shapes.push({ id: it.id, kind: 'circle', cx: b.cx, cy: b.cy, hw: it.R, hh: it.R, rad: it.R, R: it.R, lines: [] });
@@ -139,8 +147,26 @@ Object.keys(all).forEach(function (name) {
         }
       });
       var svg = window.SMV.draw(g, L, { uid: 'x', labels: labels });
+      // The finding's words round the drawing: laid out for a laptop, a phone and a big screen, and with Technical detail and
+      // the first term opened (the text size held, as the viewer does), each also drawn so nothing in it can be turned.
+      var frames = [], frameTurned = [], texts = 0;
+      if (g.card) {
+        [[930, 720], [375, 640], [1500, 1000]].forEach(function (vp, vi) {
+          var scaleOf = function (e) { return Math.min(1, vp[0] / e.w, vp[1] / e.h); }, base = null;
+          (vi ? [{}] : [{}, { tech: true }, { term: 0 }]).forEach(function (open) {
+            if (open.term === 0 && !(g.card.terms || []).length) { return; }
+            var fr = window.SMV.frameSolve(g.card, L, scaleOf, { route: info, open: open, lock: base ? base.fs : 0 });
+            base = base || fr;
+            frames.push({ vp: vp, open: open, fs: fr.fs, arr: fr.arr, s: scaleOf(fr), x0: fr.x0, y0: fr.y0, w: fr.w, h: fr.h, items: fr.items,
+                          leader: fr.leader, callout: fr.callout, ring: fr.ring, anchors: fr.anchors, reveals: fr.reveals });
+            var fsvg = window.SMV.draw(g, L, { uid: 'x', labels: labels, ext: { x0: fr.x0, y0: fr.y0, w: fr.w, h: fr.h }, frame: fr });
+            turned(fsvg).forEach(function (t) { frameTurned.push(t); });
+          });
+        });
+      }
       out[dir + '/' + labels] = { dir: dir, w: L.w, h: L.h, crossings: L.crossings, shapes: shapes, lines: lines, words: words,
-                                  turned: turned(svg), drawn: drawnStages(svg) };
+                                  turned: turned(svg), drawn: drawnStages(svg), frames: frames, frameTurned: frameTurned,
+                                  target: tgt ? { kind: tgt.kind, id: tgt.id, rect: tgt.rect, rad: tgt.rad, own: own, routed: !!info.route } : null };
     });
   });
   res[name] = out;
@@ -296,6 +322,134 @@ def crossings(lines: list) -> int:
 
 
 # ---------- the rules ----------
+
+def seg_seg(p, q, a, b) -> float:
+    """Distance between two segments (zero where they cross)."""
+    def side(u, v, w):
+        return (v[0] - u[0]) * (w[1] - u[1]) - (v[1] - u[1]) * (w[0] - u[0])
+    d1, d2, d3, d4 = side(p, q, a), side(p, q, b), side(a, b, p), side(a, b, q)
+    if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)) and 0 not in (d1, d2, d3, d4):
+        return 0.0
+    return min(seg_point(p, q, a[0], a[1]), seg_point(p, q, b[0], b[1]), seg_point(a, b, p[0], p[1]), seg_point(a, b, q[0], q[1]))
+
+
+FRAME_PAD_MIN = 0.0  # px: every word of the frame stands inside its border
+LEADER_END = 1.0  # px: the leader starts on the outline of what it points at and ends on the callout's edge
+
+
+def inside(r: dict, outer_r: dict, slack: float = 0.5) -> bool:
+    return (r["x"] >= outer_r["x"] - slack and r["y"] >= outer_r["y"] - slack
+            and r["x"] + r["w"] <= outer_r["x"] + outer_r["w"] + slack and r["y"] + r["h"] <= outer_r["y"] + outer_r["h"] + slack)
+
+
+def frame_problems(geo: dict, fr: dict) -> list:
+    """Every broken rule of one finding's frame (its words, the callout and the leader line), against the machine drawn in `geo`.
+
+    - every word, the callout and the title stand inside the frame's border and nowhere on the machine's own canvas;
+    - no two things of the frame overlap, unless one holds the other (words in the callout, words in a term's box);
+    - the leader line starts on the outline of the stage or path it points at and ends on the callout, and touches nothing else:
+      no stage, dark box, path, path words, nor any of the frame's own words (CLEAR px at the least);
+    - where no leader could be routed, the problem is ringed instead, and the ring touches no other stage, path or words;
+    - the text is never turned (checked where it is drawn)."""
+    out = []
+    items = fr["items"]
+    border = {"x": fr["x0"], "y": fr["y0"], "w": fr["w"], "h": fr["h"]}
+    canvas = {"x": 0, "y": 0, "w": geo["w"], "h": geo["h"]}
+    kinds = {it["kind"] for it in items}
+    for it in items:
+        if not inside(it, border):
+            out.append(f"frame {it['kind']} '{it['sec']}' leaves the frame's border")
+        if rect_gap(it, canvas) < CLEAR:
+            out.append(f"frame {it['kind']} '{it['sec']}' is {rect_gap(it, canvas):.1f}px from the drawing")
+    if not inside(fr["callout"], border):
+        out.append("the callout leaves the frame's border")
+    if rect_gap(fr["callout"], canvas) < CLEAR:
+        out.append("the callout is on the drawing")
+    holders = ("callout", "popup")  # a callout holds its words, a term's box holds its words (and a callout may hold a term's box)
+    for i, a in enumerate(items):
+        for b in items[i + 1:]:
+            if (a["kind"] in holders and inside(b, a)) or (b["kind"] in holders and inside(a, b)):
+                continue
+            if rect_gap(a, b) < 0.5:
+                out.append(f"frame {a['kind']} '{a['sec']}' overlaps {b['kind']} '{b['sec']}'")
+    for it in items:  # a thing inside a callout or a term's box stays inside it
+        if it.get("within"):
+            box = [c for c in items if c["kind"] == it["within"] and inside(it, c, 0.5)]
+            if not box:
+                out.append(f"frame {it['kind']} '{it['sec']}' is not inside its {it['within']}")
+    tg = geo.get("target")
+    lead = fr.get("leader")
+    if lead and tg:
+        pieces = list(zip(lead, lead[1:]))
+        first = lead[0]
+        if tg["kind"] == "state":
+            st = next(s for s in geo["shapes"] if s["id"] == tg["id"])
+            d = abs(point_round(first[0], first[1], st))
+            if d > LEADER_END:
+                out.append(f"the leader starts {d:.1f}px from the outline of {tg['id']}")
+        else:
+            r = tg["rect"]
+            if rect_gap({"x": first[0], "y": first[1], "w": 0, "h": 0}, r) > LEADER_END:
+                out.append("the leader does not start on the path it points at")
+        call = fr["callout"]
+        end = lead[-1]
+        if not (call["x"] - 0.5 <= end[0] <= call["x"] + call["w"] + 0.5 and (abs(end[1] - call["y"]) < 0.5 or abs(end[1] - call["y"] - call["h"]) < 0.5)):
+            out.append("the leader does not end on the callout's edge")
+        for p, q in pieces:
+            if not (level(p, q) or upright(p, q)):
+                out.append("a stretch of the leader is neither level nor upright")
+            for s in geo["shapes"]:
+                if tg["kind"] == "state" and s["id"] == tg["id"]:
+                    continue
+                d = dist_seg_shape(p, q, s)
+                if d < CLEAR:
+                    out.append(f"the leader is {d:.1f}px from {s['kind']} {s['id'].replace(chr(0), '')}")
+            for w in geo["words"]:
+                if w["id"] in tg["own"]:
+                    continue
+                d = seg_rect(p, q, w)
+                if d < CLEAR:
+                    out.append(f"the leader is {d:.1f}px from {w['id']}")
+            for ln in geo["lines"]:
+                if ln["id"] in tg["own"]:
+                    continue
+                for a, b in drawn_pieces(ln):
+                    d = seg_seg(p, q, a, b)
+                    if d < CLEAR:
+                        out.append(f"the leader is {d:.1f}px from {ln['id']}")
+            for it in items:
+                if it["kind"] == "callout":
+                    continue
+                d = seg_rect(p, q, it)
+                if d < CLEAR:
+                    out.append(f"the leader is {d:.1f}px from frame {it['kind']} '{it['sec']}'")
+    ring = fr.get("ring")
+    if ring:
+        rs = {"id": "ring", "kind": "stage", "cx": ring["x"] + ring["w"] / 2, "cy": ring["y"] + ring["h"] / 2, "hw": ring["w"] / 2, "hh": ring["h"] / 2,
+              "rad": min(ring["rx"], ring["h"] / 2, ring["w"] / 2), "bw": ring["w"], "bh": ring["h"], "brad": ring["rx"], "lines": []}
+        for s in geo["shapes"]:
+            if tg and tg["kind"] == "state" and s["id"] == tg["id"]:
+                continue
+            d = dist_shape_shape(rs, s)
+            if d < CLEAR:
+                out.append(f"the ring is {d:.1f}px from {s['kind']} {s['id'].replace(chr(0), '')}")
+        for w in geo["words"]:
+            if tg and w["id"] in tg["own"]:
+                continue
+            d = dist_shape_rect(rs, w)
+            if d < CLEAR:
+                out.append(f"the ring is {d:.1f}px from {w['id']}")
+        for ln in geo["lines"]:
+            if tg and ln["id"] in tg["own"]:
+                continue
+            for a, b in drawn_pieces(ln):
+                d = dist_seg_shape(a, b, rs)
+                if d < CLEAR:
+                    out.append(f"the ring is {d:.1f}px from {ln['id']}")
+    if not kinds:
+        out.append("the frame has no words")
+    return out
+
 
 def problems(geo: dict) -> list:
     """Every broken drawing rule in one laid-out drawing, in words."""
@@ -471,6 +625,10 @@ def problems(geo: dict) -> list:
                 d = point_round(dot["cx"], dot["cy"], st)
                 if d > START_REACH:
                     out.append(f"the start dot is {d:.0f}px from {nice[st['id']]}")
+    for t in geo.get("frameTurned", []):
+        out.append(f"the frame's words are turned: {t}")
+    for fr in geo.get("frames", []):
+        out += [f"frame {fr['vp']} {fr['open'] or 'closed'}: {p}" for p in frame_problems(geo, fr)]
     return sorted(set(out))
 
 
