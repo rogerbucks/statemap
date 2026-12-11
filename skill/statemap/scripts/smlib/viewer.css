@@ -74,10 +74,13 @@
 .smv-svg .edge,.smv-svg .node,.smv-svg .smv-label{cursor:pointer;transition:opacity .15s}.smv-svg .smv-bbox,.smv-svg .smv-link{transition:opacity .15s}
 .smv-svg .smv-go{cursor:pointer}.smv-svg .smv-go:hover rect{fill:#202124}
 .smv-svg.smv-hover .edge:not(.smv-near),.smv-svg.smv-hover .node:not(.smv-near),.smv-svg.smv-hover .smv-label:not(.smv-near),.smv-svg.smv-hover .smv-bbox:not(.smv-near),.smv-svg.smv-hover .smv-link:not(.smv-near),.smv-svg.smv-hover .smv-any:not(.smv-near){opacity:.28}
-.smv-svg .node.smv-hit circle.hl-ring{stroke:#1A56DB;stroke-width:3}
-.smv-svg .node:focus-visible circle.hl-ring,.smv-svg .edge:focus-visible path:last-of-type{stroke:#1A56DB;stroke-width:3}
+.smv-svg .node.smv-hit rect.hl-ring{stroke:#1A56DB;stroke-width:3}
+.smv-svg .node:focus-visible rect.hl-ring,.smv-svg .edge:focus-visible path:last-of-type{stroke:#1A56DB;stroke-width:3}
 /* A stage found, focused or followed: its own outline turns blue and thicker as well as the ring outside it */
-.smv-svg .node.smv-hit circle.body,.smv-svg .node:focus-visible circle.body{stroke:#1A56DB;stroke-width:3.5}
+.smv-svg .node.smv-hit rect.body,.smv-svg .node:focus-visible rect.body{stroke:#1A56DB;stroke-width:3.5}
+/* A stage's own outlines keep their colour and weight when the page lights the stage up (its rule colours every rect of a node) */
+svg.sm g.node rect.end-ring{stroke:var(--smv-edge)!important;stroke-width:1.5px!important}
+svg.sm g.node rect.sev-ring{stroke:var(--smv-sev)!important;stroke-width:1.75px!important}
 .smv-svg .edge-row:focus-visible>rect,.smv-svg .smv-go:focus-visible rect{stroke:#1A56DB;stroke-width:2.5}
 .smv-svg g:focus{outline:none}
 .smv.smv-full,.smv:fullscreen{position:fixed;inset:0;z-index:50;border-radius:0;display:flex;flex-direction:column}

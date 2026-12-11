@@ -40,17 +40,20 @@ var out = {};
     L.boxes.forEach(function (b, i) {
       var it = b.it;
       if (it.kind === 'startdot') {
-        shapes.push({ id: it.id, kind: 'dot', cx: b.cx, cy: b.cy, r: it.R, R: it.R, x: b.cx - it.R, y: b.cy - it.R, w: 2 * it.R, h: 2 * it.R });
-      } else if (it.kind === 'state') {
-        shapes.push({ id: it.id, kind: 'circle', cx: b.cx, cy: b.cy, r: it.r, R: it.R, end: it.end,
-                      lines: it.lines.map(function (l) { return l.length * 7; }), x: b.cx - it.R, y: b.cy - it.R, w: 2 * it.R, h: 2 * it.R });
+        shapes.push({ id: it.id, kind: 'dot', cx: b.cx, cy: b.cy, hw: it.R, hh: it.R, rad: it.R, R: it.R,
+                      x: b.cx - it.R, y: b.cy - it.R, w: 2 * it.R, h: 2 * it.R });
+      } else if (it.kind === 'state') {  // a rounded box: its outermost outline's half-sizes and corner radius, and its body
+        shapes.push({ id: it.id, kind: 'stage', cx: b.cx, cy: b.cy, hw: it.hw, hh: it.hh, rad: it.orad, bw: it.bw, bh: it.bh, brad: it.rad,
+                      end: it.end, sev: !!it.sev, lines: it.lines.map(function (l) { return l.length * 7; }), nlines: it.lines.length,
+                      x: b.cx - it.hw, y: b.cy - it.hh, w: 2 * it.hw, h: 2 * it.hh });
         (it.rings || []).forEach(function (rg, k) {  // a path back into the same stage: its hook and its words
           var id = 'ring' + k + ' of ' + it.id;
           lines.push({ id: id, f: it.id, t: it.id, pts: rg.pts, gap: rg.gap, link: false, ns: rg.e.ns, finite: finite(rg.pts) });
           lab(rg.at, rg.lab, id, id);
         });
       } else if (it.kind === 'any') {  // where paths from any stage start: a small ring and its words
-        shapes.push({ id: it.id, kind: 'dot', cx: b.cx, cy: b.cy, r: it.R, R: it.R, x: b.cx - it.R, y: b.cy - it.R, w: 2 * it.R, h: 2 * it.R });
+        shapes.push({ id: it.id, kind: 'dot', cx: b.cx, cy: b.cy, hw: it.R, hh: it.R, rad: it.R, R: it.R,
+                      x: b.cx - it.R, y: b.cy - it.R, w: 2 * it.R, h: 2 * it.R });
         labelsAt.push({ x: it.capAt.x - it.capW / 2, y: it.capAt.y - it.capH / 2, w: it.capW, h: it.capH, n: 'from any stage', owner: it.id });
       } else if (it.kind === 'bbox') {
         var x = b.cx - it.rw / 2, y = b.cy - it.rh / 2;
@@ -59,7 +62,7 @@ var out = {};
       }
     });
     out[dir + '/' + labels] = { w: L.w, h: L.h, nboxes: L.boxes.length, crossings: L.crossings,
-      boxes: shapes.filter(function (s) { return s.kind === 'circle'; }).map(function (s) { return { id: s.id, x: s.x, y: s.y, w: s.w, h: s.h }; }),
+      boxes: shapes.filter(function (s) { return s.kind === 'stage'; }).map(function (s) { return { id: s.id, x: s.x, y: s.y, w: s.w, h: s.h }; }),
       shapes: shapes, labels: labelsAt,
       edges: lines.filter(function (e) { return !e.link && !e.start && e.f !== e.t; }),
       lines: lines };
@@ -84,14 +87,6 @@ def overlap(a, b, gap=0.5):
 def seg_box(p, q, pad=0.0):
     """The thin box a square line segment takes."""
     return {"x": min(p[0], q[0]) - pad, "y": min(p[1], q[1]) - pad, "w": abs(p[0] - q[0]) + 2 * pad, "h": abs(p[1] - q[1]) + 2 * pad}
-
-
-def seg_meets_circle(p, q, cx, cy, r):
-    """Does the segment come closer than r to the centre?"""
-    dx, dy = q[0] - p[0], q[1] - p[1]
-    k = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((cx - p[0]) * dx + (cy - p[1]) * dy) / (dx * dx + dy * dy)))
-    x, y = p[0] + k * dx, p[1] + k * dy
-    return (x - cx) ** 2 + (y - cy) ** 2 < r * r
 
 
 def on_seg(p, q, x):
@@ -146,11 +141,13 @@ class Layout(unittest.TestCase):
         for mode, lay in lays.items():
             shapes, labels, lines = lay["shapes"], lay["labels"], lay["lines"]
             solid = [dict(s, id="shape " + s["id"]) for s in shapes] + [dict(s["tab"], id="kind word of " + s["id"]) for s in shapes if s["kind"] == "box"]
-            for i, a in enumerate(solid):  # circles, boxes and their kind words never overlap one another
+            for i, a in enumerate(solid):  # stages, boxes and their kind words never overlap one another
                 for b in solid[i + 1:]:
-                    self.assertFalse(overlap(a, b), f"{mode}: {a['id']} and {b['id']} overlap")
-                for lab in labels:  # a circle is a circle: words may sit beside it, inside its square corner
-                    hit = vg.circle_rect(a, lab) < 0.5 if a.get("kind") in ("circle", "dot") else overlap(a, lab)
+                    both_round = vg.is_round(a) and vg.is_round(b)
+                    gap = vg.dist_shape_shape(a, b) if both_round else None
+                    self.assertFalse(gap < 0.5 if both_round else overlap(a, b), f"{mode}: {a['id']} and {b['id']} overlap")
+                for lab in labels:  # a stage is a rounded box: words may sit beside it, inside its square corner
+                    hit = vg.round_rect(a, lab) < 0.5 if a.get("kind") in ("stage", "circle", "dot") else overlap(a, lab)
                     self.assertFalse(hit, f"{mode}: the words of {lab['n']} are over {a['id']}")
             for item in solid + labels:  # everything stays on the canvas, so Fit never cuts anything off
                 self.assertGreaterEqual(item["x"], -0.5, f"{mode}: {item} leaves the canvas")
@@ -165,9 +162,9 @@ class Layout(unittest.TestCase):
                 self.assertTrue(ln["finite"], f"{mode}: {ln['id']} has a point that is not a number: {ln['pts']}")
                 for end, sid in ((ln["pts"][0], ln["f"]), (ln["pts"][-1], ln["t"])):  # every line ends on its shape's edge
                     s = by_id[sid]
-                    if s["kind"] in ("circle", "dot"):
-                        dist = ((end[0] - s["cx"]) ** 2 + (end[1] - s["cy"]) ** 2) ** 0.5
-                        self.assertAlmostEqual(dist, s["R"], delta=1, msg=f"{mode}: {ln['id']} ends off the circle {sid}: {end}")
+                    if s["kind"] in ("stage", "circle", "dot"):
+                        dist = vg.point_round(end[0], end[1], s)  # signed: exactly on the outline is zero, corners included
+                        self.assertAlmostEqual(dist, 0, delta=1, msg=f"{mode}: {ln['id']} ends off the outline of {sid}: {end}")
                     else:
                         on_side = (abs(end[0] - s["x"]) < 1 or abs(end[0] - s["x"] - s["w"]) < 1) and s["y"] - 1 <= end[1] <= s["y"] + s["h"] + 1
                         on_top = (abs(end[1] - s["y"]) < 1 or abs(end[1] - s["y"] - s["h"]) < 1) and s["x"] - 1 <= end[0] <= s["x"] + s["w"] + 1
@@ -177,7 +174,7 @@ class Layout(unittest.TestCase):
                     for s in shapes:  # a line never runs over a shape it does not belong to
                         if s["id"] in (ln["f"], ln["t"]):
                             continue
-                        hit = seg_meets_circle(p, q, s["cx"], s["cy"], s["R"] - 0.5) if s["kind"] in ("circle", "dot") else overlap(seg_box(p, q), s, 1)
+                        hit = vg.dist_seg_shape(p, q, s) < -0.5 if s["kind"] in ("stage", "circle", "dot") else overlap(seg_box(p, q), s, 1)
                         self.assertFalse(hit, f"{mode}: {ln['id']} runs over {s['id']}")
                     for lab in labels:  # nor through any words but its own, and those only in the gap left for them
                         own = lab["owner"] == ln["id"]
@@ -188,15 +185,17 @@ class Layout(unittest.TestCase):
                     (gx, gy), (hx, hy) = ln["gap"]
                     lab = next(x for x in labels if x["owner"] == ln["id"])
                     self.assertAlmostEqual(abs(gx - hx) + abs(gy - hy), lab["lu"], delta=1, msg=f"{mode}: {ln['id']}")
-            for s in shapes:  # the name fits inside its circle with 8px clear
-                if s["kind"] != "circle":
+            for s in shapes:  # the name fits inside its box: 14px at the sides, 10px above and below, clear of the corners
+                if s["kind"] != "stage":
                     continue
                 self.assertLessEqual(len(s["lines"]), 3, f"{mode}: {s['id']}")
-                self.assertGreaterEqual(s["r"] * 2, 56 - 0.01)
-                top = -len(s["lines"]) * 16 / 2
-                for k, w in enumerate(s["lines"]):
-                    for dy in (top + k * 16, top + (k + 1) * 16):
-                        self.assertLessEqual((w / 2) ** 2 + dy ** 2, (s["r"] - 8 + 0.01) ** 2, f"{mode}: the name of {s['id']} is not 8px inside its circle")
+                self.assertGreaterEqual(s["bw"], 104 - 0.01, f"{mode}: {s['id']} is narrower than 104")
+                self.assertGreaterEqual(s["bh"], 40 - 0.01, f"{mode}: {s['id']} is shorter than 40")
+                self.assertLessEqual(s["brad"], 14 + 0.01)
+                self.assertLessEqual(s["brad"], s["bh"] / 2 + 0.01, "a corner is never more than half the height")
+                self.assertLessEqual(len(s["lines"]) * 16, s["bh"] - 20 + 0.01, f"{mode}: the name of {s['id']} is not 10px inside its top and bottom")
+                self.assertTrue(all(w <= s["bw"] - 28 + 0.01 for w in s["lines"]), f"{mode}: the name of {s['id']} is not 14px inside its sides")
+                self.assertEqual(vg.problems({"w": 1e6, "h": 1e6, "shapes": [s], "lines": [], "words": []}), [], f"{mode}: {s['id']}")
         return lays
 
     def test_a_small_machine_draws_with_no_crossings_and_nothing_overlapping(self):
@@ -221,13 +220,13 @@ class Layout(unittest.TestCase):
         for mode, lay in self.check_clean(self.CHECK).items():
             self.assertTrue(any(ln["start"] for ln in lay["lines"]), mode)
 
-    def test_a_busy_machine_keeps_words_circles_and_lines_clear(self):
+    def test_a_busy_machine_keeps_words_stages_and_lines_clear(self):
         self.check_clean(self.BUSY)
 
     def test_words_wrap_narrow_and_short_enough_whichever_way_the_drawing_runs(self):
         for mode, lay in self.lay(self.ADMIN).items():
-            if mode.endswith("full"):  # three lines left to right; top to bottom narrower, so up to six
-                most = 3 if mode.startswith("LR") else 6
+            if mode.endswith("full"):  # three lines left to right; top to bottom narrower (160px), so up to four
+                most = 3 if mode.startswith("LR") else 4
                 self.assertTrue(all(lab["lv"] <= most * 15 + 8 for lab in lay["labels"]), f"{mode}: words on too many lines")
         lays = self.lay(self.ADMIN)
         lr = {lab["n"]: lab["lu"] for lab in lays["LR/full"]["labels"] if isinstance(lab["n"], int)}
@@ -239,16 +238,31 @@ class Layout(unittest.TestCase):
                                                "statement and written a summary of the differences, it starts over")])
         for mode, lay in self.check_clean(g).items():  # never cut: long wording wraps and widens a little
             if mode.endswith("full"):
-                most = 3 if mode.startswith("LR") else 6
+                most = 3 if mode.startswith("LR") else 4
                 self.assertTrue(all(lab["lu"] <= 406 for lab in lay["labels"]), "words far wider than their wrapping length")
                 self.assertTrue(all(lab["lv"] <= most * 15 + 8 for lab in lay["labels"]), f"{mode}: words on too many lines")
 
-    def test_long_names_wrap_inside_a_circle_instead_of_stretching_it(self):
+    def test_long_names_wrap_inside_a_box_instead_of_stretching_it(self):
         g = graph(["a_stage_with_a_really_quite_remarkably_long_name_that_goes_on_and_on", "b"],
                   [("a_stage_with_a_really_quite_remarkably_long_name_that_goes_on_and_on", "b", "x " * 60)])
         for lay in self.check_clean(g).values():
-            self.assertTrue(all(len(s["lines"]) <= 3 for s in lay["shapes"] if s["kind"] == "circle"))
-            self.assertTrue(all(s["w"] <= 200 for s in lay["shapes"] if s["kind"] == "circle"), "a circle far wider than its name needs")
+            self.assertTrue(all(len(s["lines"]) <= 3 for s in lay["shapes"] if s["kind"] == "stage"))
+            self.assertTrue(all(s["bw"] <= 200 + 28 + 0.01 for s in lay["shapes"] if s["kind"] == "stage"), "a box far wider than its name needs")
+
+    def test_a_stage_is_a_rounded_box_with_a_name_on_as_few_lines_as_it_can(self):
+        g = graph(["go", "a_name_of_about_six_words_long", "x"], [("go", "a_name_of_about_six_words_long", "a"), ("a_name_of_about_six_words_long", "x", "b")])
+        for lay in self.check_clean(g).values():
+            st = {s["id"]: s for s in lay["shapes"] if s["kind"] == "stage"}
+            self.assertEqual(st["go"]["nlines"], 1)
+            self.assertEqual((st["go"]["bw"], st["go"]["bh"]), (104, 40), "a short name sits in the smallest box")
+            self.assertEqual(st["go"]["brad"], 14)
+            self.assertLessEqual(st["a_name_of_about_six_words_long"]["nlines"], 2, "it does not need three lines")
+
+    def test_a_finishing_stage_and_a_problem_stage_are_drawn_with_a_second_outline(self):
+        js = VIEWER.read_text()
+        self.assertIn("box('end-ring', END_INSET, END_RADIUS", js)
+        self.assertIn("END_INSET = 4, END_RADIUS = 10", js)
+        self.assertIn("box('sev-ring', -RING_GAP, it.rad + RING_GAP", js)
 
     def test_with_words_every_path_has_its_own_line_and_numbers_only_shares_one(self):
         g = graph(["a", "b"], [("a", "b", "one"), ("a", "b", "two"), ("a", "b", "three")])
@@ -264,7 +278,7 @@ class Layout(unittest.TestCase):
         g = graph(["a", "b"], [("a", "b", "go")])
         g["states"][1]["end"] = True
         for lay in self.lay(g).values():
-            ends = {s["id"]: s["end"] for s in lay["shapes"] if s["kind"] == "circle"}
+            ends = {s["id"]: s["end"] for s in lay["shapes"] if s["kind"] == "stage"}
             self.assertEqual(ends, {"a": False, "b": True})
 
     def test_black_boxes_of_every_kind_draw_clear_and_say_which_kind(self):
@@ -308,7 +322,7 @@ class Layout(unittest.TestCase):
                   [("b", "b", f"{self.RING} number {i}") for i in range(5)])
         for mode, lay in self.check_clean(g).items():
             rings = [ln for ln in lay["lines"] if ln["f"] == ln["t"]]
-            # at most two small arcs: top to bottom, five long wordings would swell the circle, so they share two as well
+            # at most two small arcs: top to bottom, five long wordings would swell the box, so they share two as well
             self.assertEqual(len(rings), 2 if mode.endswith("full") else 1, mode)
             self.assertEqual(sorted(n for r in rings for n in r["ns"]), [5, 6, 7, 8, 9], mode)
             self.assertEqual(crossings(rings), 0, mode)
@@ -321,9 +335,9 @@ class Layout(unittest.TestCase):
             want = 1 if mode.endswith("numbers") else 2 if mode.startswith("LR") else 4
             self.assertEqual(len(rings), want, mode)
         lay = self.lay(g)["TB/full"]
-        circle = [s for s in lay["shapes"] if s["id"] == "b"][0]
-        self.assertTrue(any(lab["x"] + lab["w"] < circle["x"] for lab in lay["labels"] if str(lab["n"]).startswith("ring")),
-                        "past what the right side holds, arcs go on the left too, so the circle need not swell")
+        stage = [s for s in lay["shapes"] if s["id"] == "b"][0]
+        self.assertTrue(any(lab["x"] + lab["w"] < stage["x"] for lab in lay["labels"] if str(lab["n"]).startswith("ring")),
+                        "past what the right side holds, arcs go on the left too, so the box need not swell")
 
     def test_a_lone_stage_with_a_long_self_path_fits_its_canvas(self):
         self.check_clean(graph(["only"], [("only", "only", self.RING)]))
@@ -348,7 +362,7 @@ class Layout(unittest.TestCase):
             self.assertEqual(len(lay["edges"]), 5, mode)
             for i, a in enumerate(lay["boxes"]):
                 for b in lay["boxes"][i + 1:]:
-                    self.assertFalse(overlap(a, b), f"{mode}: circles {a['id']} and {b['id']} overlap")
+                    self.assertFalse(overlap(a, b), f"{mode}: stages {a['id']} and {b['id']} overlap")
 
     def test_paths_from_any_stage_and_failures_draw_clear_both_ways(self):
         g = graph(["idle", "busy", "done", "lost", "stopped"],
@@ -495,7 +509,7 @@ class RealDrawings(unittest.TestCase):
                         xs, ys = [p[0] for p in ln["pts"]], [p[1] for p in ln["pts"]]
                         across = (max(xs) - min(xs)) if mode.startswith("LR") else (max(ys) - min(ys))
                         self.assertLessEqual(across, 16, f"{name} {mode}: an arc is small across")
-                        rise = max(((p[0] - sh[sid]["cx"]) ** 2 + (p[1] - sh[sid]["cy"]) ** 2) ** 0.5 for p in ln["pts"]) - sh[sid]["R"]
+                        rise = max(vg.point_round(p[0], p[1], sh[sid]) for p in ln["pts"])
                         self.assertLessEqual(rise, vg.RING_RISE, f"{name} {mode}: an arc is about one word-row high")
                         box = {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}
                         for w in geo["words"]:  # no words inside any arc; its own words just beside it
@@ -558,20 +572,21 @@ class RealDrawings(unittest.TestCase):
     def test_a_box_that_both_starts_and_receives_paths_sits_among_the_stages_it_touches(self):
         for mode, geo in self.lays["evals.run_gold:run"].items():
             boxes = [s for s in geo["shapes"] if s["kind"] == "box"]
-            self.assertEqual(len(boxes), 1, mode)
-            circles = [s for s in geo["shapes"] if s["kind"] == "circle"]
+            self.assertGreaterEqual(len(boxes), 1, mode)  # one, or a copy beside each stage it touches where that saves long dotted lines
+            stages = [s for s in geo["shapes"] if s["kind"] == "stage"]
             along = (lambda s: s["x"] + s["w"] / 2) if mode.startswith("LR") else (lambda s: s["y"] + s["h"] / 2)
-            first, last = min(c["cx"] if mode.startswith("LR") else c["cy"] for c in circles), \
-                max(c["cx"] if mode.startswith("LR") else c["cy"] for c in circles)
-            self.assertTrue(first < along(boxes[0]) < last, mode)
+            first, last = min(c["cx"] if mode.startswith("LR") else c["cy"] for c in stages), \
+                max(c["cx"] if mode.startswith("LR") else c["cy"] for c in stages)
+            if len(boxes) == 1:  # drawn once, among the stages it touches; copies sit each beside its own stage instead
+                self.assertTrue(first < along(boxes[0]) < last, mode)
 
 
 class Checker(unittest.TestCase):
     """The geometric check itself sees the rules it claims to."""
 
     def geo(self, **extra):
-        circle = {"id": "a", "kind": "circle", "cx": 100, "cy": 100, "r": 30, "R": 30, "lines": []}
-        g = {"w": 600, "h": 400, "shapes": [circle], "lines": [], "words": []}
+        stage = {"id": "a", "kind": "stage", "cx": 100, "cy": 100, "hw": 52, "hh": 20, "rad": 14, "bw": 104, "bh": 40, "brad": 14, "lines": []}
+        g = {"w": 600, "h": 400, "shapes": [stage], "lines": [], "words": []}
         g.update(extra)
         return g
 
@@ -839,11 +854,11 @@ class Component(unittest.TestCase):
         for word in ("'outside system'", "'sub-process'", "'not read'"):
             self.assertIn(word, self.js)
 
-    def test_the_walk_can_light_up_circles_and_words(self):
+    def test_the_walk_can_light_up_stages_and_words(self):
         page = (VIEWER.parent / "render.py").read_text()
-        self.assertIn("svg.sm .node.hl-now circle.hl-ring", page)
+        self.assertIn("svg.sm .node.hl-now rect", page)  # a stage's body and halo are rects: this one rule lights them
         self.assertIn("svg.sm .edge-row.hl-now text.w", page)
-        self.assertIn("'class': 'hl-ring'", self.js)
+        self.assertIn("box('hl-ring'", self.js)
         self.assertIn("'class': 'w'", self.js)
 
     def test_the_minimap_carries_no_marks_a_walk_lights_up(self):
@@ -1598,7 +1613,7 @@ def contrast(a, b):
 
 
 class StageColours(unittest.TestCase):
-    """Stages are pale circles with a dark outline and dark names; the stage being followed or focused stands out."""
+    """Stages are pale rounded boxes with a dark outline and dark names; the stage being followed or focused stands out."""
 
     @classmethod
     def setUpClass(cls):
@@ -1608,10 +1623,10 @@ class StageColours(unittest.TestCase):
 
     def test_a_stage_is_pale_with_a_dark_outline_and_dark_words(self):
         self.assertIn("state: '#E6ECF7', stateLine: '#2B3A67', stateText: '#1B2547'", self.js)
-        self.assertNotIn("state: '#5F6368'", self.js, "no flat grey circles")
+        self.assertNotIn("state: '#5F6368'", self.js, "no flat grey stages")
         self.assertIn("stroke: edge, 'stroke-width': quiet ? 1 : 2", self.js, "a 2px outline")
-        self.assertIn("'end-ring', cx: b.cx, cy: b.cy, r: rr.toFixed(1), fill: 'none', stroke: edge", self.js,
-                      "an end's second ring is drawn in the outline's colour, not the pale fill")
+        self.assertIn("box('end-ring', END_INSET, END_RADIUS, { fill: 'none', stroke: edge", self.js,
+                      "an end's second outline is drawn in the outline's colour, not the pale fill")
 
     def test_the_stage_colours_pass_aa_on_the_drawings_ground(self):
         ground = "#FAFAF9"
@@ -1623,9 +1638,12 @@ class StageColours(unittest.TestCase):
         self.assertGreaterEqual(contrast("#1A56DB", ground), 3, "the focus outline on the ground")
 
     def test_a_found_focused_or_followed_stage_has_a_blue_thicker_outline(self):
-        self.assertIn(".smv-svg .node.smv-hit circle.body,.smv-svg .node:focus-visible circle.body{stroke:#1A56DB;stroke-width:3.5}", self.css)
-        self.assertIn("svg.sm .node.hl-done circle.body,svg.sm .node.hl-now circle.body{stroke:HLCOL!important;stroke-width:3.5!important}", self.page)
-        self.assertIn("svg.sm .node.hl-problem circle.body{stroke:PROBLEMCOL!important", self.page)
+        self.assertIn(".smv-svg .node.smv-hit rect.body,.smv-svg .node:focus-visible rect.body{stroke:#1A56DB;stroke-width:3.5}", self.css)
+        self.assertIn("svg.sm .node.hl-done rect,svg.sm .node.hl-now rect{stroke:HLCOL!important", self.page)
+        self.assertIn("svg.sm .node.hl-problem rect{stroke:PROBLEMCOL!important", self.page)
+        # the page's rule colours every rect of a lit stage: its second outlines keep their own colour and weight
+        self.assertIn("svg.sm g.node rect.end-ring{stroke:var(--smv-edge)!important", self.css)
+        self.assertIn("svg.sm g.node rect.sev-ring{stroke:var(--smv-sev)!important", self.css)
 
     def test_the_plain_fallback_draws_its_stages_the_same_way(self):
         style = json.loads((ROOT / "skill/statemap/style/statemap.style.json").read_text())
@@ -1919,8 +1937,8 @@ var out = {};
   if (n.tag === 'g' && /\bnode\b/.test(n.attrs['class'] || '')) {
     var o = { rings: [], text: [] };
     n.kids.forEach(function (k) {
-      if (k.tag === 'circle' && k.attrs['class'] === 'body') { o.fill = k.attrs.fill; o.stroke = k.attrs.stroke; }
-      if (k.tag === 'circle' && k.attrs['class'] === 'sev-ring') { o.rings.push(k.attrs.stroke); }
+      if (k.tag === 'rect' && k.attrs['class'] === 'body') { o.fill = k.attrs.fill; o.stroke = k.attrs.stroke; }
+      if (k.tag === 'rect' && k.attrs['class'] === 'sev-ring') { o.rings.push(k.attrs.stroke); }
       if (k.tag === 'text') { o.text.push(k.attrs.fill); }
     });
     o.label = n.attrs['aria-label'];

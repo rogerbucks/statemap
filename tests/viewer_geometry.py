@@ -2,19 +2,21 @@
 directions and both wording modes, and lists every place the drawing rules are broken.
 
 Rules checked (the owner's drawing rules):
-- nothing overlaps anything it is not part of: circles, boxes (with the kind word above them), word blocks and line
-  segments; a line may touch only its own two ends, and its own words only in the gap left for them;
-- no text outside its shape: a name inside its circle with 8px clear, a box's name and purpose inside the box,
+- nothing overlaps anything it is not part of: stages (rounded boxes, corner-aware), dark boxes (with the kind word
+  above them), word blocks and line segments; a line may touch only its own two ends, and its own words only in the
+  gap left for them;
+- no text outside its shape: a stage's name on at most three lines inside its box with the padding clear (14px at the
+  sides, 10px above and below) and clear of the rounded corners, a dark box's name and purpose inside the box,
   a path's words inside their block;
 - no two parallel line segments of different paths closer than 6px;
 - the start dot within 80px of the stage it points at;
 - every word block within 12px of a drawn part of its own line or arc, measured from what is inked (numbers and
   words, not the block's padding), and its path numbers within 12px too: top to bottom every row of numbers (but
   for an arc several paths share), left to right the nearest;
-- a path back into the same stage is a small arc: it rises no more than 20px above its circle;
+- a path back into the same stage is a small arc: it rises no more than 20px above the stage's outline;
 - no two dark boxes in one drawing's data with the same kind and name (one box per outside part);
 - no line jogs across the flow by less than 14px;
-- everything on the canvas, every line ending on its shapes, every segment level or upright;
+- everything on the canvas, every line ending exactly on its shape's outline, every segment level or upright;
 - words always read level: nothing in the drawn picture is turned (no rotate, no matrix, no upright writing mode).
 
 Run it on a file of drawings: python3 tests/viewer_geometry.py drawings.json  (a JSON object of name -> drawing data).
@@ -34,7 +36,8 @@ CLEAR = 2.0  # px between unrelated things, at the least
 PARALLEL = 6.0  # px between parallel segments of different paths, at the least
 START_REACH = 80.0  # px from the start dot to the edge of its stage, at most
 OWN_REACH = 12.0  # px from a word block to its own line, at most
-RING_RISE = 20.0  # px an arc back into its stage rises above the circle, at most
+RING_RISE = 20.0  # px an arc back into its stage rises above the stage's outline, at most
+PAD_X, PAD_Y, LINE_H, TEXT_CLEAR = 14.0, 10.0, 16.0, 4.0  # a stage's padding, its line height, and how far a name stays from a corner's curve
 JOG = 14.0  # px: a step across the flow shorter than this reads as a mistake (two 7px rounded corners)
 
 # Text is measured as 7px a character, as in the other layout tests. A very small stand-in for the page's document lets
@@ -97,9 +100,10 @@ Object.keys(all).forEach(function (name) {
       L.boxes.forEach(function (b) {
         var it = b.it;
         if (it.kind === 'startdot') {
-          shapes.push({ id: it.id, kind: 'dot', cx: b.cx, cy: b.cy, R: it.R });
-        } else if (it.kind === 'state') {
-          shapes.push({ id: it.id, kind: 'circle', cx: b.cx, cy: b.cy, r: it.r, R: it.R, lines: it.lines.map(W) });
+          shapes.push({ id: it.id, kind: 'dot', cx: b.cx, cy: b.cy, hw: it.R, hh: it.R, rad: it.R, R: it.R });
+        } else if (it.kind === 'state') {  // a rounded box: half-sizes and corner radius of its outermost outline
+          shapes.push({ id: it.id, kind: 'stage', cx: b.cx, cy: b.cy, hw: it.hw, hh: it.hh, rad: it.orad, bw: it.bw, bh: it.bh,
+                        brad: it.rad, lines: it.lines.map(W), sev: !!it.sev, end: !!it.end });
           (it.rings || []).forEach(function (rg, k) {
             var id = 'path ' + rg.e.ns.join('+') + ' back into ' + it.id;
             lines.push({ id: id, f: it.id, t: it.id, pts: rg.pts, gap: rg.gap || null, start: false,
@@ -107,7 +111,7 @@ Object.keys(all).forEach(function (name) {
             label(rg.at, rg.lab, id);
           });
         } else if (it.kind === 'any') {  // the marker for paths from any stage: a small ring, its words beside it
-          shapes.push({ id: it.id, kind: 'circle', cx: b.cx, cy: b.cy, r: it.R, R: it.R, lines: [] });
+          shapes.push({ id: it.id, kind: 'circle', cx: b.cx, cy: b.cy, hw: it.R, hh: it.R, rad: it.R, R: it.R, lines: [] });
           var cw = it.capW, ch = it.capH;  // never turned: above the ring left to right, beside it top to bottom
           words.push({ id: 'words of the marker for ' + it.forId, owner: it.id, x: it.capAt.x - cw / 2, y: it.capAt.y - ch / 2,
                        w: cw, h: ch, lu: cw, lv: ch, left: 0, right: 0, bottom: 0, ink: null, badges: [] });
@@ -156,12 +160,34 @@ def point_rect(px: float, py: float, r: dict) -> float:
     return math.hypot(dx, dy)
 
 
-def circle_rect(c: dict, r: dict) -> float:
-    return point_rect(c["cx"], c["cy"], r) - c["R"]
+def is_round(s: dict) -> bool:
+    """A stage (rounded box), a marker or the start dot (circles): all are an inner rectangle grown by a corner radius."""
+    return s.get("kind", "box") != "box"
 
 
-def circle_circle(a: dict, b: dict) -> float:
-    return math.hypot(a["cx"] - b["cx"], a["cy"] - b["cy"]) - a["R"] - b["R"]
+def inner(s: dict) -> dict:
+    """The rectangle a rounded shape is grown from (a circle's is a point)."""
+    return {"x": s["cx"] - (s["hw"] - s["rad"]), "y": s["cy"] - (s["hh"] - s["rad"]), "w": 2 * (s["hw"] - s["rad"]),
+            "h": 2 * (s["hh"] - s["rad"])}
+
+
+def outer(s: dict) -> dict:
+    """The rectangle that holds a rounded shape."""
+    return {"x": s["cx"] - s["hw"], "y": s["cy"] - s["hh"], "w": 2 * s["hw"], "h": 2 * s["hh"]}
+
+
+def round_rect(c: dict, r: dict) -> float:
+    """Distance from a rounded shape's outline to a rectangle; negative when they overlap."""
+    return rect_gap(inner(c), r) - c["rad"]
+
+
+def round_round(a: dict, b: dict) -> float:
+    return rect_gap(inner(a), inner(b)) - a["rad"] - b["rad"]
+
+
+def point_round(px: float, py: float, s: dict) -> float:
+    """Signed distance from a point to a rounded shape's outline: negative inside."""
+    return point_rect(px, py, inner(s)) - s["rad"]
 
 
 def seg_point(p, q, x, y) -> float:
@@ -183,24 +209,24 @@ def shape_rects(s: dict) -> list:
 
 
 def dist_shape_shape(a: dict, b: dict) -> float:
-    if a["kind"] != "box" and b["kind"] != "box":
-        return circle_circle(a, b)
+    if is_round(a) and is_round(b):
+        return round_round(a, b)
     if a["kind"] == "box" and b["kind"] == "box":
         return min(rect_gap(x, y) for x in shape_rects(a) for y in shape_rects(b))
-    c, bx = (a, b) if a["kind"] != "box" else (b, a)
-    return min(circle_rect(c, r) for r in shape_rects(bx))
+    c, bx = (a, b) if is_round(a) else (b, a)
+    return min(round_rect(c, r) for r in shape_rects(bx))
 
 
 def dist_shape_rect(s: dict, r: dict) -> float:
     if s["kind"] == "box":
         return min(rect_gap(x, r) for x in shape_rects(s))
-    return circle_rect(s, r)
+    return round_rect(s, r)
 
 
 def dist_seg_shape(p, q, s: dict) -> float:
     if s["kind"] == "box":
         return min(seg_rect(p, q, r) for r in shape_rects(s))
-    return seg_point(p, q, s["cx"], s["cy"]) - s["R"]
+    return seg_rect(p, q, inner(s)) - s["rad"]
 
 
 def drawn_pieces(ln: dict) -> list:
@@ -279,7 +305,7 @@ def problems(geo: dict) -> list:
 
     # Everything on the canvas.
     for s in shapes:
-        rects = shape_rects(s) or [{"x": s["cx"] - s["R"], "y": s["cy"] - s["R"], "w": 2 * s["R"], "h": 2 * s["R"]}]
+        rects = shape_rects(s) or [outer(s)]
         for r in rects:
             if r["x"] < -0.5 or r["y"] < -0.5 or r["x"] + r["w"] > geo["w"] + 0.5 or r["y"] + r["h"] > geo["h"] + 0.5:
                 out.append(f"{nice[s['id']]} leaves the canvas")
@@ -289,12 +315,21 @@ def problems(geo: dict) -> list:
 
     # Text inside its shape.
     for s in shapes:
-        if s["kind"] == "circle":
-            top = -len(s["lines"]) * 16 / 2
-            for k, w in enumerate(s["lines"]):
-                for dy in (top + k * 16, top + (k + 1) * 16):
-                    if (w / 2) ** 2 + dy ** 2 > (s["r"] - 8 + 0.01) ** 2:
-                        out.append(f"the name of {nice[s['id']]} is not 8px inside its circle")
+        if s["kind"] == "stage":
+            n = len(s["lines"])
+            if n > 3:
+                out.append(f"the name of {nice[s['id']]} is on {n} lines")
+            if s["bw"] < 104 - 0.01 or s["bh"] < 40 - 0.01:
+                out.append(f"{nice[s['id']]} is smaller than 104 x 40")
+            if any(w > s["bw"] - 2 * PAD_X + 0.01 for w in s["lines"]) or n * LINE_H > s["bh"] - 2 * PAD_Y + 0.01:
+                out.append(f"the name of {nice[s['id']]} is not inside its padding")
+            body = {"cx": s["cx"], "cy": s["cy"], "hw": s["bw"] / 2, "hh": s["bh"] / 2, "rad": s["brad"]}
+            top = s["cy"] - n * LINE_H / 2
+            for k, w in enumerate(s["lines"]):  # each line's four corners stay inside the rounded outline, clear of it
+                for x in (s["cx"] - w / 2, s["cx"] + w / 2):
+                    for y in (top + k * LINE_H, top + (k + 1) * LINE_H):
+                        if point_round(x, y, body) > -TEXT_CLEAR + 0.01:
+                            out.append(f"the name of {nice[s['id']]} runs into a corner of its box")
         elif s["kind"] == "box":
             if any(t > s["w"] - 2 * 12 + 0.5 for t in s["text"]) or s["textH"] > s["h"] - 2 * 9 + 0.5:
                 out.append(f"the words of {nice[s['id']]} run outside it")
@@ -313,7 +348,7 @@ def problems(geo: dict) -> list:
             if not s:
                 out.append(f"{ln['id']} ends at {sid}, which is not drawn")
                 continue
-            d = dist_seg_shape(end, end, s) if s["kind"] != "box" else min(abs(point_rect(end[0], end[1], r)) for r in shape_rects(s)[:1])
+            d = point_round(end[0], end[1], s) if is_round(s) else min(abs(point_rect(end[0], end[1], r)) for r in shape_rects(s)[:1])
             if abs(d) > 1:
                 out.append(f"{ln['id']} ends {d:.1f}px off {nice[sid]}")
         for p, q in zip(pts, pts[1:]):
@@ -390,17 +425,17 @@ def problems(geo: dict) -> list:
                     break
     for ln in lines:
         s = by_id.get(ln["f"])
-        if ln["f"] == ln["t"] and s and s["kind"] == "circle":
-            rise = max(math.hypot(p[0] - s["cx"], p[1] - s["cy"]) for p in ln["pts"]) - s["R"]
+        if ln["f"] == ln["t"] and s and s["kind"] == "stage":
+            rise = max(point_round(p[0], p[1], s) for p in ln["pts"])
             if rise > RING_RISE:
-                out.append(f"{ln['id']} rises {rise:.0f}px above its circle")
+                out.append(f"{ln['id']} rises {rise:.0f}px above its stage")
 
     # The start dot sits just before its stage.
     for ln in lines:
         if ln["start"]:
             dot, st = by_id.get(ln["f"]), by_id.get(ln["t"])
             if dot and st:
-                d = math.hypot(dot["cx"] - st["cx"], dot["cy"] - st["cy"]) - st["R"]
+                d = point_round(dot["cx"], dot["cy"], st)
                 if d > START_REACH:
                     out.append(f"the start dot is {d:.0f}px from {nice[st['id']]}")
     return sorted(set(out))
