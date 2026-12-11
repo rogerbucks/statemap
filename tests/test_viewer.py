@@ -1750,6 +1750,15 @@ out.modes = [];
   });
 });
 out.tie = [S.toolbarMode(0.5, 0.5, false), S.toolbarMode(0.5, 0.5 - 1e-9, false), S.toolbarMode(0.5, 0.49, false), S.toolbarMode(0.49, 0.5, false)];
+// modeScales: the two fitted scales, then the mode they choose, for tall, wide and small drawings
+out.ms = {};
+[['tall', 233, 4000], ['wide', 2571, 595], ['small', 100, 80], ['big', 1249, 1858]].forEach(function (d) {
+  var l = { w: d[1], h: d[2] }, dm = { bw: 46, th: 43 };
+  var sc = S.modeScales(l, 930, 768, dm, false, null);
+  out.ms[d[0]] = { sc: sc, mode: S.toolbarMode(sc.top, sc.side, false), wide: S.modeScales(l, 930, 768, { bw: 200, th: 43 }, false, null) };
+});
+out.msFull = [S.modeScales({ w: 233, h: 4000 }, 930, 768, { bw: 46, th: 43 }, false, { h: 600, mode: 'top' }),
+              S.modeScales({ w: 233, h: 4000 }, 930, 768, { bw: 46, th: 43 }, false, { h: 600, mode: 'side' })];
 out.aria = [S.toolbarAria('side'), S.toolbarAria('top')];
 out.extra = [S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 43) - S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 0),
              S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 43), S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 0),
@@ -1837,10 +1846,10 @@ class ViewRules(unittest.TestCase):
         self.assertEqual(self.r["dir"], ["TB", "LR", "LR", "TB", "TB"])
         self.assertNotIn("1.15", self.js, "no bias towards left to right")
         self.assertIn("opts.dir = pickDir(lr, tb);", self.js)
-        port = self.js[self.js.index("function modeScales("):self.js.index("function chooseMode(")]
+        port = self.js[self.js.index("function modeScales("):self.js.index("function toolbarAria(")]
         self.assertNotIn("miniState()", port, "it opens whole, so no map takes room beside it")
-        self.assertIn("portHeight(l, W, 0)", port, "the height the view will really have, with the toolbar above it")
-        self.assertIn("portHeight(l, W - dims.bw, dims.th)", port, "and with the toolbar beside it, the row's height given back")
+        self.assertIn("openHeight(l, W, ih, onPhone, 0, 0)", port, "the height the view will really have, with the toolbar above it")
+        self.assertIn("openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th)", port, "and with the toolbar beside it, the row's height given back")
         self.assertIn("Math.max(sc.top, sc.side)", self.js, "a drawing opens the way round it shows largest with the toolbar where it suits")
 
     def test_every_drawing_opens_whole_fitted_to_the_screen(self):
@@ -1904,7 +1913,7 @@ class ViewRules(unittest.TestCase):
         # the whole viewer still fits the screen as it does today: the column's view plus what is around it, less the row
         for m in self.r["modes"]:
             self.assertLessEqual(m["top"], 1)
-        self.assertIn("portHeight(l, W - dims.bw, dims.th)", self.js)
+        self.assertIn("openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th)", self.js)
         self.assertIn("portHeight(lay, stage.clientWidth - sideW(), barMode === 'side' ? dims.th : 0)", self.js)
 
     def test_a_zoomed_drawing_keeps_its_mode_and_the_mode_is_chosen_where_the_drawing_is_refitted(self):
@@ -1913,7 +1922,7 @@ class ViewRules(unittest.TestCase):
         self.assertNotIn("chooseMode", resized, "a drawing the reader moved is not refitted, so its toolbar stays")
         self.assertIn("chooseMode();\n      fit(1);", self.js[self.js.index("function opening()"):self.js.index("function fit(most)")])
         self.assertEqual(self.js.count("setTimeout(function () { chooseMode(); fit();"), 4, "full screen in and out, whichever way it is reached")
-        self.assertIn("if (p.labels !== labelsSeen)", self.js, "Show labels widens the column: an untouched drawing is fitted again")
+        self.assertIn("var changed = p.labels !== labelsSeen", self.js, "Show labels widens the column: an untouched drawing is fitted again")
         self.assertIn("if (phone()) { setBarMode('top'); }", self.js, "crossing to a phone folds the toolbar back into its place")
 
     def test_the_column_overflows_into_more_in_the_order_the_row_does(self):
@@ -1934,13 +1943,35 @@ class ViewRules(unittest.TestCase):
         self.assertIn("bar.scrollWidth > bar.clientWidth + 1", reflow, "the row spills as before")
         self.assertIn("bar.style.height = view.offsetHeight + 'px'", reflow, "the column is as tall as the view, never taller")
 
+    def test_the_mode_choice_from_the_real_scales(self):
+        ms = self.r["ms"]
+        self.assertEqual(ms["tall"]["mode"], "side", "a tall drawing fitted by height leaves blank strips: the column takes them")
+        self.assertGreaterEqual(ms["tall"]["sc"]["side"], ms["tall"]["sc"]["top"])
+        self.assertEqual(ms["wide"]["mode"], "top", "a wide drawing fitted by width would lose by the column")
+        self.assertLess(ms["wide"]["sc"]["side"], ms["wide"]["sc"]["top"])
+        self.assertEqual(ms["small"]["mode"], "side", "a small drawing at actual size loses nothing")
+        self.assertEqual(ms["small"]["sc"], {"top": 1, "side": 1})
+        self.assertLessEqual(ms["tall"]["wide"]["side"], ms["tall"]["sc"]["side"], "a wider column never makes the drawing larger")
+        full_top, full_side = self.r["msFull"]
+        self.assertGreaterEqual(full_top["side"], full_top["top"], "in full screen from the row, the freed row height is added")
+        self.assertLessEqual(full_side["top"], full_side["side"], "the view already stands with the column: the row would take its height")
+        self.assertIn("modeScales(l, W, window.innerHeight, dims, phone(), isFull() ? snap : null)", self.js)
+        self.assertIn("modeScales: modeScales", self.js)
+
+    def test_labels_turned_on_widen_a_column_that_is_not_refitted(self):
+        pc = self.js[self.js.index("this.prefsChanged = function"):self.js.index("var labelsSeen = null;")]
+        self.assertIn("measureBar(); bar.style.width = dims.bw + 'px';", pc, "the column is measured again and takes its new width")
+        self.assertIn("barMode === 'side'", pc)
+        self.assertIn("apply()", pc, "a zoomed or panned drawing takes the new view size")
+
     def test_the_toolbar_says_which_way_it_runs(self):
         self.assertEqual(self.r["aria"], ["vertical", "horizontal"])
         self.assertIn("bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-orientation', 'horizontal');", self.js)
         mode = self.js[self.js.index("function setBarMode("):self.js.index("function measureBar(")]
         self.assertIn("bar.setAttribute('aria-orientation', toolbarAria(m));", mode)
         self.assertIn("stage.insertBefore(bar, stage.firstChild)", mode, "beside the view, first in focus order as before")
-        self.assertIn("wrapEl.insertBefore(bar, menu)", mode, "the row goes back above the drawing")
+        self.assertIn("wrapEl.insertBefore(bar, stage); wrapEl.insertBefore(menu, stage)", mode, "the row goes back above the drawing, the menu after it")
+        self.assertIn("stage.insertBefore(menu, bar.nextSibling)", mode, "the menu follows the column in focus order")
 
     def test_the_column_looks_like_the_row_turned_and_the_menu_and_find_open_beside_it(self):
         css = (VIEWER.parent / "viewer.css").read_text()

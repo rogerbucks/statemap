@@ -1384,6 +1384,21 @@
     if (onPhone) { return 'top'; }
     return sideScale >= topScale - 1e-6 ? 'side' : 'top';
   }
+  // The scale a layout `l` fits at with the toolbar each way, in a stage `W` wide on a screen `ih` high; `dims` holds the
+  // column's width (bw) and the row's height (th). `full` ({ h, mode }) is the view's height and mode in full screen, where
+  // the screen decides the height rather than openHeight.
+  function modeScales(l, W, ih, dims, onPhone, full) {
+    var top, side;
+    if (full && full.h) {
+      top = { w: W, h: full.mode === 'side' ? full.h - dims.th : full.h };
+      side = { w: W - dims.bw, h: full.mode === 'side' ? full.h : full.h + dims.th };
+    } else {
+      top = { w: W, h: openHeight(l, W, ih, onPhone, 0, 0) };
+      side = { w: W - dims.bw, h: openHeight(l, W - dims.bw, ih, onPhone, 0, dims.th) };
+    }
+    [top, side].forEach(function (p) { p.w = Math.max(1, p.w); p.h = Math.max(1, p.h); });
+    return { top: fitScale(l, top), side: fitScale(l, side) };
+  }
   function toolbarAria(mode) { return mode === 'side' ? 'vertical' : 'horizontal'; }
   var BAR_BW = 46, BAR_TH = 43;  // a column's width and a row's height, until they can be measured
   // Which controls go into More so the rest, and More, fit `room` along the toolbar (px). `sizes` holds each control's
@@ -1889,8 +1904,9 @@
       barMode = m;
       wrapEl.classList.toggle('smv-side', m === 'side');
       bar.setAttribute('aria-orientation', toolbarAria(m));
-      if (m === 'side') { stage.insertBefore(bar, stage.firstChild); bar.style.width = dims.bw + 'px'; }
-      else { wrapEl.insertBefore(bar, menu); bar.style.height = ''; bar.style.width = ''; }
+      // The More menu stands right after the toolbar in the page's order, so Tab goes from More into its items
+      if (m === 'side') { stage.insertBefore(bar, stage.firstChild); stage.insertBefore(menu, bar.nextSibling); bar.style.width = dims.bw + 'px'; }
+      else { wrapEl.insertBefore(bar, stage); wrapEl.insertBefore(menu, stage); bar.style.height = ''; bar.style.width = ''; }
       if (was && was !== document.activeElement && document.body.contains(was)) {
         try { was.focus({ preventScroll: true }); } catch (err) { was.focus(); }
       }
@@ -1912,25 +1928,17 @@
     }
     // The fitted scale of a layout with the toolbar each way. `snap` is the view's height and the mode it stood in
     // before anything was measured (in full screen the view's height is whatever the screen leaves).
-    function modeScales(l, snap) {
-      var W = stage.clientWidth || Math.max(0, (host.clientWidth || 700) - 2), top, side;
+    function modeScalesNow(l, snap) {
+      var W = stage.clientWidth || Math.max(0, (host.clientWidth || 700) - 2);
       snap = snap || { h: view.clientHeight, mode: barMode };
-      if (isFull() && snap.h) {
-        top = { w: W, h: snap.mode === 'side' ? snap.h - dims.th : snap.h };
-        side = { w: W - dims.bw, h: snap.mode === 'side' ? snap.h : snap.h + dims.th };
-      } else {
-        top = { w: W, h: portHeight(l, W, 0) };
-        side = { w: W - dims.bw, h: portHeight(l, W - dims.bw, dims.th) };
-      }
-      [top, side].forEach(function (p) { p.w = Math.max(1, p.w); p.h = Math.max(1, p.h); });
-      return { top: fitScale(l, top), side: fitScale(l, side) };
+      return modeScales(l, W, window.innerHeight, dims, phone(), isFull() ? snap : null);
     }
     function chooseMode() {
       if (phone() || printing) { setBarMode('top'); return; }
       if (!shown()) { return; }
       var snap = { h: view.clientHeight, mode: barMode }, had = document.activeElement;
       measureBar();
-      var sc = modeScales(lay, snap);
+      var sc = modeScalesNow(lay, snap);
       setBarMode(toolbarMode(sc.top, sc.side, false));
       if (barMode === 'side') { bar.style.width = dims.bw + 'px'; }
       reflow();
@@ -1970,7 +1978,7 @@
     }
     this.spilled = function () { return ORDER.filter(function (k) { return ctl[k].parentNode === menu; }); };
     function placeMenu() {
-      var wr = wrapEl.getBoundingClientRect(), br = moreBtn.getBoundingClientRect();
+      var wr = menu.parentNode.getBoundingClientRect(), br = moreBtn.getBoundingClientRect();
       if (barMode === 'side' && !phone()) {  // beside the column, level with More at its foot, and never above the viewer
         var left = Math.round(br.right - wr.left + 6);
         menu.style.top = ''; menu.style.right = ''; menu.style.left = left + 'px';
@@ -2616,12 +2624,18 @@
       var p = getPrefs();
       wrapEl.classList.toggle('smv-labels', p.labels);
       labelsSw.setAttribute('aria-checked', p.labels ? 'true' : 'false');
-      updateMini(); reflow(); placeBar();
-      // Words beside the icons make the column wider: an untouched drawing is fitted again, the toolbar placed anew
-      if (p.labels !== labelsSeen) {
-        var first = labelsSeen === null; labelsSeen = p.labels;
-        if (!first && laidOut && !touched && !wrapEl.classList.contains('smv-flowing')) { opening(); }
+      updateMini();
+      // Words beside the icons make the column wider: an untouched drawing is fitted again, the toolbar placed anew;
+      // one the reader has moved (or a flow playing) keeps its zoom, but the column is measured again and takes its new width
+      var changed = p.labels !== labelsSeen, first = labelsSeen === null;
+      labelsSeen = p.labels;
+      if (changed && !first && laidOut && !touched && !wrapEl.classList.contains('smv-flowing')) { opening(); }
+      else if (changed && !first && laidOut && barMode === 'side' && !phone()) {
+        var was = dims.bw;
+        measureBar(); bar.style.width = dims.bw + 'px';
+        reflow(); if (dims.bw !== was) { apply(); }  // the view is narrower or wider now: the drawing takes the new size
       }
+      reflow(); placeBar();
     };
     var labelsSeen = null;
 
@@ -3186,7 +3200,7 @@
                  flow: startFlow, stopFlow: stopFlow, pauseFlow: flowPause, flowActive: function () { return !!flow; }, flowTo: flowTo,
                  notePlace: notePlace, NOTE: { fs: NOTE_FS, pad: NOTE_PAD, h: NOTE_H },
                  layout: layout, draw: draw, rowGeom: rowGeom, panInto: panInto, panWith: panWith, KEEP: KEEP,
-                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
+                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }
