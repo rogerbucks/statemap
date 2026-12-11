@@ -54,6 +54,32 @@ def wrap(text: str, max_chars: int) -> list[str]:
     return lines or [""]
 
 
+def wrap_px(text: str, max_w: float, size: float, bold: bool = False) -> list[str]:
+    """Words into lines no wider than max_w pixels where it can. A word is kept whole unless it alone is wider than
+    max_w, and then it is broken into pieces that fit (never cut short with an ellipsis)."""
+    lines: list[str] = []
+    cur = ""
+    for word in text.split():
+        while text_w(word, size, bold) > max_w and len(word) > 1:
+            if cur:
+                lines.append(cur)
+                cur = ""
+            k = len(word) - 1
+            while k > 1 and text_w(word[:k], size, bold) > max_w:
+                k -= 1
+            lines.append(word[:k])
+            word = word[k:]
+        trial = f"{cur} {word}" if cur else word
+        if cur and text_w(trial, size, bold) > max_w:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = trial
+    if cur:
+        lines.append(cur)
+    return lines or [""]
+
+
 def text_box(x: float, y: float, s: str, size: float, anchor: str = "start", bold: bool = False) -> Box:
     """The box one line of text takes, from its x, its baseline y and how it is anchored."""
     w = text_w(s, size, bold)
