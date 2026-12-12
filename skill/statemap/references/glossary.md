@@ -82,3 +82,16 @@ These are the status values you will see. The exact rules are in [checks.md](che
   new, solved or back again.
 - **Bundle** (code word: `bundle`): the files one scan writes: the model, the report, the style and the
   task list. The report is made from the model and is never edited by hand.
+
+## Deployment
+
+- **Deployment file** (code word: `deploy_kind`): a file that says how the program is run and what it publishes,
+  such as a compose file, a proxy config or a Procfile. It is read, never run or rendered.
+- **Exposure** (code word: `exposures`): one way in that a deployment file publishes: a route, a port or a
+  listener. The exposure map in the report joins each one to the code that answers it.
+- **Public-facing** (code word: `public`): published on all addresses, through a load balancer or through an
+  ingress rule. It is what the files publish, not proof that anyone can get there.
+- **Edge check** (code word: `edge_auth`): a sign-in or permission check in the proxy or gateway in front of
+  the program. The report credits one only where a file shows it, and says where it applies.
+- **Environment** (code word: `env_basis`): which setup a deployment file is for, such as prod or dev. It is
+  named only by a rule shown beside it, such as the file name; otherwise it is "unlabelled".

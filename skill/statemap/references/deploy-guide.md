@@ -203,3 +203,15 @@ Image names match exactly (a registry port or tag is stripped from the last path
 **What a quiet `dx-forwarded-identity-spoofable` means:** the handler's header name is not recorded, so a rule that
 sets or strips some header silences the finding, even an unrelated one such as `X-Request-Id`. Silence means some
 header is handled on that way in, not that the identity header is.
+
+## In the report
+
+The report's **Exposure map** has a section for each environment, named only by the rule that decided it. Each row
+runs left to right: the scope the files give it (public-facing, network only, this machine only, not known), the way
+in with any edge check in front of it, the service, and the code that answers it. A row opens in place to show the
+configuration line and the code line, each a link; at the Full altitude every exposure is also a linked list, which is
+what prints and what reads without scripting. Overview shows the counts and the coverage line, Working hides the clean
+rows (no open finding, fully read, matched, nothing in doubt), Full shows every row with its raw facts and how its
+scope was worked out. A deployment finding's card lists its configuration lines and its code lines separately.
+`S status` and `S plan` print the coverage line: what was read, what was partial (a template or only partly known)
+and what was not read. With nothing read the report says "deployment not assessed", never a clean result.

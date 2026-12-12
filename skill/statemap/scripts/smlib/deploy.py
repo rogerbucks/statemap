@@ -739,6 +739,34 @@ def join(model: dict[str, Any], cfg: dict[str, Any] | None, inventory: dict[str,
     return out
 
 
+def deploy_coverage(join: dict[str, Any] | None, inventory: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What the deployment files gave: which were read, which only in part, which not at all, in one line.
+
+    Read is a file a fragment holds facts from. Partial is a file whose facts are a template that was not rendered,
+    or only partly known (so no finding from it can be better than `uncertain`). Not read is a deployment file the
+    inventory found that no fragment has facts from yet, whatever the reason (not extracted, off in the config). With
+    nothing read the line says "deployment not assessed", which is never a clean result."""
+    inv_files = sorted(f["path"] for f in (inventory or {}).get("files", [])
+                       if f.get("deploy_kind") and f.get("status") in ("new", "changed", "unchanged"))
+    if not join:
+        found = inv_files
+        return {"assessed": False, "read": [], "partial": [], "not_read": found, "found": found,
+                "line": "deployment not assessed" + (f": {len(found)} deployment file(s) found, none read yet" if found
+                                                     else ": no deployment files, or no model built yet")}
+    found = sorted(set(join.get("files_found", [])) | set(inv_files))
+    read = sorted(set(join.get("files_read", [])))
+    if not join.get("assessed"):
+        return {"assessed": False, "read": [], "partial": [], "not_read": found, "found": found,
+                "line": (join.get("message") or "deployment not assessed")}
+    partial = sorted({r["file"] for r in join.get("exposures", []) if r.get("resolution") in CAPPED_RESOLUTIONS}
+                     | {s["file"] for s in join.get("settings", []) if s.get("resolution") in CAPPED_RESOLUTIONS})
+    not_read = sorted(set(found) - set(read))
+    line = f"deploy coverage: {len(read)} of {len(found) or len(read)} deployment file(s) read"
+    line += f"; partial (template or only partly known): {', '.join(partial)}" if partial else "; none partial"
+    line += f"; not read: {', '.join(not_read)}" if not_read else "; none left unread"
+    return {"assessed": True, "read": read, "partial": partial, "not_read": not_read, "found": found, "line": line}
+
+
 def _winners(cands: list[dict[str, Any]], comp: str) -> list[tuple[dict[str, Any], str, str]]:
     """Among the rules of one group that match a handler of component `comp`, the ones the server would use for
     it: (rule, quality, why). The rules that send the path to other components compete but are not returned.

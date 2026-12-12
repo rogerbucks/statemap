@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__, checks_deploy, delta, mission, opportunities, planning, simplify  # noqa: F401  (checks_deploy registers its checks)
+from . import __version__, checks_deploy, delta, deploy, mission, opportunities, planning, simplify  # noqa: F401  (checks_deploy registers its checks)
 from .checks import CHECKS, FIX_ROUND_CAP, analyse, check_gap_move, check_move, lifecycle_row, match_gaps, move, statuses
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
@@ -110,9 +110,9 @@ def cmd_inventory(args, out: Path) -> int:
     langs = Counter(f["language"] for f in extractable(inv))
     print(f"{len(inv['files'])} files: " + ", ".join(f"{v} {k}" for k, v in sorted(status.items())))
     print("languages: " + ", ".join(f"{k} {v}" for k, v in langs.most_common()))
-    deploy = Counter(f["deploy_kind"] for f in extractable(inv) if f.get("deploy_kind"))
-    if deploy:
-        print("deployment files: " + ", ".join(f"{k} {v}" for k, v in sorted(deploy.items()))
+    deploy_kinds = Counter(f["deploy_kind"] for f in extractable(inv) if f.get("deploy_kind"))
+    if deploy_kinds:
+        print("deployment files: " + ", ".join(f"{k} {v}" for k, v in sorted(deploy_kinds.items()))
               + " (read by their own brief; values of secrets are hidden from it)")
     if inv["deleted"]:
         print(f"{len(inv['deleted'])} files deleted since last run; their fragments were removed")
@@ -838,6 +838,13 @@ def cmd_plan(args, out: Path) -> int:
     lines = dispatch_plan(out, cfg)
     src = bundle_paths(out, cfg["name"])["source"]
     lines += planning.dispatch_lines(out, cfg, _load(out, cfg) if src.exists() else None)
+    if (out / "inventory.json").exists():
+        inv = read_json(out / "inventory.json")
+        if any(f.get("deploy_kind") for f in inv.get("files", [])) or cfg.get("deploy") == "off":
+            model = read_json(src) if src.exists() else {}
+            lines.append(deploy.deploy_coverage(model.get("exposure_join"), inv)["line"]
+                         + ("  (deploy is off in the config)" if cfg.get("deploy") == "off" else "")
+                         + "  (`statemap deploy list` says which exposure reaches which route)")
     print("\n".join(lines) if lines else "nothing left to dispatch; run `statemap status`")
     print("model tiers: " + ", ".join(f"{k}={v}" for k, v in cfg["models"].items()), file=sys.stderr)
     return 0
@@ -944,6 +951,12 @@ def cmd_status(args, out: Path) -> int:
         gaps = Counter(g["status"] for g in model.get("gaps", []))
         if gaps:
             print("gaps reported by verifiers: " + ", ".join(f"{v} {k}" for k, v in sorted(gaps.items())))
+        print(deploy.deploy_coverage(model.get("exposure_join"), inv)["line"])
+        dfind = Counter(f.get("status", "candidate") for f in model.get("findings", []) if f.get("category") == "deployment")
+        if dfind:
+            print("deployment findings: " + ", ".join(f"{v} {k}" for k, v in sorted(dfind.items())))
+    if not src.exists() and any(f.get("deploy_kind") for f in files):
+        print(deploy.deploy_coverage(None, inv)["line"])
     sc = inv.get("scope")
     if sc:
         print(f"scoped review: files changed since {sc['since']} ({sc['commit']}) only, {len(sc['files'])} file(s) plus untracked")

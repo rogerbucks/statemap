@@ -863,7 +863,66 @@ GLOSSARY = {
     "false alarm": "a finding the second reader checked and found not to be true. They are kept, collapsed, so you can see what was ruled out and why.",
     "internal helper": "a function meant to be used only inside its own file (its name starts with an underscore).",
     "entry point": "a place where something from outside the code (a person, a timer, another system) starts it.",
+    "exposure": "one way in that a deployment file publishes: a route a proxy passes on, a port a container opens, or a listener. The map shows what it reaches in the code.",
+    "edge check": "a sign-in or permission check that sits in front of the program (in the proxy or gateway), not in the code. The map names it, and says where it applies.",
+    "public-facing": "published on all addresses, through a load balancer or through an ingress rule. It says what the files publish, not who can really get there: firewalls and other controls outside the repo are not visible.",
 }
+
+# ---------- the exposure map: what a deployment file publishes, in words ----------
+#
+# The join (deploy.py) derives a scope for every exposure; these are the words the report uses for it. No sentence
+# here says "reachable from the internet", "safe" or "production": a file publishes on a public-facing mechanism
+# and nothing in the repo blocks it, an environment is named by the rule that decided it, and an absent route is
+# "not published by the files read". render_deploy.wording_problems holds the report to that.
+
+SCOPE_PLAIN = {
+    "public": "public-facing",
+    "cluster": "inside the cluster or network only",
+    "host-local": "this machine only",
+    "unknown": "scope not known",
+}
+SCOPE_MEANS = {
+    "public": "published on all addresses, or through a load balancer or an ingress rule: what the files read publish, not proof that anyone can get there",
+    "cluster": "not published by the files read: they give it only a network-internal address or service type",
+    "host-local": "the files read bind it to this machine only",
+    "unknown": "the files read do not say enough to tell",
+}
+ENV_PLAIN = {"prod": "marked prod", "staging": "marked staging", "dev": "marked dev", "test": "marked test",
+             "unknown": "unlabelled environment"}
+RESOLUTION_PLAIN = {"literal": "written out in the file", "resolved": "a variable followed to its value, so less certain",
+                    "partial": "only partly readable, so findings from it are capped at not settled",
+                    "unrendered": "a template that was not rendered, so findings from it are capped at not settled"}
+CODE_AUTH_NONE = "no check in the code"
+
+
+def edge_check_words(auth: dict[str, Any] | None) -> str:
+    """The check in front of an exposure, in words: its kind, its name, where it applies and what it skips. Never
+    invented: no check is "none read", and a check with no path scope says its scope is not shown."""
+    if not auth:
+        return "no edge check read"
+    name = f" `{auth['name']}`" if auth.get("name") else ""
+    where = f" on `{auth['applies_to']}`" if auth.get("applies_to") else ", path scope not shown"
+    skips = f", skipping {', '.join('`' + e + '`' for e in auth['except'])}" if auth.get("except") else ""
+    return f"edge check: {auth.get('kind', 'a check')}{name}{where}{skips}"
+
+
+def edge_cover_words(covering: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> str:
+    """The same, from the join's result: the checks credited for a way in, and those read but not credited, each with
+    its scope, what it skips and why it is not credited. Without the "edge check:" lead, for a chip or a list."""
+    def one(c: dict[str, Any]) -> str:
+        name = f" `{c['name']}`" if c.get("name") else ""
+        scope = f" on `{c['applies_to']}`" if c.get("shown", True) else ", path scope not shown"
+        skips = f", skipping {', '.join('`' + e + '`' for e in c['except'])}" if c.get("except") else ""
+        return f"{c.get('kind', 'a check')}{name}{scope}{skips}"
+    parts = [one(c) for c in covering]
+    parts += [f"{one(c)} (not credited: {c.get('why', 'not shown to cover this path')})" for c in skipped]
+    return "; ".join(parts)
+
+
+def code_check_words(auth: list[str] | None, requires: str | None = None) -> str:
+    """What the code itself checks on a handler, in words (the names the extractor wrote), and what the handler needs."""
+    have = ", ".join(auth) if auth else CODE_AUTH_NONE
+    return f"{have}" + (f"; needs {requires}" if requires and requires != "anonymous" else "")
 
 
 # ---------- how this happens: the mechanism behind a finding ----------
