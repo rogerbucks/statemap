@@ -31,6 +31,11 @@ config these are the four `deepest` entries and no others:
 Every other job uses `fast`, `mid` or `strong`, as the job table says. SKILL.md and the job table
 repeat this list; if the config changes, change all three.
 
+Deployment context adds three config entries and none of them is `deepest`: `extract_deploy_light`
+(`fast`, a small low-risk deployment file), `extract_deploy` (`mid`, the rest) and `deploy_join`
+(`strong`, judgement about which service runs which code, where the config does not say). The join
+itself is a script. The list of four `deepest` jobs stays four.
+
 ### When `deepest` is not available
 
 - **Every `deepest` job except the second verifier** runs on `strong` (Opus) at high effort.

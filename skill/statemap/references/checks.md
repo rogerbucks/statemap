@@ -442,6 +442,86 @@ elements have all landed is `landed`. The milestone statuses are `ready`, `block
 `waiting` and `landed`. Snapshots keep each plan's milestone statuses and
 counts, so `statemap diff` shows plan progress from one scan to the next.
 
+## Deployment
+
+Category `deployment`, ids start `dx-`. These read the repo's deployment files (see
+[deploy-guide.md](deploy-guide.md)) and join what they publish to the code. A script derives the scope
+(public, cluster, host-local or unknown) from the raw fields; a model's own claim is kept as
+`scope_claimed` and a disagreement is reported. Severity applies only when the environment is `prod`
+or `unknown` (lower for `unknown`) and the value is `literal` or `resolved`; a `partial` or
+`unrendered` value caps a finding at `uncertain`. A deployment finding is confirmed only when the
+verifier read both sides, the config lines and the handler lines (`sides_read` in the verdict). Edge
+auth is credited only inside `dx-` checks; it never raises a move's proven rank, so `auth-bypass-path`
+is untouched. Deployment findings are reported with a suggested change and are never fixed
+automatically: a wrong config edit can take a service down.
+
+**`dx-exposed-privileged-route`** (critical when the handler reaches a stage that needs a privilege,
+else high): a public exposure matches an entry move with no code auth and no edge auth covering it.
+- Verify: read the handler, the middleware chain and the proxy rule.
+- False positives: auth in middleware the extractor missed; an IP allowlist that is really private.
+
+**`dx-internal-published`** (high; critical for a datastore image): a component marked internal (a
+database, cache or queue, or a trust zone with no outside callers) has a public scope: a compose port
+published on all interfaces, a LoadBalancer or NodePort, an Ingress rule.
+- Verify: a loopback bind, a dev-only file, a firewall outside the repo (say so).
+- False positives: a port published on purpose for a managed network the repo cannot show.
+
+**`dx-debug-in-prod`** (high; medium when the environment is `unknown`): a debug-on or
+verbose-errors setting in a production file, and the code reads that key. A dev override stays quiet.
+- Verify: that the file really is the production one, and that the code reads the key.
+- False positives: a setting a later override turns off.
+
+**`dx-ops-endpoint-exposed`** (high for env, config, stack trace or user data; medium for metrics
+labels or topology): a public exposure matches a handler marked `ops_endpoint` whose `data_exposed`
+is not `none`. A constant liveness `ok` stays quiet.
+- Verify: what the handler really returns.
+- False positives: a metrics route that proxy rules limit to the cluster.
+
+**`dx-edge-auth-bypass`** (critical when the handler needs a privilege, else high): edge auth
+protects a component through one exposure, but another exposure reaches the same handlers with no
+edge auth or through an `except` path, and the handler has no code auth. Covers a second Ingress
+rule, a directly published port, an unprefixed location and path normalisation (`/admin` against
+`/admin/`).
+- Verify: that the second way in is real and reaches the same handler.
+- False positives: a second way in that only the cluster can use.
+
+**`dx-forwarded-identity-spoofable`** (high): a handler trusts a forwarded-identity header
+(`trusts_forwarded_identity`), and its component is reachable by an exposure that does not set or
+strip that header.
+- Verify: the proxy rule on every way in.
+- False positives: a header set by a gateway outside the repo (name it in `deploy_assume`).
+
+**`dx-tls-off`** (medium): a public listener serves plain HTTP with no redirect, or the proxy skips
+TLS verification to its upstream.
+- Verify: whether TLS is ended by something in front that the repo does not show.
+- False positives: an edge load balancer that ends TLS.
+
+**`dx-unmatched-exposure`** (info; a coverage note, never a vulnerability): an exposure with no
+handler in the code model, or a handler named by config that does not exist. A missing handler is
+raised; a route nothing publishes is informational only.
+- Verify: whether the extractor missed the route, or the config is stale.
+- False positives: a route registered in a way the extractor cannot see.
+
+**`dx-env-divergence`** (info or medium): the same listener or setting is more open in production
+than in staging.
+- Verify: that the two files describe the same service.
+- False positives: a staging that is meant to be closed.
+
+### What a report must never claim
+
+- "Reachable from the internet." The wording is "published by this config on a public-facing
+  mechanism and not blocked by anything in the repo". Cloud firewalls, security groups, NAT and DNS
+  are out of sight.
+- "Not exposed" or "safe" from absence: only "not exposed by the files read". With no deployment
+  files the report says "deployment not assessed", never "no deployment findings".
+- "Production", unless a rule (file name, folder, explicit setting) is shown in the evidence;
+  otherwise "unlabelled environment".
+- A default value as if it were resolved: defaults are shown as defaults.
+- That a proxy rule covers a route, unless the rule's path scope is shown.
+- That a service is internal-only from its name: only from a cluster-internal service type, a missing
+  publish, or a loopback bind.
+- Any secret value.
+
 ## Adding a check
 
 1. Write a function in `scripts/smlib/checks.py` decorated with `@check("id", "category")`

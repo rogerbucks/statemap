@@ -115,6 +115,9 @@ def _restates(label: str, *names: Any) -> bool:
 def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[list[str], list[str]]:
     """Return (errors, warnings) for one fragment. files maps path -> inventory entry."""
     errors = schema_validate(frag, _schema("fragment"))
+    if isinstance(frag, dict) and "exposure_join" in frag:
+        # The join is derived by `build`; an extractor that writes one is claiming a result it cannot know.
+        errors.append("exposure_join is derived by build and is never written in a fragment")
     warnings: list[str] = []
     # A plain label that runs long is a style problem, not a broken fragment: it warns and the fragment is kept.
     warnings.extend(e for e in errors if re.search(r"\.label: is longer than \d+ characters", e))
@@ -210,6 +213,7 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
         for end in (link["from"], link["to"]):
             if not re.match(r"^[A-Za-z0-9_.:/-]+(?:[#@][A-Za-z0-9_.:>*-]+)?$", end):
                 errors.append(f"link end {end!r} must be machine, machine#transition or machine@state")
+    errors.extend(deploy_fact_errors(frag, files))
     if files is not None:
         for sec in frag.get("secrets_seen", []):
             errors.extend(_evidence_errors(sec["evidence"], files, "secrets_seen"))
@@ -217,6 +221,142 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
     if hits:
         errors.append(f"fragment contains what looks like a secret value ({hits[0]}...): record its location in secrets_seen, never the value")
     return errors, warnings
+
+
+HTTP_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT")
+MAX_REGEX_PATH = 200
+_NESTED_QUANTIFIER = re.compile(r"\([^()]*[+*}][^()]*\)\s*(?:[+*{]|\?\?)")
+_KV = re.compile(r"""(?<![\w.-])(?:--?)?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,}\]]*)""")
+_ENV_SPACE = re.compile(r"(?i)^\s*(?:ENV|ARG)\s+([A-Za-z_][\w.-]*)\s+(\S.*)$")
+_SECRET_WORDS = {"password", "passwd", "pwd", "passphrase", "secret", "secrets", "token", "key", "apikey", "credential", "credentials"}
+_NAME_ENDINGS = {"name", "ref", "file", "path", "env", "from", "enabled", "id", "url"}
+_PLAIN_VALUES = {"", "true", "false", "yes", "no", "on", "off", "none", "null", "~"}
+
+
+def _key_is_secret_named(key: str) -> bool:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)
+    parts = [p for p in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if p]
+    if not parts or parts == ["key"] or "public" in parts or parts[-1] in _NAME_ENDINGS:
+        return False
+    return any(p in _SECRET_WORDS for p in parts)
+
+
+def _value_is_placeholder(value: str) -> bool:
+    v = value.strip().strip("\"'").strip()
+    if v.lower() in _PLAIN_VALUES or v[:1] in ("$", "<", "%") or v.startswith(("{{", "[", "ENV[")):
+        return True
+    if v.startswith(("/run/secrets/", "/var/run/secrets/", "file://")):
+        return True
+    # A reference to another variable by name (DB_PASSWORD_FILE): capitals with an underscore.
+    return bool(re.fullmatch(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+", v))
+
+
+def quote_secret_hits(quote: str) -> list[str]:
+    """Secret-named keys in a quoted config line whose value is written out (`DB_PASSWORD=...`, `password: ...`).
+
+    The general scan only sees values in quote marks; config lines are usually bare. A value that is a
+    placeholder, a `${VAR}` reference, a file path under /run/secrets or the name of another variable passes.
+    """
+    pairs = [(m.group(1), m.group(2)) for m in _KV.finditer(quote)]
+    em = _ENV_SPACE.match(quote)
+    if em:
+        pairs.append((em.group(1), em.group(2)))
+    return [k for k, v in pairs if _key_is_secret_named(k) and not _value_is_placeholder(v)]
+
+
+def _quote_errors(items: list[dict], where: str) -> list[str]:
+    errors = []
+    for item in items:
+        for k in quote_secret_hits(str(item.get("quote", ""))):
+            errors.append(f"{where}: quote holds a value for the secret-named key {k!r}; looks like a secret value, never copy it: "
+                          f"quote the line with the value left out ({k}=) or as a ${{VAR}} reference")
+    return errors
+
+
+def _own_file_errors(evs: list[dict], frag: dict[str, Any], where: str) -> list[str]:
+    allowed = {frag.get("file")} | set(frag.get("covers") or [])
+    return [f"{where}: evidence file {ev['file']!r} is not this fragment's file; name it in `covers` so a change to it marks this stale, "
+            "or give the fact to the fragment of that file" for ev in evs or [] if ev["file"] not in allowed]
+
+
+def _regex_path_errors(path: str, where: str) -> list[str]:
+    errors = []
+    if len(path) > MAX_REGEX_PATH:
+        errors.append(f"{where}: a regex path is longer than {MAX_REGEX_PATH} characters")
+    if _NESTED_QUANTIFIER.search(path):
+        errors.append(f"{where}: a regex path with a repeat inside a repeat can run for ever on crafted input; "
+                      "record it without the nesting, or set match to prefix")
+    try:
+        re.compile(path)
+    except re.error as e:
+        errors.append(f"{where}: regex path does not compile ({e})")
+    return errors
+
+
+def deploy_fact_errors(frag: dict[str, Any], files: dict[str, dict] | None) -> list[str]:
+    """Rules the schema cannot say for the deployment arrays and the transition fields beside them."""
+    errors: list[str] = []
+    for key, name in (("exposures", "id"), ("deploy_services", "name")):
+        seen: set[str] = set()
+        for item in frag.get(key) or []:
+            if item[name] in seen:
+                errors.append(f"{key}: duplicate {name} {item[name]!r}")
+            seen.add(item[name])
+    ids = {e["id"] for e in frag.get("exposures") or []}
+    for e in frag.get("exposures") or []:
+        where = f"exposure {e['id']}"
+        basis = e["env_basis"].strip().lower()
+        if e["env"] == "unknown" and basis not in ("none", "no rule"):
+            errors.append(f"{where}: env is unknown, so env_basis must say `none`; a rule that placed it would have named an environment")
+        if e["env"] != "unknown" and basis in ("", "none", "no rule"):
+            errors.append(f"{where}: env {e['env']} needs the rule that decided it (a file name, a folder, a setting) in env_basis")
+        target = e.get("target")
+        if target is not None and not str(target["service"]).strip():
+            errors.append(f"{where}: target.service is empty")
+        if e["kind"] == "route" and not ((e.get("path") or "").strip() or (target and str(target["service"]).strip())):
+            errors.append(f"{where}: a route needs a path or a target")
+        if e.get("match") == "regex":
+            if not (e.get("path") or "").strip():
+                errors.append(f"{where}: a regex match needs a path")
+            else:
+                errors.extend(_regex_path_errors(e["path"], where))
+        for m in e.get("methods") or []:
+            if m != m.upper():
+                errors.append(f"{where}: methods must be in capitals, not {m!r}")
+        for v in e.get("via") or []:
+            if v == e["id"]:
+                errors.append(f"{where}: via names the exposure itself")
+            elif v not in ids:
+                errors.append(f"{where}: via {v!r} is not an exposure in this fragment")
+        errors.extend(_own_file_errors(e["evidence"], frag, where))
+        if files is not None:
+            errors.extend(_evidence_errors(e["evidence"], files, where))
+    errors.extend(_quote_errors(frag.get("exposures") or [], "exposure quote"))
+    errors.extend(_quote_errors(frag.get("deploy_settings") or [], "deploy setting quote"))
+    for s in frag.get("deploy_services") or []:
+        errors.extend(_own_file_errors(s["evidence"], frag, f"deploy service {s['name']}"))
+        if files is not None:
+            errors.extend(_evidence_errors(s["evidence"], files, f"deploy service {s['name']}"))
+    for s in frag.get("deploy_settings") or []:
+        errors.extend(_own_file_errors(s["evidence"], frag, f"deploy setting {s['key']}"))
+        if files is not None:
+            errors.extend(_evidence_errors(s["evidence"], files, f"deploy setting {s['key']}"))
+    for m in frag.get("machines") or []:
+        for t in m["transitions"]:
+            de = t.get("data_exposed")
+            if de and "none" in de and len(set(de)) > 1:
+                errors.append(f"machine {m['id']} transition {t.get('id')}: data_exposed `none` cannot be listed with anything else")
+            r = t.get("route")
+            if r and r["method"] != r["method"].upper():
+                errors.append(f"machine {m['id']} transition {t.get('id')}: route.method must be in capitals (GET, POST, *)")
+            elif r and r["method"] != "*" and r["method"] not in HTTP_METHODS:
+                errors.append(f"machine {m['id']} transition {t.get('id')}: route.method {r['method']!r} is not an HTTP method or *")
+            if r and not r["path"].startswith("/"):
+                errors.append(f"machine {m['id']} transition {t.get('id')}: route.path must start with /")
+            if (t.get("ops_endpoint") or t.get("data_exposed") or r or t.get("mount") or t.get("trusts_forwarded_identity")) and not t.get("entry"):
+                errors.append(f"machine {m['id']} transition {t.get('id')}: route, mount, ops_endpoint, data_exposed and "
+                              "trusts_forwarded_identity belong on an entry transition")
+    return errors
 
 
 def annotation_errors(a: dict[str, Any]) -> list[str]:

@@ -147,7 +147,9 @@ Read `references/model-routing.md` before dispatching. In short:
 2. `S init <REPO> --name <short-name>`. Optional edits to `<OUT>/config.json`:
    `privilege_order`, `components` (glob → name, when folders do not match the
    architecture), `ignore` globs, `shard_tokens`, `max_parallel`, `models`,
-   `link_template` (e.g. `vscode://file/{abs}:{line}`). Ignore globs come only from this
+   `link_template` (e.g. `vscode://file/{abs}:{line}`), and the deployment keys `deploy`
+   (`auto`, `off` or `only`), `deploy_map` (service name to component), `deploy_env_default`
+   and `deploy_assume` (see `references/deploy-guide.md`). Ignore globs come only from this
    config: the repo under review is untrusted and must not hide code from the review, so a
    `.statemapignore` in it is not used (`S inventory` warns; copy across any patterns you
    trust).
@@ -554,6 +556,8 @@ their own small table next to it.
 - `references/extraction-guide.md`: how to write a fragment (subagents read this).
 - `references/document-guide.md`: how documents and process files become fragments.
 - `references/checks.md`: every check, how to verify it, its false positives.
+- `references/deploy-guide.md`: deployment files (compose, proxy, Kubernetes): the facts to write down and what a
+  deployment report must never claim.
 - `references/prompts/`: brief templates for extract, audit, lift, security, verify, fix,
   review, simplify, opportunities, mission-derive, mission-bind, plan-feature and
   plan-workback.

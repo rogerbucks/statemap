@@ -77,6 +77,27 @@
       "type": "string",
       "description": "Reason the file holds no behaviour worth modelling"
     },
+    "exposures": {
+      "type": "array",
+      "description": "Deployment files only: what the config publishes (a route, a port, a listener). Facts as written, read never run; `build` joins them to the code model. See references/deploy-guide.md.",
+      "items": {
+        "$ref": "#/$defs/exposure"
+      }
+    },
+    "deploy_services": {
+      "type": "array",
+      "description": "Deployment files only: the services, containers or processes the file defines.",
+      "items": {
+        "$ref": "#/$defs/deploy_service"
+      }
+    },
+    "deploy_settings": {
+      "type": "array",
+      "description": "Deployment files only: settings that change how exposed the system is (debug, metrics, docs, CORS, TLS). The value is classed, never copied.",
+      "items": {
+        "$ref": "#/$defs/deploy_setting"
+      }
+    },
     "covers": {
       "type": "object",
       "additionalProperties": {
@@ -477,6 +498,60 @@
         "crosses_boundary": {
           "type": "boolean"
         },
+        "route": {
+          "type": "object",
+          "required": [
+            "method",
+            "path"
+          ],
+          "additionalProperties": false,
+          "description": "Entry transitions: the full path this handler answers, mounts and prefixes included. It is the key the deployment join matches on. Without it the join falls back to the `METHOD /path` event name and marks the match fuzzy.",
+          "properties": {
+            "method": {
+              "type": "string",
+              "description": "An HTTP method in capitals, or * for any"
+            },
+            "path": {
+              "type": "string",
+              "description": "As written, with the mount prefix: /api/v1/users/{id}"
+            }
+          }
+        },
+        "mount": {
+          "type": "string",
+          "description": "The router prefix this entry sits under, as written (`/api`), when `route.path` is not already the full path."
+        },
+        "ops_endpoint": {
+          "type": "string",
+          "enum": [
+            "health",
+            "metrics",
+            "docs",
+            "debug",
+            "admin-ui"
+          ],
+          "description": "This entry is an operations endpoint, not a business route."
+        },
+        "data_exposed": {
+          "type": "array",
+          "description": "What an operations endpoint's answer gives away. `none` is used alone (a constant `ok`).",
+          "items": {
+            "type": "string",
+            "enum": [
+              "env",
+              "config",
+              "metrics-labels",
+              "stack-trace",
+              "user-data",
+              "internal-topology",
+              "none"
+            ]
+          }
+        },
+        "trusts_forwarded_identity": {
+          "type": "boolean",
+          "description": "The handler takes who the caller is from a header a proxy sets (X-Forwarded-User and the like) instead of checking it."
+        },
         "evidence": {
           "$ref": "#/$defs/evidence_list"
         },
@@ -488,6 +563,348 @@
           "type": "string",
           "maxLength": 120,
           "description": "Plain phrase for what makes this move happen, at a 12-year-old's reading level, starting with when/if/after. Example: event `build` -> `when the model has been rebuilt`. Do not just repeat the event or guard."
+        }
+      }
+    },
+    "deploy_env": {
+      "type": "string",
+      "enum": [
+        "prod",
+        "staging",
+        "dev",
+        "test",
+        "unknown"
+      ],
+      "description": "The environment a deployment fact belongs to. `unknown` is its own value: never guess prod."
+    },
+    "exposure": {
+      "type": "object",
+      "description": "One thing the deployment config publishes. Raw fields as written; the scope (public, cluster, host-local, unknown) is derived by a script, and `scope_claimed` keeps what the reader thought so a disagreement can be reported.",
+      "required": [
+        "id",
+        "kind",
+        "source_kind",
+        "env",
+        "env_basis",
+        "resolution",
+        "quote",
+        "evidence",
+        "confidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.:/-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "route",
+            "port",
+            "listener"
+          ]
+        },
+        "source_kind": {
+          "type": "string",
+          "enum": [
+            "compose",
+            "kubernetes",
+            "helm",
+            "nginx",
+            "caddy",
+            "traefik",
+            "terraform",
+            "dockerfile",
+            "procfile",
+            "platform",
+            "env",
+            "other"
+          ]
+        },
+        "env": {
+          "$ref": "#/$defs/deploy_env"
+        },
+        "env_basis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The rule that decided the environment: a file name, a folder, an explicit setting. `none` with env unknown."
+        },
+        "host": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "match": {
+          "type": "string",
+          "enum": [
+            "exact",
+            "prefix",
+            "regex"
+          ]
+        },
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rewrite": {
+          "type": "string",
+          "description": "A prefix strip or add, as written"
+        },
+        "listen": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "port": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "bind": {
+              "type": "string",
+              "description": "The address as written: 0.0.0.0, 127.0.0.1, a name, or empty when none is given"
+            },
+            "protocol": {
+              "type": "string"
+            },
+            "tls": {
+              "type": "boolean"
+            }
+          }
+        },
+        "published": {
+          "type": "boolean",
+          "description": "The port is published to the host or the network, as the file says"
+        },
+        "service_type": {
+          "type": "string",
+          "enum": [
+            "ClusterIP",
+            "NodePort",
+            "LoadBalancer",
+            "ExternalName",
+            "none",
+            "other"
+          ]
+        },
+        "cidr": {
+          "type": "array",
+          "description": "Source ranges that may reach it, as written",
+          "items": {
+            "type": "string"
+          }
+        },
+        "target": {
+          "type": "object",
+          "required": [
+            "service"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "service": {
+              "type": "string"
+            },
+            "port": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          }
+        },
+        "via": {
+          "type": "array",
+          "description": "Ids of other exposures this one passes through on the way (a proxy in front of a service)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "edge_auth": {
+          "type": "object",
+          "description": "A check the config itself makes before the request reaches the code",
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "basic",
+                "forward-auth",
+                "jwt",
+                "oauth",
+                "mtls",
+                "ip-allow",
+                "other"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "applies_to": {
+              "type": "string",
+              "description": "The path scope the check covers, as written"
+            },
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Paths the check skips, as written"
+            }
+          }
+        },
+        "scope_claimed": {
+          "type": "string",
+          "enum": [
+            "public",
+            "cluster",
+            "host-local",
+            "unknown"
+          ]
+        },
+        "resolution": {
+          "type": "string",
+          "enum": [
+            "literal",
+            "resolved",
+            "partial",
+            "unrendered"
+          ],
+          "description": "literal: written out; resolved: a variable or default followed to its value; partial: some of it unknown; unrendered: a template this tool does not run"
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The config text that shows this, copied from the cited lines. The validator checks that it is there."
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        }
+      }
+    },
+    "deploy_service": {
+      "type": "object",
+      "required": [
+        "name",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "image": {
+          "type": "string"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          }
+        },
+        "networks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env_refs": {
+          "type": "array",
+          "description": "Names of environment variables the service is given, never their values",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
+          }
+        },
+        "component_hint": {
+          "type": "string",
+          "description": "The code component this service probably runs, when the file says so (a build path, an image name)"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
+      }
+    },
+    "deploy_setting": {
+      "type": "object",
+      "required": [
+        "key",
+        "kind",
+        "value_class",
+        "env",
+        "quote",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "debug",
+            "expose-metrics",
+            "expose-docs",
+            "cors-any",
+            "tls-off",
+            "verbose-errors",
+            "other"
+          ]
+        },
+        "value_class": {
+          "type": "string",
+          "enum": [
+            "on",
+            "off",
+            "unset",
+            "templated"
+          ],
+          "description": "What the value amounts to. The value itself is never copied."
+        },
+        "env": {
+          "$ref": "#/$defs/deploy_env"
+        },
+        "applies_to": {
+          "type": "string",
+          "description": "The service or component it applies to"
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
         }
       }
     },
