@@ -226,6 +226,17 @@ deadlines and handoffs become states and transitions, and the same checks find d
 missed deadlines, contradictory rules and skippable approvals. `evals/fixtures/expenses/`
 is a small expenses procedure with six planted gaps.
 
+### Results MCP server (preview)
+
+A small read-only MCP server answers questions about a finished review (list, one finding, summary) over stdio.
+It reads only the built `<name>.statemap.json` files in a folder you name; it never runs the pipeline, never
+reads the reviewed repo and never writes. Everything it returns about a finding is marked as untrusted data.
+Register it yourself (this repo never edits client settings):
+
+```
+claude mcp add statemap-results -- python3 ~/.claude/skills/statemap/scripts/statemap_mcp.py --root /absolute/path/to/review-folder
+```
+
 ## Develop
 
 ```

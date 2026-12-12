@@ -155,6 +155,7 @@ class Ctx:
 # something cannot be placed, the drawing is spread out and laid out again.
 
 NODE_FS, LABEL_FS, NUM_FS, FLAG_FS = 12, 11, 10, 10  # px: a stage's name, a path's words, its number, a problem word
+NOTE_PAD, NOTE_H, MARKER_W = 5, 18, 28  # px: a note's padding either side, its height, a numbered marker's width
 NODE_LH, LABEL_LH = 15, 13  # px between lines of a stage's name, and of a path's words
 LABEL_CHARS = 24  # wrap width of a path's words, in characters
 STAGE_RADIUS = 14  # px: the corner radius of a stage's box (never more than half its height)
@@ -562,9 +563,32 @@ class _Plan:
         self.badge[n] = first[0]
         self.rects.append((first[1], ("e", n)))
 
-    def _place_block(self, n: int, lines: list[tuple[str, int, str]]) -> dict[str, Any] | None:
-        w = max(geom.text_w(s, fs, c == "fl") for s, fs, c in lines)
-        h = len(lines) * LABEL_LH
+    def place_notes(self, notes: list[dict[str, Any]]) -> None:
+        """A short note beside the line of each marked path, in clear space; where its words do not fit, a small numbered
+        marker instead (square, so it is not mistaken for a path's round number); where not even that fits, nothing is
+        drawn and the list under the drawing says it. Done last: it never moves anything already placed. Several notes
+        may stand on one path: each is placed on its own, keyed by its label (N1, N2 ...)."""
+        self.notes: dict[str, dict[str, Any]] = {}
+        for nt in sorted(notes, key=lambda x: (x["n"], x["label"])):
+            n = nt["n"]
+            if n not in self.pts:
+                continue
+            text = nt["text"]
+            blk = None
+            if len(text) <= plain.MARK_MAX:
+                w = geom.text_w(text, NUM_FS, True) + 2 * NOTE_PAD
+                blk = self._place_block(n, [], w, NOTE_H)
+                if blk:
+                    self.notes[nt["label"]] = dict(nt, kind="text", box=blk["box"])
+            if not blk:
+                blk = self._place_block(n, [], MARKER_W, NOTE_H)
+                if blk:
+                    self.notes[nt["label"]] = dict(nt, kind="marker", box=blk["box"])
+
+    def _place_block(self, n: int, lines: list[tuple[str, int, str]], w: float | None = None, h: float | None = None) -> dict[str, Any] | None:
+        if w is None or h is None:
+            w = max(geom.text_w(s, fs, c == "fl") for s, fs, c in lines)
+            h = len(lines) * LABEL_LH
         pts = self.pts[n]
         for g in (5.0, 14.0):  # beside the line; failing that, far enough off it to clear its own number
             for f in _shares(0.04, 0.96, 0.03):
@@ -589,7 +613,7 @@ class _Plan:
 
 
 def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = None, sid: str | None = None,
-               on_path: set[str] | None = None) -> str | None:
+               on_path: set[str] | None = None, notes: list[dict[str, Any]] | None = None) -> str | None:
     """Draw a machine. Every path gets a number that matches the plain list under the drawing; ends are spread along
     a box so arrows do not pile up; a path that cannot run between neighbouring columns (a way back, a jump over a
     column, or a move inside one column) goes round through tracks of its own, never behind a box. Words wrap and are
@@ -617,6 +641,8 @@ def layout_svg(m: dict[str, Any], ctx: Ctx, numbers: dict[str, int] | None = Non
             break
     if plan.failed:
         warn(f"{m['id']}: could not find clear space for {', '.join(plan.failed)}; the numbered list below the drawing says it in words")
+    if notes:
+        plan.place_notes(notes)
     return _draw(m, ctx, plan, numbered, sid, on_path)
 
 
@@ -708,6 +734,19 @@ def _draw(m: dict[str, Any], ctx: Ctx, plan: _Plan, numbered: list[tuple[int, di
         if s["id"] in plan.start:
             parts.append(f'<g class="start" data-state="{esc(s["id"])}"><circle cx="{nd["box"][0] - 10 + dx:.1f}" cy="{nd["cy"] + dy:.1f}" r="4.5" '
                          f'fill="{kinds["initial"]["stroke"]}"/></g>')
+    for _k, nt in sorted(getattr(plan, "notes", {}).items(), key=lambda kv: (kv[1]["n"], kv[0])):  # a note on a line: its words, or a square numbered marker
+        n = nt["n"]
+        x0, y0, x1, y1 = nt["box"]
+        x0, x1, y0, y1 = x0 + dx, x1 + dx, y0 + dy, y1 + dy
+        colour = "#B3261E" if nt.get("gap") == "missing" else "#9A5B00"
+        label = nt["text"] if nt["kind"] == "text" else nt["label"]
+        what = (f"Note on path {n}: {nt['full']}" if nt["kind"] == "text" else f"Note {nt['label']} on path {n}: {nt['full']}")
+        inner = (f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{x1 - x0:.1f}" height="{y1 - y0:.1f}" rx="{4 if nt["kind"] == "text" else 3}" '
+                 f'fill="{DIAGRAM_BG}" stroke="{colour}" stroke-width="1.5"/>'
+                 f'<text x="{(x0 + x1) / 2:.1f}" y="{(y0 + y1) / 2 + 3.5:.1f}" class="en" font-size="{NUM_FS}" text-anchor="middle">{esc(label)}</text>')
+        if nt.get("href"):
+            inner = f'<a href="{esc(nt["href"])}">{inner}</a>'
+        parts.append(f'<g class="note {nt["kind"]}" data-n="{n}" data-label="{esc(nt["label"])}"><title>{esc(what)}</title>{inner}</g>')
     for n, t in plan.drawn:  # words last, so no box can cover them
         blk = plan.block.get(n)
         if not blk:
@@ -917,7 +956,7 @@ def mech_step_source(s: dict[str, Any], m: dict[str, Any]) -> str:
 
 def mech_line(s: dict[str, Any]) -> str:
     """One short line for a step: what is wrong with the check here, or what lets the step happen."""
-    gap, mark = s.get("gap", "none"), s.get("mark", "")
+    gap, mark = s.get("gap", "none"), s.get("mark_full") or s.get("mark", "")
     if s.get("line"):  # the step's own line (a path's closing result; overlapping conditions)
         return s["line"]
     if gap == "missing" and mark:  # the note says it already ("no admin check here")
@@ -940,7 +979,7 @@ def mech_data(f: dict[str, Any], ctx: Ctx) -> dict[str, Any] | None:
         steps[str(s["step"])] = {
             "line": plainly(mech_line(s)), "happens": plainly(s.get("happens")), "lets": plainly(s.get("lets")),
             "stop": plainly(s.get("stop")), "gap": s.get("gap", "none"), "gapw": GAP_LEAD.get(s.get("gap", "none"), ""),
-            "q": plainly(s.get("question")), "a": plainly(s.get("answer")), "mark": plainly(s.get("mark")),
+            "q": plainly(s.get("question")), "a": plainly(s.get("answer")), "mark": plainly(s.get("mark")), "markFull": plainly(s.get("mark_full") or s.get("mark")),
             "src": f"This step is {plain.SOURCE_WORDS.get(s.get('source', m['source']), '')}.",
             "own": s.get("source", m["source"]) == m["source"],
             "ev": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in (s.get("evidence") or [])[:4]]}
@@ -961,6 +1000,7 @@ def how_details(f: dict[str, Any], ctx: Ctx, tm: Any) -> str:
         stop = (f'<dt>What should have stopped it{" (" + esc(GAP_LEAD[gap].lower()) + ")" if gap != "none" else ""}</dt>'
                 f'<dd>{mdt(s["stop"])}</dd>')
         qa = (f'<dt>{mdt(s["question"])}</dt><dd>{mdt(s["answer"])}</dd>' if s.get("question") and s.get("answer") else "")
+        qa += f'<dt>The note on its line</dt><dd>{esc(s.get("mark_full") or s["mark"])}</dd>' if s.get("mark") else ""
         ev = f'<dt>Where in the code</dt><dd class="evs">{ctx.links(s["evidence"])}</dd>' if s.get("evidence") else ""
         own = mech_step_source(s, m)
         own = f'<p class="how-src muted">{esc(own)}</p>' if own else ""
@@ -1195,10 +1235,66 @@ def viewer_host(data: dict[str, Any], hid: str, fallback: str, mid_attr: str) ->
     return f'<div class="smv-host" id="{esc(hid)}" {mid_attr} data-g="{esc(blob)}">{fallback}</div>'
 
 
-def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
-    """The part of the state machine this finding is about, drawn inside its own card."""
+def card_data(f: dict[str, Any], ctx: Ctx, number: int | None, tm: TermMarks) -> dict[str, Any]:
+    """A finding card's words as the drawing shows them around itself: plain text, no markup. The HTML card keeps
+    saying the same things (it is what scripting off and print show); when the drawing is built the page hides
+    those parts and the drawing's own frame says them, so they zoom with it."""
+    p = plain.plain_finding(f, ctx.model)
+    clean = lambda t: xml_clean(re.sub(r"[`*]", "", str(t or ""))).strip()  # noqa: E731
+    overall = [clean(x) for x in mech_of(f, ctx).get("overall", []) if clean(x)]
+    summary = " ".join(overall[:2]) if overall and len(" ".join(overall[:2])) <= 300 else (overall[0] if overall else "")
+    return {
+        "n": number, "sev": f["severity"], "sevLabel": sev_label(ctx.style, f["severity"]), "sevColour": ctx.sev_colour(f["severity"]),
+        "title": clean(p["what"]), "summary": summary or clean(p["what"]), "why": clean(p["why"]), "impact": clean(p["impact"]),
+        # every place the finding names (the card's own Technical detail lists up to 12); none is lost when the drawing says them
+        "where": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in f.get("evidence", [])[:12]],
+        "todo": clean(p["todo"]), "sure": clean(p["sure"]),
+        "tech": {"check": f["check"], "id": f["id"], "said": clean(f.get("message")), "suggestion": clean(f.get("suggestion")),
+                 "ruling": clean(f.get("verdict_reason")),
+                 # what the card's Technical detail also holds: the machine's own section, and the path of the finding
+                 "machine": {"t": "machine " + clean(f["machine"]), "h": "#" + ctx.anchor(f["machine"])} if f.get("machine") else None,
+                 "path": " → ".join(clean(x) for x in f.get("path", []) if clean(x))},
+        # the words a reader may not know; the drawing marks the first place each appears and opens its meaning on a press
+        "terms": [{"k": f"{tm.base}-{i}", "term": clean(t["term"]), "meaning": clean(t["meaning"]),
+                   "here": clean(t.get("here") or t.get("example")), "forms": [clean(w) for w in t["found"] if clean(w)]}
+                  for i, t in enumerate(tm.found)],
+    }
+
+
+def focus_notes(f: dict[str, Any], ctx: Ctx) -> list[dict[str, Any]]:
+    """The short notes on this finding's lines, in step order, each numbered N1, N2 ... as its marker is: the machine,
+    the path's number, the words drawn (at most MARK_MAX characters, else the marker stands for them), the whole note
+    and the step's own account on the page."""
+    if f.get("status") == "rejected":
+        return []
+    walk, out = walk_of(f, ctx), []
+    base = "how-" + slug(f["id"])
+    for s in mech_of(f, ctx)["steps"]:
+        mark = s.get("mark")
+        st = walk[s["step"] - 1] if 0 < s["step"] <= len(walk) else None
+        if mark and st and st.get("m") and st.get("n"):
+            out.append({"m": st["m"], "n": st["n"], "step": s["step"], "text": mark, "full": s.get("mark_full") or mark,
+                        "gap": s.get("gap", "none"), "label": f"N{len(out) + 1}", "href": f"#{base}-{s['step']}"})
+    return out
+
+
+def notes_list(notes: list[dict[str, Any]], drawn: set[str]) -> str:
+    """What the notes say, under the drawing: with scripting off this is where a numbered marker is read."""
+    if not notes:
+        return ""
+    items = "".join(f'<li><strong>{esc(x["label"])}</strong> '
+                    f'{"" if x["label"] in drawn else "(not drawn: no clear space beside its line) "}on path {x["n"]}: {esc(x["full"])}</li>'
+                    for x in notes)
+    return f'<ul class="notes-list" aria-label="Notes on the lines">{items}</ul>'
+
+
+def focus_drawing(f: dict[str, Any], ctx: Ctx, card: dict[str, Any] | None = None) -> str:
+    """The part of the state machine this finding is about, drawn inside its own card. The first drawing of the card
+    carries the card's words (`card`), which the drawing frames itself with."""
     blocks = []
-    for i, (m, keep, on_path) in enumerate(focus_parts(f, ctx)):
+    parts = focus_parts(f, ctx)
+    all_notes = focus_notes(f, ctx) if parts else []
+    for i, (m, keep, on_path) in enumerate(parts):
         nums = {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
         sub = dict(m, states=[s for s in m["states"] if s["id"] in keep],
                    transitions=[t for t in m["transitions"] if t["from"] in keep and t["to"] in keep],
@@ -1207,14 +1303,19 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx) -> str:
             first = next((t["from"] for t in sub["transitions"] if t["id"] in on_path), None)
             sub["initial"] = [first] if first else []
         sid = f'{slug(f["id"])}-{i}'
-        svg = layout_svg(sub, ctx, numbers=nums, sid=sid, on_path=on_path or None)
+        mine = [x for x in all_notes if x["m"] == m["id"] and x["n"] in nums.values()]
+        svg = layout_svg(sub, ctx, numbers=nums, sid=sid, on_path=on_path or None, notes=mine)
         name = esc(plain.machine_title(m))
         link = f'<a href="#{ctx.anchor(m["id"])}" class="muted lvl-f">whole machine</a>'
-        fallback = (f'<div class="diagram" tabindex="0" aria-label="Part of {name}, scrolls sideways">{svg}</div>' if svg
+        drawn_notes = set(re.findall(r'<g class="note [a-z]+" data-n="\d+" data-label="([^"]+)"', svg or ""))
+        fallback = (f'<div class="diagram" tabindex="0" aria-label="Part of {name}, scrolls sideways">{svg}</div>'
+                    f'{notes_list(mine, drawn_notes)}' if svg
                     else '<p class="muted">The steps below say it in words.</p>')
         fmid = f'data-fmid="{esc(m["id"])}"'
         if sub["states"]:
             data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
+            if card and i == 0:
+                data["card"] = card
             drawing = viewer_host(data, ctx.host_id("v-" + sid), fallback, fmid)
         else:  # nothing to draw: keep the plain fallback rather than an empty viewer
             drawing = f'<div {fmid}>{fallback}</div>'
@@ -1355,7 +1456,7 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     walk = ""
     if not ruled:
         steps = walk_of(f, ctx)
-        walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx)}{steps_ol(steps)}{how_details(f, ctx, tm)}</div>'
+        walk = (f'<div class="walk-in"><h5>How it happens</h5>{focus_drawing(f, ctx, card_data(f, ctx, number, tm))}{steps_ol(steps)}{how_details(f, ctx, tm)}</div>'
                 f'<dl class="plain"><dt>What to do</dt><dd>{mdt(p["todo"])}</dd>'
                 f'<dt>How sure we are</dt><dd>{mdt(p["sure"])}</dd></dl>'
                 '<p class="concern muted">Spot a concern with this one? Note its issue number.</p>')
@@ -1819,6 +1920,10 @@ def full(ctx: Ctx, paths: dict[str, Path]) -> str:
               'An arrow that goes round below or beside the boxes is a way back, a jump over a column, or a move inside one column: it never runs behind a box.</li>'
               f'<li><span style="color:{style["edges"]["entry"]}"><strong>Purple arrow</strong></span> = a path that something outside the code starts (an entry point). '
               '<strong>Dashed arrow</strong> = guessed, not seen in the code. “Any stage” in a list means the path can happen from wherever it is.</li>'
+              '<li><strong>A short framed phrase beside a line</strong> (red where a check is missing, amber where it is too weak) is a note on that path. '
+              'Where the note does not fit in clear space there, a <strong>small square marker numbered N1, N2 and so on</strong> stands in for it: '
+              'unlike the round path numbers it is square and starts with N. Press it (or the step, in the live drawing) to read the whole note; '
+              'with scripts off the list under the picture gives every note in full.</li>'
               '<li><strong>An open problem</strong> is marked by a ▲ with its severity word, an outer ring round the stage, and a coloured arrow; colour is never the only cue. '
               'A <strong>medium, high or critical</strong> problem fills its stage in the severity colour, with white words. '
               'A <strong>low or info</strong> problem stays quiet: the stage keeps its pale fill, with a grey outline and a grey outer ring. '
@@ -1897,7 +2002,7 @@ main{display:block;overflow-wrap:anywhere}header{overflow-wrap:anywhere}main:foc
 h1{font-weight:600;margin:18px 0 4px}h2{margin-top:28px;border-bottom:1px solid var(--line);padding-bottom:4px}
 h3.kind{border-left:6px solid;padding-left:8px}
 .alt{position:absolute;opacity:0}
-nav.alts{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--rule);margin:0;padding:8px 20px}
+nav.alts{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--rule);margin:0;padding:8px 20px}
 nav.alts .in{max-width:1160px;margin:0 auto;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
 nav.alts .views{display:flex;gap:8px}
 nav.alts label{border:1px solid var(--line);border-radius:20px;padding:5px 14px;cursor:pointer;min-height:28px;display:inline-block}
@@ -1935,6 +2040,7 @@ ol.paths{margin:4px 0 8px;padding-left:34px}ol.paths li{margin:4px 0}.cat{margin
 .warnline{color:var(--warn)}.legend{font-size:13px}.sw{border:1px solid;border-radius:4px;padding:0 6px;margin-right:4px}
 .machine{border-top:1px solid var(--rule);padding-top:6px;margin-top:14px}.machine h4{margin:6px 0}.layerhead{border-left:5px solid;padding-left:8px}
 .diagram{overflow-x:auto;padding:6px}svg.sm{max-width:none;font-family:FONT}.nl{font-size:12px}
+.notes-list{font-size:13px;margin:4px 0 8px;padding-left:20px}svg.sm .note text{fill:DIAGRAMTEXT}svg.sm .note a:focus-visible rect{stroke-width:3}
 .el{font-size:11px;fill:DIAGRAMTEXT}.en{font-size:10px;font-weight:700;fill:DIAGRAMTEXT}.fl{font-size:10px;font-weight:700}
 .star{font-size:13px}table{border-collapse:collapse;width:100%;font-size:13px;margin:8px 0}
 th,td{border-bottom:1px solid var(--rule);text-align:left;padding:4px 6px;vertical-align:top}

@@ -115,8 +115,8 @@
               },
               "mark": {
                 "type": "string",
-                "maxLength": 34,
-                "description": "A few words drawn beside the line where the check should be, such as 'no admin check here' or 'checks signed-in only'."
+                "maxLength": 24,
+                "description": "A short note of at most 24 characters, drawn beside the line where the check should be: a whole phrase that keeps who and what, such as 'no admin check here' or 'checks signed-in only'. Never a cut-off sentence; the full detail goes in stop and answer."
               }
             }
           }
