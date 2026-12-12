@@ -796,7 +796,7 @@ class Component(unittest.TestCase):
     def test_on_a_phone_the_step_bar_and_the_drawing_fit_the_screen_together(self):
         size = self.js[self.js.index("function portHeight(l, w, extra)"):self.js.index("function opening()")]
         self.assertIn("flowBar.offsetHeight + status.offsetHeight", size)
-        self.assertIn("phone(), under, extra)", size)
+        self.assertIn("phone(), under, extra, readableFloor())", size)
         self.assertIn("onPhone ? Math.max(200, ih * 0.82 - under)", self.js[self.js.index("function openHeight("):])
         phone = "@media (max-width:639.98px),(pointer:coarse){"
         rules = self.css[self.css.index(phone):]
@@ -849,7 +849,7 @@ class Component(unittest.TestCase):
         self.assertIn("g.node,g.edge,g.edge-row", self.js)
 
     def test_a_drawing_with_no_size_is_not_fitted(self):
-        self.assertRegex(self.js, r"function fit\(most\) \{[^\n]*\n\s+if \(!shown\(\)\) \{ return; \}")
+        self.assertRegex(self.js, r"function fit\(most, whole\) \{[^\n]*\n\s+if \(!shown\(\)\) \{ return; \}")
         self.assertRegex(self.js, r"function opening\(\) \{[^\n]*\n\s+if \(!shown\(\)\) \{ return; \}")
 
     def test_a_refused_full_screen_falls_back_and_an_explanation_opens_inside_it(self):
@@ -1755,6 +1755,9 @@ out.aria = [S.toolbarAria('side'), S.toolbarAria('bottom')];
 out.extra = [S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 43) - S.openHeight({ w: 233, h: 4000 }, 884, 768, false, 0, 0),
              S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 43), S.openHeight({ w: 100, h: 80 }, 884, 768, false, 0, 0),
              S.openHeight({ w: 233, h: 4000 }, 884, 768, true, 0, 43) - S.openHeight({ w: 233, h: 4000 }, 884, 768, true, 0, 0)];
+// a panel's floor: a wide drawing in a narrow frame is as tall as it is at the floor scale, not as it is squeezed to the width
+out.floor = [S.openHeight({ w: 1400, h: 600 }, 360, 1300, false, 0, 0), S.openHeight({ w: 1400, h: 600 }, 360, 1300, false, 0, 0, 0.9),
+             S.openHeight({ w: 300, h: 600 }, 360, 1300, false, 0, 0, 0.9), S.PANEL_FLOOR];
 // the column's overflow into More: each control 36px, a 4px gap, More 36px; the first to go are the ones the row spills first
 var order = ['fit', 'zout', 'zin', 'actual', 'dir', 'words', 'find', 'focus', 'play', 'full', 'copy', 'map'];
 var spillOrder = ['copy', 'map', 'actual', 'dir', 'words', 'focus', 'find', 'play', 'zout', 'zin', 'full', 'fit'];
@@ -1851,19 +1854,21 @@ class ViewRules(unittest.TestCase):
         self.assertIn("desiredMode() === 'side' ? sc.side : sc.bottom", self.js, "judged with the toolbar where it will stand")
 
     def test_every_drawing_opens_whole_fitted_to_the_screen(self):
-        opening = self.js[self.js.index("function opening()"):self.js.index("function fit(most)")]
+        opening = self.js[self.js.index("function opening()"):self.js.index("function fit(most, whole)")]
         self.assertIn("fit(1);", opening, "the whole drawing, never past actual size")
         for bad in ("scale =", "tx =", "READABLE"):
             self.assertNotIn(bad, opening, "no zoomed-in opening for a large drawing")
         self.assertNotIn("READABLE", self.js, "no smallest size: the drawing always opens whole")
-        self.assertIn("return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under, extra);", self.js)
+        self.assertIn("return openHeight(l, w || host.clientWidth || 600, screenH(), phone(), under, extra, readableFloor());", self.js)
+        self.assertIn("function screenH() { return fixedHeight && !isFull() ? EMBED_IH : window.innerHeight; }", self.js,
+                      "the real screen's height, except in a chat panel, which sizes from its content")
 
     def test_turning_labels_and_focus_refit_like_the_opening_never_past_actual_size(self):
         for call in ("setDirBtn(); build(); opening();", "setLabBtn(); build(); opening();",
                      "focusOn = null; picking = false; build(); opening();", "setFocusBtn(); build(); opening();"):
             self.assertIn(call, self.js)
         self.assertNotIn("build(); fit();", self.js, "a rebuilt drawing opens whole at most actual size, like the first time")
-        self.assertIn("add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(); }));", self.js,
+        self.assertIn("add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(undefined, true); }));", self.js,
                       "only the Fit control may enlarge a small drawing a little")
 
     def test_an_open_menu_moves_with_the_column_when_labels_change_its_width(self):
@@ -1880,7 +1885,7 @@ class ViewRules(unittest.TestCase):
         # threw on every drawing's first build, so every call inside a viewer goes through modeScalesNow
         import re
         calls = re.findall(r"(?<![\w.])modeScales\(([^)]*)\)", self.js)
-        self.assertEqual([c for c in calls if not c.startswith("l, W, ih, dims") and not c.startswith("l, W, window.innerHeight, dims")], [],
+        self.assertEqual([c for c in calls if not c.startswith("l, W, ih, dims") and not c.startswith("l, W, screenH(")], [],
                          "modeScales is called only with all its arguments")
 
     def test_the_opening_view_shows_the_drawing_whole_and_leaves_room_for_its_controls(self):
@@ -1904,7 +1909,18 @@ class ViewRules(unittest.TestCase):
         self.assertEqual(self.r["modes"], ["side", "bottom", "bottom", "bottom"],
                          "a left column in landscape, a bottom row in portrait; a phone always the row")
         self.assertIn("function desiredMode() { return toolbarMode(landscape(), phone()); }", self.js)
-        self.assertIn("window.innerWidth > window.innerHeight", self.js, "landscape means wider than tall")
+        self.assertIn("window.innerWidth > screenH()", self.js, "landscape means wider than tall")
+
+    def test_a_panel_never_squeezes_a_wide_drawing_below_a_readable_size(self):
+        """M3b review: at 360 px the stages' names were 4.6 px. In a panel the drawing keeps a floor scale; the rest is a drag away."""
+        squeezed, floored, narrow, floor = self.r["floor"]
+        self.assertAlmostEqual(squeezed, 600 * 360 / 1400 + 16, delta=0.5, msg="without a floor, the drawing is squeezed to the width")
+        self.assertAlmostEqual(floored, 600 * floor + 16, delta=0.5, msg="with it, the view is as tall as the drawing is at the floor")
+        self.assertAlmostEqual(narrow, 600 + 16, delta=0.5, msg="a drawing that already fits is not enlarged by the floor")
+        self.assertGreaterEqual(floor * 12.5, 11, "the stages' names (12.5px) are 11px or more at the floor")
+        self.assertIn("floor = whole ? 0 : readableFloor()", self.js, "the Fit control still shows all of it")
+        self.assertIn("function readableFloor() { return fixedHeight ? PANEL_FLOOR : 0; }", self.js,
+                      "only a panel has a floor; a page's own drawing is unchanged")
 
     def test_the_freed_row_height_is_given_to_the_view_only_in_side_mode(self):
         grow, small_with, small_without, phone = self.r["extra"]
@@ -1921,7 +1937,7 @@ class ViewRules(unittest.TestCase):
         settle = self.js[self.js.index("function settleMode()"):self.js.index("this.resized = function")]
         self.assertIn("barMode === desiredMode()", settle, "nothing happens unless the viewport has turned")
         self.assertIn("chooseMode();", settle)
-        self.assertIn("chooseMode();\n      fit(1);", self.js[self.js.index("function opening()"):self.js.index("function fit(most)")])
+        self.assertIn("chooseMode();\n      fit(1);", self.js[self.js.index("function opening()"):self.js.index("function fit(most, whole)")])
         self.assertEqual(self.js.count("setTimeout(function () { chooseMode(); fit();"), 4, "full screen in and out, whichever way it is reached")
         self.assertIn("var changed = p.labels !== labelsSeen", self.js, "Show labels widens the column: an untouched drawing is fitted again")
 
@@ -1960,7 +1976,7 @@ class ViewRules(unittest.TestCase):
         full_bottom, full_side = self.r["msFull"]
         self.assertGreaterEqual(full_bottom["side"], full_bottom["bottom"], "in full screen from the row, the freed row height is added")
         self.assertLessEqual(full_side["bottom"], full_side["side"], "the view already stands with the column: the row would take its height")
-        self.assertIn("modeScales(l, W, window.innerHeight, dims, phone(), isFull() ? snap : null)", self.js)
+        self.assertIn("modeScales(l, W, screenH(), dims, phone(), isFull() ? snap : null)", self.js)
         self.assertIn("modeScales: modeScales", self.js)
 
     def test_labels_turned_on_widen_a_column_that_is_not_refitted(self):

@@ -214,6 +214,13 @@ def out_lock(out: Path, wait: float = LOCK_WAIT):
         os.close(fd)  # closing the descriptor releases the lock
 
 
+def json_for_script(obj: Any) -> str:
+    """JSON that is safe to put inside a script element of an HTML page: `<`, `>` and `&` are written as escapes, so no
+    string in it can close the element or start a comment. The report's interaction data and the MCP panel share this."""
+    blob = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return blob.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -351,4 +358,5 @@ def bundle_paths(out: Path, name: str) -> dict[str, Path]:
         "report": out / f"{name}.report.html",
         "style": out / f"{name}.style.json",
         "tasks": out / f"{name}.tasks.md",
+        "views": out / f"{name}.views.json",
     }

@@ -17,6 +17,7 @@ Rules (docs/plans/results-mcp.md, sections 5 and 6):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -78,6 +79,41 @@ _MODEL_SCHEMA = {
 }
 
 
+VIEWS_SUFFIX = ".views.json"
+VIEWS_MAJOR = 1
+VIEW_CAP = 150_000  # characters of JSON for one finding's drawing; over it, that finding gets text only
+MAX_PARTS = 8
+# One line each, shown in place of a drawing. None of them holds anything from the bundle.
+VIEW_REASONS = {
+    "missing": "Drawing unavailable: this bundle has no views file; re-run render.",
+    "stale": "Drawing out of date; re-run render.",
+    "version": "Drawing unavailable: the views file was made by a different version of statemap; re-run render.",
+    "invalid": "Drawing unavailable: the views file could not be read; re-run render.",
+    "too_large": "Drawing unavailable: the views file is too large to read, so only the text is shown.",
+    "none": "No drawing for this finding.",
+}
+_ANCHOR = re.compile(r"#[A-Za-z0-9_][A-Za-z0-9_.:-]{0,199}")
+
+
+def strip_links(node: Any) -> Any:
+    """Make a drawing's data inert: every `h` (where a place in the code would link to) becomes null, and an `href` is
+    kept only when it is a same-document `#id` anchor. Nothing else about the data changes."""
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if k == "h":
+                out[k] = None
+            elif k == "href":
+                if isinstance(v, str) and _ANCHOR.fullmatch(v):
+                    out[k] = v
+            else:
+                out[k] = strip_links(v)
+        return out
+    if isinstance(node, list):
+        return [strip_links(v) for v in node]
+    return node
+
+
 class BundleError(Exception):
     """A load or lookup failure. `code` is stable; `str(error)` is the fixed message, safe to return to a client."""
 
@@ -109,12 +145,15 @@ def clean_text(s: str, limit: int = MAX_STRING) -> str:
 
 
 _FILE_URL = re.compile(r"(?i)\bfile:/{1,3}\S*")
+# Editor and remote-shell links carry a machine's path behind the scheme, so the whole link goes.
+_EDITOR_URL = re.compile(r"(?i)\b(?:vscode|vscode-insiders|cursor|idea|jetbrains|subl|txmt|ssh|sftp)://\S*")
+_TILDE_PATH = re.compile(r"(?<![\w])~/[^\s'\"`,;)\]}>]+")
 # An absolute path is removed when it starts at a well-known machine folder, or has two or more segments and ends in a
 # file name with an extension. A bare route such as GET /admin/orders/export stays: it is text a finding may quote.
 _SYSTEM_DIRS = ("Users|home|private|var|tmp|root|Volumes|mnt|opt|etc|usr|srv|workspace|workspaces|Applications|Library|System|"
                 "builds|github|runner|media|snap|nix|proc|boot|Network|cygdrive|sbin")
 _SYSTEM_PATH = re.compile(r"(?<![\w./~:-])(?:/(?:" + _SYSTEM_DIRS + r")(?:/[^\s'\"`,;)\]}>]*)?)(?![\w])")
-_FILE_PATH = re.compile(r"(?<![\w./~:-])/[\w.@+-]+(?:/[\w.@+-]+)*/[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,8}\b")
+_FILE_PATH = re.compile(r"(?<![\w./~-])/[\w.@+-]+(?:/[\w.@+-]+)*/[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,8}\b")
 _DRIVE_PATH = re.compile(r"(?<![\w])[A-Za-z]:[\\/][^\s'\"`,;)\]}>]*")
 _UNC_PATH = re.compile(r"(?<![\w\\])\\\\[\w.$-]+\\[^\s'\"`,;)\]}>]*")
 
@@ -136,10 +175,12 @@ class Cleaner:
 
     def paths(self, s: str) -> str:
         s = _FILE_URL.sub("[link removed]", s)
+        s = _EDITOR_URL.sub("[link removed]", s)
         for r in self.roots:
             if r in s:
                 s = re.sub(re.escape(r) + r"(?![\w.-])(?:/|\\)?", "", s)
         s = _SYSTEM_PATH.sub("[path removed]", s)
+        s = _TILDE_PATH.sub("[path removed]", s)
         s = _FILE_PATH.sub("[path removed]", s)
         s = _UNC_PATH.sub("[path removed]", s)
         return _DRIVE_PATH.sub("[path removed]", s)
@@ -172,6 +213,97 @@ class Cleaner:
             return [self.walk(v, hashlike) for v in node]
         return node
 
+    # A drawing's structural references (a stage id an edge points at, a machine id) must stay one-to-one: if two
+    # distinct ids were both replaced by the same placeholder, two stages would merge and an edge would loop on itself.
+    def ref(self, s: Any, table: dict[str, str]) -> Any:
+        if not isinstance(s, str):
+            return s
+        if s in table:
+            return table[s]
+        c = clean_text(s, 200)
+        if len(c) >= 12 and secret_hits(c):
+            self.withheld += 1
+            c = f"[withheld {sum(1 for v in table.values() if v.startswith('[withheld '))+ 1}]"
+        else:
+            c = self.paths(c)
+        used, base, k = set(table.values()), c, 2
+        while c in used:
+            c, k = f"{base} {k}", k + 1
+        table[s] = c
+        return c
+
+    def _key(self, k: Any, out: dict[str, Any]) -> str:
+        key = self.text(str(k), False, 200)
+        if key in out:  # two different keys must never merge: a cleaned key could overwrite a checked field
+            raise BundleError("invalid_bundle", "two keys become the same after cleaning")
+        return key
+
+    def _refs(self, node: Any, table: dict[str, str]) -> Any:
+        return [self.ref(x, table) for x in node] if isinstance(node, list) else self.walk(node)
+
+    def _each(self, node: Any, fields: tuple[str, ...], lists: tuple[str, ...], table: dict[str, str]) -> Any:
+        """A list of objects, each with some fields that are references, some that are lists of them; the rest is text."""
+        if not isinstance(node, list):
+            return self.walk(node)
+        out = []
+        for item in node:
+            if not isinstance(item, dict):
+                out.append(self.walk(item))
+                continue
+            row = {}
+            for k, v in item.items():
+                key = self._key(k, row)
+                row[key] = self.ref(v, table) if k in fields else self._refs(v, table) if k in lists else self.walk(v)
+            out.append(row)
+        return out
+
+    def drawing(self, data: Any, table: dict[str, str]) -> Any:
+        if not isinstance(data, dict):
+            return self.walk(data)
+        out = {}
+        for k, v in data.items():
+            key = self._key(k, out)
+            if k == "states":
+                out[key] = self._each(v, ("id",), (), table)
+            elif k in ("edges", "fails"):
+                out[key] = self._each(v, ("f", "t"), (), table)
+            elif k == "boxes":
+                out[key] = self._each(v, ("state",), ("states",), table)
+            elif k == "start":
+                out[key] = self._refs(v, table)
+            else:
+                out[key] = self.walk(v)
+        return out
+
+    def entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """One finding's entry of the views file: text is withheld whole, structural references are kept distinct."""
+        out = {}
+        for k, v in entry.items():
+            key = self._key(k, out)
+            if k == "parts" and isinstance(v, list):
+                parts = []
+                for p in v:
+                    if not isinstance(p, dict):
+                        parts.append(self.walk(p))
+                        continue
+                    table: dict[str, str] = {}
+                    part = {}
+                    for pk, pv in p.items():
+                        name = self._key(pk, part)
+                        if pk == "machine":
+                            part[name] = self.ref(pv, table)
+                        elif pk == "data":
+                            part[name] = self.drawing(pv, table)
+                        elif pk == "notes":
+                            part[name] = self._each(pv, ("m",), (), table)
+                        else:
+                            part[name] = self.walk(pv)
+                    parts.append(part)
+                out[key] = parts
+            else:
+                out[key] = self.walk(v)
+        return out
+
 
 def _depth_ok(node: Any, limit: int = MAX_DEPTH) -> bool:
     stack = [(node, 1)]
@@ -199,6 +331,19 @@ class Bundle:
         self.findings: list[dict[str, Any]] = sorted(doc["findings"], key=lambda f: (sev_rank(f.get("severity")), f["check"], f["id"]))
         self.by_id = {f["id"]: f for f in self.findings}
         self.plain_cache: dict[str, dict[str, str]] = {}  # plain wording per finding id; dies with the bundle
+        self.views: dict[str, dict[str, Any]] = {}  # finding id -> {parts, text, reason}, from the views sidecar
+        self.views_reason: str = VIEW_REASONS["missing"]  # why no drawing can be shown for any finding, or "" when the sidecar is good
+
+    def drawing(self, fid: str) -> tuple[list[dict[str, Any]] | None, str]:
+        """The drawing parts of one finding, or (None, a one-line reason). Never raises."""
+        if self.views_reason:
+            return None, self.views_reason
+        entry = self.views.get(fid)
+        if entry is None:
+            return None, VIEW_REASONS["none"]
+        if entry["parts"]:
+            return entry["parts"], ""
+        return None, entry["reason"] or VIEW_REASONS["none"]
 
 
 def in_git_tree(root: str) -> bool:
@@ -293,10 +438,10 @@ class BundleStore:
                 raise BundleError("unsafe_path", "not a regular file")
             if st.st_size > MAX_BYTES:
                 raise BundleError("too_large", f"{st.st_size} bytes")
-            key = (st.st_size, st.st_mtime_ns)
+            key = (st.st_size, st.st_mtime_ns, self._views_key(stem))  # a re-render changes the views alone
             hit = self._cache.get(real)
-            if hit and hit[:2] == key:
-                return hit[2]
+            if hit and hit[0] == key:
+                return hit[1]
             with os.fdopen(fd, "rb", closefd=False) as fh:
                 raw = fh.read(MAX_BYTES + 1)
         except OSError as exc:
@@ -310,8 +455,101 @@ class BundleStore:
             del self._cache[old]
         while len(self._cache) >= MAX_CACHED:
             del self._cache[next(iter(self._cache))]  # oldest first
-        self._cache[real] = (key[0], key[1], bundle)
+        self._cache[real] = (key, bundle)
         return bundle
+
+    def _views_key(self, stem: str) -> tuple[int, int] | None:
+        real = self._confined(stem + VIEWS_SUFFIX)
+        if real is None:
+            return None
+        try:
+            st = os.lstat(real)
+        except OSError:
+            return None
+        return (st.st_size, st.st_mtime_ns)
+
+    def _read_views(self, stem: str) -> bytes | None:
+        """The views file's bytes, opened with the same confinement as the bundle; None when there is no such file."""
+        real = self._confined(stem + VIEWS_SUFFIX)
+        if real is None:
+            return None  # absent, or not a regular file inside the root: either way there is no drawing
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(real, flags)
+        except OSError as exc:
+            raise BundleError("unreadable", str(exc)) from None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise BundleError("unsafe_path", "views file is not a regular file")
+            if st.st_size > MAX_BYTES:
+                raise BundleError("too_large", f"views file {st.st_size} bytes")
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                raw = fh.read(MAX_BYTES + 1)
+        except OSError as exc:
+            raise BundleError("unreadable", str(exc)) from None
+        finally:
+            os.close(fd)
+        if len(raw) > MAX_BYTES:
+            raise BundleError("too_large", "views file grew while reading")
+        return raw
+
+    def _attach_views(self, bundle: Bundle, source_sha: str, cleaner: Cleaner) -> None:
+        """Load the drawings sidecar into the bundle, or say in one line why there are none. A bad sidecar never
+        fails the bundle: findings are still served as text."""
+        try:
+            bundle.views, bundle.views_reason = self._load_views(bundle.stem, source_sha, cleaner, set(bundle.by_id))
+        except BundleError as exc:
+            log(f"views not loaded [{exc.code}]: {exc.detail}")
+            bundle.views, bundle.views_reason = {}, VIEW_REASONS["too_large" if exc.code == "too_large" else "invalid"]
+        except (RecursionError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            log(f"views not loaded: {type(exc).__name__}")
+            bundle.views, bundle.views_reason = {}, VIEW_REASONS["invalid"]
+
+    def _load_views(self, stem: str, source_sha: str, cleaner: Cleaner, known: set[str]) -> tuple[dict[str, dict[str, Any]], str]:
+        raw = self._read_views(stem)
+        if raw is None:
+            return {}, VIEW_REASONS["missing"]
+        try:
+            doc = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
+        except RecursionError:
+            raise BundleError("too_deep", "recursion limit while parsing views") from None
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise BundleError("bad_json", f"views: {exc}") from None
+        if not _depth_ok(doc):
+            raise BundleError("too_deep", f"views deeper than {MAX_DEPTH}")
+        if not isinstance(doc, dict):
+            raise BundleError("invalid_bundle", "views top level is not an object")
+        m = re.fullmatch(r"statemap\.views/(\d+)", doc.get("schema") if isinstance(doc.get("schema"), str) else "")
+        if not m or int(m.group(1)) != VIEWS_MAJOR:
+            return {}, VIEW_REASONS["version"]
+        if doc.get("source_sha256") != source_sha:
+            return {}, VIEW_REASONS["stale"]
+        found = doc.get("findings")
+        if not isinstance(found, dict):
+            raise BundleError("invalid_bundle", "views findings is not an object")
+        # Links are made inert first, then every string is cleaned like the bundle's own: the same rules, the same cleaner.
+        cleaned: dict[str, Any] = {}
+        for fid, entry in strip_links(found).items():
+            key = cleaner._key(fid, cleaned)
+            cleaned[key] = cleaner.entry(entry) if isinstance(entry, dict) else cleaner.walk(entry)
+        out: dict[str, dict[str, Any]] = {}
+        for fid, entry in cleaned.items():
+            if not isinstance(entry, dict) or fid not in known:  # an id the bundle does not hold is dropped
+                continue
+            parts = []
+            for p in entry.get("parts") if isinstance(entry.get("parts"), list) else []:
+                data = p.get("data") if isinstance(p, dict) else None
+                if not isinstance(data, dict) or not isinstance(data.get("states"), list) or not isinstance(data.get("edges"), list):
+                    continue
+                parts.append({"machine": p.get("machine") if isinstance(p.get("machine"), str) else "", "data": data,
+                              "notes": p["notes"] if isinstance(p.get("notes"), list) else [],
+                              "terms": p["terms"] if isinstance(p.get("terms"), list) else []})  # any other field is dropped
+            reason = entry.get("reason") if isinstance(entry.get("reason"), str) else ""
+            if len(parts) > MAX_PARTS or len(json.dumps(parts, ensure_ascii=False, separators=(",", ":"))) > VIEW_CAP:
+                parts, reason = [], reason or "The drawing is too large to show."
+            out[fid] = {"parts": parts, "text": entry.get("text") if isinstance(entry.get("text"), str) else "", "reason": reason}
+        return out, ""
 
     def _parse(self, stem: str, raw: bytes) -> Bundle:
         try:
@@ -341,6 +579,11 @@ class BundleStore:
         if len(set(ids)) != len(ids):
             raise BundleError("duplicate_id", "an id appears twice (after cleaning)")
         try:
-            return Bundle(stem, clean)
+            bundle = Bundle(stem, clean)
         except (TypeError, ValueError, KeyError) as exc:
             raise BundleError("invalid_bundle", f"{type(exc).__name__}: {exc}") from None
+        before = cleaner.withheld
+        self._attach_views(bundle, hashlib.sha256(raw).hexdigest(), cleaner)
+        if cleaner.withheld > before:
+            log(f"withheld {cleaner.withheld - before} string(s) in the views that looked like secrets")
+        return bundle

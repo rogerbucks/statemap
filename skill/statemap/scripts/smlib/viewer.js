@@ -1383,10 +1383,13 @@
   // toolbar, a flow's step bar and the status line sit around the view: CHROME_ROOM px is kept for them, so they and
   // the drawing fit the screen together. On a phone, `under` is the step bar and status already measured.
   // `extra` is room the toolbar row would have taken, when the toolbar stands at the side instead (see toolbarMode).
-  var CHROME_ROOM = 190;
-  function openHeight(l, w, ih, onPhone, under, extra) {
+  var CHROME_ROOM = 190, EMBED_IH = 1300;  // EMBED_IH: the screen height a drawing in a chat panel is judged against (see Viewer)
+  var PANEL_FLOOR = 0.9;  // a drawing in a chat panel opens no smaller than this: the stages' names (12.5 px) are then 11 px or more
+  // `floor`, where given, is the smallest scale the drawing is shown at (a chat panel never shrinks the words below readable: the
+  // drawing is taller than it is wide at that scale, and the reader moves about it).
+  function openHeight(l, w, ih, onPhone, under, extra, floor) {
     var avail = onPhone ? Math.max(200, ih * 0.82 - under) : Math.max(240, Math.min(ih * 0.85, ih - CHROME_ROOM)) + (extra || 0);
-    var s = Math.min(1, w / l.w);
+    var s = Math.max(Math.min(1, w / l.w), floor || 0);
     return Math.min(avail, Math.max(onPhone ? Math.min(ih * 0.55, avail) : 140, l.h * s + 16));  // a phone gives the drawing most of the screen
   }
 
@@ -2446,7 +2449,7 @@
     /* the toolbar: icons on one row; what does not fit goes into More */
     var ctl = {};
     function add(name, node) { ctl[name] = node; node.setAttribute('data-ctl', name); bar.appendChild(node); return node; }
-    add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(); }));
+    add('fit', control('Fit', 'Fit the whole drawing in view', 'fit', function () { fit(undefined, true); }));
     add('zout', control('Zoom out', 'Zoom out', 'zoomOut', function () { zoomBy(1 / 1.25); }));
     add('zin', control('Zoom in', 'Zoom in', 'zoomIn', function () { zoomBy(1.25); }));
     add('actual', control('Actual size', 'Actual size', 'actual', function () { setScale(1, true); }));
@@ -2517,7 +2520,24 @@
        'bottom' (a row along the foot of the view; portrait, and always on a phone). It is always shown. */
     var barMode = 'bottom', dims = { bw: BAR_BW, th: BAR_TH };
     function sideW() { return barMode === 'side' ? dims.bw : 0; }
-    function landscape() { return window.innerWidth > window.innerHeight; }
+    // A drawing inside a chat window's panel (data-fixed-height on its host) is sized from its own width and content, never from
+    // the frame's height: the window sizes the frame from what the panel reports, so sizing from it would chase its own tail,
+    // and a short starting frame would shrink the drawing and its words. It judges against a tall screen, EMBED_IH px high, until it is
+    // taken full screen, when the real screen decides.
+    var fixedHeight = host.getAttribute('data-fixed-height') !== null;
+    function screenH() { return fixedHeight && !isFull() ? EMBED_IH : window.innerHeight; }
+    function readableFloor() { return fixedHeight ? PANEL_FLOOR : 0; }
+    // In a panel the finding's words stand outside the drawing, as the page's own text (data-words-outside on the host): the
+    // drawing is then the machine alone, never scaled down with its words.
+    var wordsOutside = host.getAttribute('data-words-outside') !== null;
+    // The toolbar's rule inside a panel is the same (the column when wider than tall, the row when taller) but judged on the panel's
+    // own shape: its width, and the height its drawing will have at that width (the drawing's open height, whichever way the
+    // toolbar stands), never the frame's height, which the window sets from what the panel reports.
+    function landscape() {
+      if (!fixedHeight || isFull()) { return window.innerWidth > screenH(); }  // in a page: wider than the viewport is tall
+      var w = host.clientWidth || 600;
+      return ext.w > 0 && w > openHeight(ext, w, EMBED_IH, phone(), 0, 0, readableFloor());  // nothing laid out yet: tall, as a panel opens
+    }
     function desiredMode() { return toolbarMode(landscape(), phone()); }
     function setBarMode(m, quiet) {
       if (m === barMode) { return; }
@@ -2553,7 +2573,7 @@
     function modeScalesNow(l, snap) {
       var W = stage.clientWidth || Math.max(0, (host.clientWidth || 700) - 2);
       snap = snap || { h: view.clientHeight, mode: barMode };
-      return modeScales(l, W, window.innerHeight, dims, phone(), isFull() ? snap : null);
+      return modeScales(l, W, screenH(), dims, phone(), isFull() ? snap : null);
     }
     // Which way round and how large a drawing opens is judged with the toolbar where it will stand (the viewport decides).
     function bestScale(l) {
@@ -2743,7 +2763,7 @@
     // A layout with the finding's words framed round it (when the drawing carries a card): the frame and the extent of the
     // whole, which is what fits the view. `keep` holds the text size still (the frame opened or closed something).
     function framed(l, sub, keep, ref) {
-      if (!g.card) { return { fr: null, ext: { x0: 0, y0: 0, w: l.w, h: l.h } }; }
+      if (!g.card || wordsOutside) { return { fr: null, ext: { x0: 0, y0: 0, w: l.w, h: l.h } }; }
       var f = frameSolve(g.card, l, bestScale, { route: frRouteFor(sub, l), open: frOpen, lock: keep ? frFs : 0, arr: keep && fr ? fr.arr : null, colw: keep && fr ? fr.colw : 0, ref: ref });
       return { fr: f, ext: { x0: f.x0, y0: f.y0, w: f.w, h: f.h, fs: f.fs } };
     }
@@ -2825,7 +2845,7 @@
     function portHeight(l, w, extra) {
       // On a phone, a flow's step bar sits under the drawing: the two together must fit the screen, so its buttons stay in reach.
       var under = phone() && flowBar && wrapEl.classList.contains('smv-flowing') ? flowBar.offsetHeight + status.offsetHeight : 0;
-      return openHeight(l, w || host.clientWidth || 600, window.innerHeight, phone(), under, extra);
+      return openHeight(l, w || host.clientWidth || 600, screenH(), phone(), under, extra, readableFloor());
     }
     function sizePort() {
       if (!document.fullscreenElement && !wrapEl.classList.contains('smv-full')) { view.style.height = portHeight(ext, stage.clientWidth - sideW(), barMode === 'side' ? dims.th : 0) + 'px'; }
@@ -2837,13 +2857,20 @@
       fit(1);
       if (barMode === 'side') { reflow(); }  // the view has its height now: the column takes it
     }
-    function fit(most) {  // the whole drawing in view; the Fit control may enlarge a small one a little; opening, turning, labels and focus never
+    // `whole`: the reader asked to see all of it (the Fit control); otherwise a drawing in a panel is kept at a readable size
+    // and starts at its top left corner, the rest a drag away.
+    function fit(most, whole) {  // the whole drawing in view; the Fit control may enlarge a small one a little; opening, turning, labels and focus never
       if (!shown()) { return; }
       touched = false; sizePort();
       var p = portSize();
       if (!p.w || !p.h) { return; }
-      var s = Math.min(p.w / ext.w, p.h / ext.h, typeof most === 'number' ? most : 1.25);
-      scale = s; tx = (p.w - ext.w * s) / 2 - ext.x0 * s; ty = (p.h - ext.h * s) / 2 - ext.y0 * s; apply();
+      var s = Math.min(p.w / ext.w, p.h / ext.h, typeof most === 'number' ? most : 1.25), floor = whole ? 0 : readableFloor(), cut = s < floor;
+      if (cut) { s = floor; }
+      scale = s; tx = (p.w - ext.w * s) / 2 - ext.x0 * s; ty = (p.h - ext.h * s) / 2 - ext.y0 * s;
+      if (cut && ext.w * s > p.w) { tx = -ext.x0 * s; }
+      if (cut && ext.h * s > p.h) { ty = -ext.y0 * s; }
+      apply();
+      if (cut) { say('This drawing is larger than the window at a size that can be read. Drag to move about it, or press Fit to see all of it small.'); }
     }
     function setScale(s, centre, at) {
       var p = portSize(), ax = at ? at[0] : p.w / 2, ay = at ? at[1] : p.h / 2;
@@ -3301,7 +3328,7 @@
       var k = e.key, step = 60;
       if (k === '+' || k === '=') { zoomBy(1.25); }
       else if (k === '-' || k === '_') { zoomBy(0.8); }
-      else if (k === '0') { fit(); }
+      else if (k === '0') { fit(undefined, true); }
       else if (k === '1') { setScale(1); }
       else if (k === 'ArrowLeft') { touched = true; tx += step; apply(); }
       else if (k === 'ArrowRight') { touched = true; tx -= step; apply(); }
@@ -4043,7 +4070,7 @@
                  frameCompare: frCompare,
                  FR: { body: FR_BODY, cap: FR_CAP, lod: FR_LOD, lead: LEAD_CLEAR, minFs: FR_MIN_FS, minPx: FR_MIN_PX, keep: FR_KEEP, hard: FR_HARD, floorPx: FR_FLOOR_PX, foldPx: FR_FOLD_PX },
                  layout: layout, draw: draw, rowGeom: rowGeom, panInto: panInto, panWith: panWith, KEEP: KEEP,
-                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, openHeight: openHeight, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
+                 fitScale: fitScale, openingDir: openingDir, toolbarMode: toolbarMode, modeScales: modeScales, toolbarAria: toolbarAria, spillFor: spillFor, BAR_BW: BAR_BW, BAR_TH: BAR_TH, openHeight: openHeight, PANEL_FLOOR: PANEL_FLOOR, CHROME_ROOM: CHROME_ROOM, TIP_MS: TIP_MS,
                  // a stand-in drawing (for the tests): anything with the methods a flow asks of a drawing
                  adopt: function (inst) { if (instances.indexOf(inst) < 0) { instances.push(inst); } } };
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', function () { start(); }); } else { start(); }

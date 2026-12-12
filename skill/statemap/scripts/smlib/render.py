@@ -19,7 +19,7 @@ from . import delta, geom, plain, render_deploy
 from . import terms as termlib
 from .checks import statuses
 from .model import event_key
-from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, now_iso, read_json, sev_rank, warn, write_text
+from .util import SEVERITY_ORDER, STYLE_FILE, bundle_paths, json_for_script, now_iso, read_json, sev_rank, warn, write_text
 
 SEVERITIES = SEVERITY_ORDER
 OPEN = set(statuses("shown"))  # the lifecycle table in checks.py decides what is still on show
@@ -901,8 +901,7 @@ def interaction_data(ctx: Ctx) -> str:
                              "todo": re.sub(r"[`*]", "", p["todo"]), "sure": p["sure"], "ruled": f.get("status") == "rejected",
                              "reason": re.sub(r"[`*]", "", p["ruled_out"]), "steps": steps, "mech": mech_data(f, ctx),
                              "ev": [{"t": f"{e['file']}:{e['line']}", "h": ctx.url(e)} for e in f.get("evidence", [])[:6]]}
-    blob = json.dumps({"machines": machines, "findings": findings, "terms": plain.GLOSSARY}, ensure_ascii=False, separators=(",", ":"))
-    return blob.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return json_for_script({"machines": machines, "findings": findings, "terms": plain.GLOSSARY})
 
 
 
@@ -1288,12 +1287,15 @@ def notes_list(notes: list[dict[str, Any]], drawn: set[str]) -> str:
     return f'<ul class="notes-list" aria-label="Notes on the lines">{items}</ul>'
 
 
-def focus_drawing(f: dict[str, Any], ctx: Ctx, card: dict[str, Any] | None = None) -> str:
-    """The part of the state machine this finding is about, drawn inside its own card. The first drawing of the card
-    carries the card's words (`card`), which the drawing frames itself with."""
-    blocks = []
+def focus_views(f: dict[str, Any], ctx: Ctx, card: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """What the drawings of one finding are made from, with no markup: for each machine part (see focus_parts), the
+    machine (`m`), the cut-down machine to draw (`sub`), the whole machine's path numbers (`nums`), the paths on the
+    finding's route (`on_path`), the notes on its lines (`notes`) and the viewer's data (`data`; None where the part has
+    no stage to draw). The first part carries the card's words (`card`), which the drawing frames itself with.
+    The report's drawings (focus_drawing) and the views sidecar (views.py) are both built from this, so they agree."""
     parts = focus_parts(f, ctx)
     all_notes = focus_notes(f, ctx) if parts else []
+    out = []
     for i, (m, keep, on_path) in enumerate(parts):
         nums = {t["id"]: n for n, t in enumerate(m["transitions"], 1)}
         sub = dict(m, states=[s for s in m["states"] if s["id"] in keep],
@@ -1302,8 +1304,23 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx, card: dict[str, Any] | None = Non
         if not sub["initial"] and not any(s["kind"] == "initial" for s in sub["states"]):
             first = next((t["from"] for t in sub["transitions"] if t["id"] in on_path), None)
             sub["initial"] = [first] if first else []
-        sid = f'{slug(f["id"])}-{i}'
         mine = [x for x in all_notes if x["m"] == m["id"] and x["n"] in nums.values()]
+        data = None
+        if sub["states"]:
+            data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
+            if card and i == 0:
+                data["card"] = card
+        out.append({"m": m, "sub": sub, "nums": nums, "on_path": on_path, "notes": mine, "data": data})
+    return out
+
+
+def focus_drawing(f: dict[str, Any], ctx: Ctx, card: dict[str, Any] | None = None) -> str:
+    """The part of the state machine this finding is about, drawn inside its own card. The first drawing of the card
+    carries the card's words (`card`), which the drawing frames itself with."""
+    blocks = []
+    for i, view in enumerate(focus_views(f, ctx, card)):
+        m, sub, nums, on_path, mine, data = (view[k] for k in ("m", "sub", "nums", "on_path", "notes", "data"))
+        sid = f'{slug(f["id"])}-{i}'
         svg = layout_svg(sub, ctx, numbers=nums, sid=sid, on_path=on_path or None, notes=mine)
         name = esc(plain.machine_title(m))
         link = f'<a href="#{ctx.anchor(m["id"])}" class="muted lvl-f">whole machine</a>'
@@ -1312,10 +1329,7 @@ def focus_drawing(f: dict[str, Any], ctx: Ctx, card: dict[str, Any] | None = Non
                     f'{notes_list(mine, drawn_notes)}' if svg
                     else '<p class="muted">The steps below say it in words.</p>')
         fmid = f'data-fmid="{esc(m["id"])}"'
-        if sub["states"]:
-            data = viewer_data(sub, ctx, nums, sorted(nums[x] for x in on_path))
-            if card and i == 0:
-                data["card"] = card
+        if data is not None:
             drawing = viewer_host(data, ctx.host_id("v-" + sid), fallback, fmid)
         else:  # nothing to draw: keep the plain fallback rather than an empty viewer
             drawing = f'<div {fmid}>{fallback}</div>'
@@ -1960,6 +1974,7 @@ def full(ctx: Ctx, paths: dict[str, Path]) -> str:
         ("report", paths["report"], "This page. Derived; regenerate with <code>statemap render</code>."),
         ("style", paths["style"], "Colours and diagram sizes. Edit this to change the look."),
         ("tasks", paths["tasks"], "Confirmed findings as an action list. Derived; regenerate with <code>statemap tasks</code>."),
+        ("views", paths["views"], "Each finding's drawing as data, for the results server. Derived; regenerate with <code>statemap render</code>."),
     ])
     out.append(f'<h2>Bundle</h2><table><caption class="sr">The files of this bundle</caption><thead><tr><th>Role</th><th>File</th><th>What it is</th></tr></thead><tbody>{rows}</tbody></table></div></section>')
     return "".join(out)
@@ -2553,4 +2568,6 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     for problem in render_deploy.wording_problems(page):  # fail loudly: a deployment report never claims what the files cannot show
         warn(f"exposure wording: {problem}")
     write_text(paths["report"], page)
+    from . import views  # here, not at the top: views reads the drawings' data from this module
+    views.write(ctx, paths)
     return paths["report"]
