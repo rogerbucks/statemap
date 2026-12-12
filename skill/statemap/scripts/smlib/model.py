@@ -12,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from . import deploy
 from .inventory import component_of
 from .util import bundle_paths, now_iso, read_json, read_json_checked, warn
 from .validate import PASS_PREFIXES, annotation_errors, check_fragment, inventory_files, inventory_repo
@@ -19,6 +20,8 @@ from .validate import PASS_PREFIXES, annotation_errors, check_fragment, inventor
 KIND_STRENGTH = ["normal", "wait", "initial", "error", "terminal"]
 CROSS_CHANNELS = {"call", "http", "queue", "signal", "db", "handoff"}
 ENTRY_CHANNELS = {"http", "cli", "cron", "ui", "external"}
+
+DEPLOY_ARRAYS = ("exposures", "deploy_services", "deploy_settings")  # what a deployment file's fragment adds to the model
 
 STATE_FIELDS = {"label", "declared", "trust", "privilege", "requires", "has_timeout", "kind"}
 TRANSITION_FIELDS = {
@@ -84,6 +87,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
     label_notes: list[dict[str, Any]] = []
     secrets: list[dict[str, Any]] = []
     annotations: list[dict[str, Any]] = []
+    deploy: dict[str, list[dict[str, Any]]] = {k: [] for k in DEPLOY_ARRAYS}
     components: dict[str, dict[str, Any]] = defaultdict(lambda: {"files": [], "machines": []})
 
     for frag in frags:
@@ -169,6 +173,9 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
             secrets.append(sec)
         for ann in frag.get("annotations", []):
             annotations.append(dict(ann, file=frag["file"]))
+        for key in DEPLOY_ARRAYS:
+            for item in frag.get(key, []):
+                deploy[key].append(dict(item, file=frag["file"]))
 
     for ann in annotations:
         _apply_annotation(machines, ann, problems)
@@ -189,6 +196,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
     return {
         "machines": out_machines, "links": links, "refs": refs, "label_notes": label_notes, "secrets_seen": secrets,
         "components": {k: dict(v) for k, v in sorted(components.items())},
+        **{k: v for k, v in deploy.items() if v},
     }
 
 
@@ -356,6 +364,15 @@ def _sources_of(t: dict[str, Any]) -> list[str]:
     return ["declared", "observed"] if t["source"] == "both" else [t["source"]]
 
 
+def _join_deployment(model: dict[str, Any], cfg: dict[str, Any], inventory: dict[str, Any] | None,
+                     problems: list[dict[str, Any]]) -> dict[str, Any]:
+    """Match what the deployment files publish to the code model (deploy.join); its disagreements join the problems."""
+    from .checks import proven_rank  # late: checks imports this module
+    joined = deploy.join(model, cfg, inventory, proven_rank)
+    problems.extend(joined.pop("problems", []))
+    return joined
+
+
 def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     frags, problems = load_fragments(out)
     if not frags:
@@ -395,8 +412,12 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     if inventory and inventory.get("scope"):
         sc = inventory["scope"]
         model["scope"] = {"since": sc["since"], "commit": sc["commit"], "files": len(sc["files"])}
+    for key in DEPLOY_ARRAYS:
+        if stitched.get(key):
+            model[key] = stitched[key]
     resolve_links(model, problems)
     model["refs_unresolved"] = resolve_refs(model, out)
+    model["exposure_join"] = _join_deployment(model, cfg, inventory, problems)
     # Keep verdicts from an earlier run: findings are re-derived by `analyse`.
     src = bundle_paths(out, cfg["name"])["source"]
     if src.exists():

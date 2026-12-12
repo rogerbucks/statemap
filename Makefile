@@ -17,6 +17,7 @@ eval:
 	@sh evals/run_gold.sh > /dev/null && echo "eval: shop fixture passes"
 	@sh evals/run_ui_gold.sh > /dev/null && echo "eval: notes (UI) fixture passes"
 	@sh evals/run_plan_gold.sh > /dev/null && echo "eval: tasks (planning) fixture passes"
+	@sh evals/run_deploy_gold.sh > /dev/null && echo "eval: edge (deployment) fixture passes"
 
 # Refresh the gold fragments' hashes after editing the fixture code.
 gold:

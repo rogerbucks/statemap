@@ -9,16 +9,6 @@ def list_orders(request):
     return db.query("orders", owner=request.user.id)
 
 
-@app.get("/admin/export")
-def export_users(request):
-    return db.query("users")
-
-
-@app.get("/staff/reports")
-def staff_reports(request):
-    return db.query("reports")
-
-
 @app.get("/healthz")
 def healthz(request):
     return "ok"

@@ -436,6 +436,16 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         why="Outside input cannot be trusted: it can be missing, wrong or hostile.",
         impact="Bad data gets in, or someone who should not be allowed does something.",
         todo="Check who is asking and check what they sent, at the point where it comes in."),
+    "dx-exposed-privileged-route": T(
+        what="The route {subject} is published by the deployment files, and nothing checks who is asking: not the code, and not the proxy in front.",
+        why="This route is meant for people with special rights, such as an admin, so only they should be able to use it.",
+        impact="Anyone who can reach that address could do what only an admin should do, unless something outside the repo blocks it.",
+        todo="Add a sign-in and permission check to the route, or an auth rule where it is published, or stop publishing it."),
+    "dx-unmatched-exposure": T(
+        what="The deployment files publish {subject}, but no route in the code matches it.",
+        why="Either the review missed the route, or the config is out of date and points at something that does not exist.",
+        impact="Nothing breaks from this alone. But the review cannot say what that address does, so it cannot check it.",
+        todo="Check that the route exists. If it does, read it again with its full path. If not, remove the rule."),
     "auth-bypass-path": T(
         what="There is a way in from outside that reaches a protected place without the sign-in or permission it needs.",
         why="The protected place expects someone who has proved who they are, but this path never asks.",
@@ -535,6 +545,7 @@ CATEGORY_WHY = {  # appended to GENERIC's why, in words
     "simplify": "It is about code that could be simpler.",
     "mission": "It is about the project's stated purpose.",
     "design": "It is about a plan, not about code that exists yet.",
+    "deployment": "It is about what the deployment files publish, read against the code that answers it.",
 }
 
 

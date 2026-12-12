@@ -1,7 +1,7 @@
 {
   "schema": "statemap.fragment/1",
   "file": "portal/routes.py",
-  "sha256": "667747c755116293c11583449f83bdec081a06d63bebe2467d9cc083cbd700f5",
+  "sha256": "03b03c38319bc9c9ae89eeaa25e1e3ab9335041e6f76a5b346cd77c542d1e987",
   "language": "python",
   "extractor": "gold (hand-written)",
   "component": "portal",
@@ -63,115 +63,6 @@
       ]
     },
     {
-      "id": "portal.routes:admin",
-      "layer": "security",
-      "kind": "other",
-      "long_lived": true,
-      "initial": [
-        "outside"
-      ],
-      "states": [
-        {
-          "id": "outside",
-          "kind": "initial"
-        },
-        {
-          "id": "exporting",
-          "kind": "normal",
-          "requires": "admin",
-          "evidence": [
-            {
-              "file": "portal/routes.py",
-              "line": 14
-            }
-          ]
-        },
-        {
-          "id": "reporting",
-          "kind": "normal",
-          "requires": "admin",
-          "evidence": [
-            {
-              "file": "portal/routes.py",
-              "line": 19
-            }
-          ]
-        }
-      ],
-      "transitions": [
-        {
-          "id": "export",
-          "from": "outside",
-          "to": "exporting",
-          "event": "GET /admin/export",
-          "source": "observed",
-          "confidence": "high",
-          "evidence": [
-            {
-              "file": "portal/routes.py",
-              "line": 12,
-              "end_line": 14
-            }
-          ],
-          "channel": "http",
-          "entry": true,
-          "route": {
-            "method": "GET",
-            "path": "/admin/export"
-          }
-        },
-        {
-          "id": "export_done",
-          "from": "exporting",
-          "to": "outside",
-          "event": "respond",
-          "source": "observed",
-          "confidence": "high",
-          "evidence": [
-            {
-              "file": "portal/routes.py",
-              "line": 14
-            }
-          ]
-        },
-        {
-          "id": "report",
-          "from": "outside",
-          "to": "reporting",
-          "event": "GET /staff/reports",
-          "source": "observed",
-          "confidence": "high",
-          "evidence": [
-            {
-              "file": "portal/routes.py",
-              "line": 17,
-              "end_line": 19
-            }
-          ],
-          "channel": "http",
-          "entry": true,
-          "route": {
-            "method": "GET",
-            "path": "/staff/reports"
-          }
-        },
-        {
-          "id": "report_done",
-          "from": "reporting",
-          "to": "outside",
-          "event": "respond",
-          "source": "observed",
-          "confidence": "high",
-          "evidence": [
-            {
-              "file": "portal/routes.py",
-              "line": 19
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "portal.routes:healthz",
       "layer": "code",
       "kind": "function",
@@ -185,7 +76,7 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 22
+              "line": 12
             }
           ]
         },
@@ -195,7 +86,7 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 24
+              "line": 14
             }
           ]
         }
@@ -211,8 +102,8 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 22,
-              "end_line": 24
+              "line": 12,
+              "end_line": 14
             }
           ],
           "channel": "http",
@@ -242,7 +133,7 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 27
+              "line": 17
             }
           ]
         },
@@ -252,7 +143,7 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 29
+              "line": 19
             }
           ]
         }
@@ -268,8 +159,8 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 27,
-              "end_line": 29
+              "line": 17,
+              "end_line": 19
             }
           ],
           "channel": "http",
@@ -299,7 +190,7 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 32
+              "line": 22
             }
           ]
         },
@@ -309,7 +200,7 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 34
+              "line": 24
             }
           ]
         }
@@ -325,8 +216,8 @@
           "evidence": [
             {
               "file": "portal/routes.py",
-              "line": 32,
-              "end_line": 34
+              "line": 22,
+              "end_line": 24
             }
           ],
           "channel": "http",

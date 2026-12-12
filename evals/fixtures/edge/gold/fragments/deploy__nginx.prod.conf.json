@@ -1,7 +1,7 @@
 {
   "schema": "statemap.fragment/1",
   "file": "deploy/nginx.prod.conf",
-  "sha256": "464a435ddccbf2dafd16c403233d8733d0cb7d414f5777e26d93d989a9345113",
+  "sha256": "d83ab7b49858ad60e5775fa21483c7cc28cf3635bee0d033f9b82fca93019843",
   "language": "nginx",
   "extractor": "gold (hand-written)",
   "component": "deploy",
@@ -69,7 +69,7 @@
       "env": "prod",
       "env_basis": "file name nginx.prod.conf",
       "resolution": "literal",
-      "quote": "location /admin/ { proxy_pass http://web:8000;",
+      "quote": "location /admin/ { proxy_pass http://backoffice:9100;",
       "evidence": [
         {
           "file": "deploy/nginx.prod.conf",
@@ -82,8 +82,8 @@
       "path": "/admin/",
       "match": "prefix",
       "target": {
-        "service": "web",
-        "port": 8000
+        "service": "backoffice",
+        "port": 9100
       },
       "via": [
         "ngx-listen-80"
@@ -96,7 +96,7 @@
       "env": "prod",
       "env_basis": "file name nginx.prod.conf",
       "resolution": "literal",
-      "quote": "location /staff/ { auth_basic \"staff\"; auth_basic_user_file /etc/nginx/htpasswd; proxy_pass http://web:8000;",
+      "quote": "location /staff/ { auth_basic \"staff\"; auth_basic_user_file /etc/nginx/htpasswd; proxy_pass http://backoffice:9100;",
       "evidence": [
         {
           "file": "deploy/nginx.prod.conf",
@@ -109,8 +109,8 @@
       "path": "/staff/",
       "match": "prefix",
       "target": {
-        "service": "web",
-        "port": 8000
+        "service": "backoffice",
+        "port": 9100
       },
       "via": [
         "ngx-listen-80"

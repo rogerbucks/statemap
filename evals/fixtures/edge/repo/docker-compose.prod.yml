@@ -16,3 +16,7 @@ services:
     image: postgres:16
     ports:
       - "5432:5432"
+  backoffice:
+    build: ./backoffice
+    expose:
+      - "9100"

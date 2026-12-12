@@ -1,7 +1,7 @@
 {
   "schema": "statemap.fragment/1",
   "file": "docker-compose.prod.yml",
-  "sha256": "91d4344bbcab8652d7ac0c2b005893777eb99269c10c980c8e31946e152ed145",
+  "sha256": "01a73e0e1cbdafc5b2fdb85fdb4520df99dc5d36d37cd103a8265a904ae7e481",
   "language": "compose",
   "extractor": "gold (hand-written)",
   "component": "root",
@@ -50,6 +50,20 @@
           "file": "docker-compose.prod.yml",
           "line": 15,
           "end_line": 18
+        }
+      ]
+    },
+    {
+      "name": "backoffice",
+      "ports": [
+        9100
+      ],
+      "component_hint": "backoffice",
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 19,
+          "end_line": 22
         }
       ]
     }

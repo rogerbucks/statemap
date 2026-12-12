@@ -457,6 +457,15 @@ automatically: a wrong config edit can take a service down.
 
 **`dx-exposed-privileged-route`** (critical when the handler reaches a stage that needs a privilege,
 else high): a public exposure matches an entry move with no code auth and no edge auth covering it.
+A move needs a privilege when the stage it reaches (without leaving through another entry move) has `requires`
+above `anonymous`; `high` is the case of a move marked `crosses_boundary` that needs no privilege. A check in the
+code counts when it proves at least what is required; a check at the edge counts only on the path its scope shows.
+One finding per handler, however many ways in; it names up to three. A `dev`, `test` or `staging` exposure raises
+nothing, an unlabelled one is a step lower, and a `partial` or `unrendered` value, an `ambiguous` match or a control
+named in `deploy_assume` sets `max_status: uncertain` on the finding, and `statemap verdicts` holds a `confirmed`
+ruling on such a finding at `uncertain`. A way in whose publication the files do not say (`unknown` scope, such as a
+proxy listener nginx alone cannot show published) is raised the same way, capped, never dropped. A listener-wide
+edge check with no stated path scope, and any edge check on an ambiguous match, is not credited.
 - Verify: read the handler, the middleware chain and the proxy rule.
 - False positives: auth in middleware the extractor missed; an IP allowlist that is really private.
 
@@ -498,7 +507,9 @@ TLS verification to its upstream.
 
 **`dx-unmatched-exposure`** (info; a coverage note, never a vulnerability): an exposure with no
 handler in the code model, or a handler named by config that does not exist. A missing handler is
-raised; a route nothing publishes is informational only.
+raised, for route exposures only (a port that reaches no code, such as a database, is not a route); a route
+nothing publishes is informational only, listed by `S deploy list`, and not a finding. It is raised in any
+environment.
 - Verify: whether the extractor missed the route, or the config is stale.
 - False positives: a route registered in a way the extractor cannot see.
 

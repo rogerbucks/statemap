@@ -53,6 +53,7 @@ def X(file, xid, kind, source_kind, env, basis, ev, quote, resolution="literal",
 
 
 RT = "portal/routes.py"
+BO = "backoffice/routes.py"
 PROD = "docker-compose.prod.yml"
 DEV = "docker-compose.dev.yml"
 NGX = "deploy/nginx.prod.conf"
@@ -84,24 +85,33 @@ FRAGMENTS = {
         "component": "portal",
         "machines": [
             handler("list_orders", "GET /api/orders", 6, 9, auth=["user"], route=route("/api/orders")),
+            handler("healthz", "GET /healthz", 12, 14, route=route("/healthz"), ops_endpoint="health", data_exposed=["none"]),
+            handler("metrics", "GET /metrics", 17, 19, route=route("/metrics"), ops_endpoint="metrics",
+                    data_exposed=["metrics-labels"]),
+            handler("whoami", "GET /api/whoami", 22, 24, route=route("/api/whoami"), trusts_forwarded_identity=True),
+        ],
+    },
+    BO: {
+        "component": "backoffice",
+        "machines": [
             {
-                "id": "portal.routes:admin", "layer": "security", "kind": "other", "long_lived": True,
+                "id": "backoffice.routes:admin", "layer": "security", "kind": "other", "long_lived": True,
                 "initial": ["outside"],
-                "states": [S("outside", "initial"), S("exporting", "normal", E(RT, 14), requires="admin"),
-                           S("reporting", "normal", E(RT, 19), requires="admin")],
+                "states": [S("outside", "initial"), S("exporting", "normal", E(BO, 8), requires="admin"),
+                           S("auditing", "normal", E(BO, 14), requires="admin"),
+                           S("reporting", "normal", E(BO, 19), requires="admin")],
                 "transitions": [
-                    T("export", "outside", "exporting", "GET /admin/export", E(RT, 12, 14), channel="http", entry=True,
+                    T("export", "outside", "exporting", "GET /admin/export", E(BO, 6, 8), channel="http", entry=True,
                       route=route("/admin/export")),
-                    T("export_done", "exporting", "outside", "respond", E(RT, 14)),
-                    T("report", "outside", "reporting", "GET /staff/reports", E(RT, 17, 19), channel="http", entry=True,
+                    T("export_done", "exporting", "outside", "respond", E(BO, 8)),
+                    T("audit", "outside", "auditing", "GET /admin/audit", E(BO, 11, 14), channel="http", entry=True,
+                      auth=["admin"], route=route("/admin/audit")),
+                    T("audit_done", "auditing", "outside", "respond", E(BO, 14)),
+                    T("report", "outside", "reporting", "GET /staff/reports", E(BO, 17, 19), channel="http", entry=True,
                       route=route("/staff/reports")),
-                    T("report_done", "reporting", "outside", "respond", E(RT, 19)),
+                    T("report_done", "reporting", "outside", "respond", E(BO, 19)),
                 ],
             },
-            handler("healthz", "GET /healthz", 22, 24, route=route("/healthz"), ops_endpoint="health", data_exposed=["none"]),
-            handler("metrics", "GET /metrics", 27, 29, route=route("/metrics"), ops_endpoint="metrics",
-                    data_exposed=["metrics-labels"]),
-            handler("whoami", "GET /api/whoami", 32, 34, route=route("/api/whoami"), trusts_forwarded_identity=True),
         ],
     },
     PROD: {
@@ -112,6 +122,7 @@ FRAGMENTS = {
              "evidence": [E(PROD, 2, 8)]},
             {"name": "proxy", "image": "nginx:1.27", "ports": [80], "evidence": [E(PROD, 9, 14)]},
             {"name": "db", "image": "postgres:16", "ports": [5432], "evidence": [E(PROD, 15, 18)]},
+            {"name": "backoffice", "ports": [9100], "component_hint": "backoffice", "evidence": [E(PROD, 19, 22)]},
         ],
         "deploy_settings": [
             {"key": "APP_DEBUG", "kind": "debug", "value_class": "on", "env": "prod", "applies_to": "web",
@@ -151,11 +162,12 @@ FRAGMENTS = {
               host="portal.example.com", path="/api/", match="prefix", target={"service": "web", "port": 8000},
               via=["ngx-listen-80"], edge_auth={"kind": "basic", "name": "api", "applies_to": "/api/"}),
             X(NGX, "ngx-admin", "route", "nginx", "prod", N_BASIS, E(NGX, 11, 12),
-              "location /admin/ { proxy_pass http://web:8000;", host="portal.example.com", path="/admin/", match="prefix",
-              target={"service": "web", "port": 8000}, via=["ngx-listen-80"]),
+              "location /admin/ { proxy_pass http://backoffice:9100;", host="portal.example.com", path="/admin/",
+              match="prefix", target={"service": "backoffice", "port": 9100}, via=["ngx-listen-80"]),
             X(NGX, "ngx-staff", "route", "nginx", "prod", N_BASIS, E(NGX, 15, 18),
-              'location /staff/ { auth_basic "staff"; auth_basic_user_file /etc/nginx/htpasswd; proxy_pass http://web:8000;',
-              host="portal.example.com", path="/staff/", match="prefix", target={"service": "web", "port": 8000},
+              'location /staff/ { auth_basic "staff"; auth_basic_user_file /etc/nginx/htpasswd; '
+              "proxy_pass http://backoffice:9100;",
+              host="portal.example.com", path="/staff/", match="prefix", target={"service": "backoffice", "port": 9100},
               via=["ngx-listen-80"], edge_auth={"kind": "basic", "name": "staff", "applies_to": "/staff/"}),
             X(NGX, "ngx-healthz", "route", "nginx", "prod", N_BASIS, E(NGX, 21, 22),
               "location = /healthz { proxy_pass http://web:8000;", host="portal.example.com", path="/healthz", match="exact",
@@ -222,7 +234,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob("*.json"):
         old.unlink()
-    wanted = set(FRAGMENTS) | {"portal/__init__.py", "portal/server.py", "portal/db.py"}
+    wanted = set(FRAGMENTS) | {"portal/__init__.py", "portal/server.py", "portal/db.py", "backoffice/__init__.py"}
     for rel in sorted(wanted):
         path = REPO / rel
         body = FRAGMENTS.get(rel, {"machines": [], "skipped": "no states of its own"})

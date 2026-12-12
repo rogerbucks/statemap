@@ -1,0 +1,168 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "backoffice/routes.py",
+  "sha256": "a8205f976368562bdbde003168afcd028c34c40ffe9012e0fe4b6b4070e9c055",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "backoffice",
+  "machines": [
+    {
+      "id": "backoffice.routes:admin",
+      "layer": "security",
+      "kind": "other",
+      "long_lived": true,
+      "initial": [
+        "outside"
+      ],
+      "states": [
+        {
+          "id": "outside",
+          "kind": "initial"
+        },
+        {
+          "id": "exporting",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "auditing",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 14
+            }
+          ]
+        },
+        {
+          "id": "reporting",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 19
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "export",
+          "from": "outside",
+          "to": "exporting",
+          "event": "GET /admin/export",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 6,
+              "end_line": 8
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/admin/export"
+          }
+        },
+        {
+          "id": "export_done",
+          "from": "exporting",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "audit",
+          "from": "outside",
+          "to": "auditing",
+          "event": "GET /admin/audit",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 11,
+              "end_line": 14
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "auth": [
+            "admin"
+          ],
+          "route": {
+            "method": "GET",
+            "path": "/admin/audit"
+          }
+        },
+        {
+          "id": "audit_done",
+          "from": "auditing",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 14
+            }
+          ]
+        },
+        {
+          "id": "report",
+          "from": "outside",
+          "to": "reporting",
+          "event": "GET /staff/reports",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 17,
+              "end_line": 19
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/staff/reports"
+          }
+        },
+        {
+          "id": "report_done",
+          "from": "reporting",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 19
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

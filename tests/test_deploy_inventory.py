@@ -75,7 +75,8 @@ class EdgeInventory(unittest.TestCase):
 
     def test_code_files_are_not_deployment_files(self):
         code = [p for p, f in self.files.items() if not f.get("deploy_kind")]
-        self.assertEqual(sorted(code), ["portal/__init__.py", "portal/db.py", "portal/routes.py", "portal/server.py"])
+        self.assertEqual(sorted(code), ["backoffice/__init__.py", "backoffice/routes.py",
+                                        "portal/__init__.py", "portal/db.py", "portal/routes.py", "portal/server.py"])
         for p in code:
             self.assertNotIn("env", self.files[p])
             self.assertEqual(self.files[p]["language"], "python")

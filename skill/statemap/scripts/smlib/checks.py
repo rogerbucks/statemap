@@ -1265,7 +1265,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
     that depends on a machine in a changed file goes back to candidate too, with `recheck`
     saying why (see delta.neighbour_reasons).
     """
-    from . import delta, mission, opportunities, simplify  # noqa: F401  (they register their checks; they import this module)
+    from . import checks_deploy, delta, mission, opportunities, simplify  # noqa: F401  (they register their checks; they import this module)
     previous = {f["id"]: f for f in model.get("findings", [])}
     fresh = run_checks(model, only)
     changed = delta.changed_files(model, baseline)

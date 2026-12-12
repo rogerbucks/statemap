@@ -1,5 +1,5 @@
 {
-  "about": "The edge fixture: a six-route web app and the deployment files that publish it. Milestone M1 pins what the inventory makes of each deployment file (deployment_files). The dx- findings (must_find, must_not_find) arrive with the join in M2; until then both lists are empty and `sm eval` has nothing to score. Planted for later: an admin route proxied with no check (/admin/), a datastore published on all interfaces (prod db), debug on in the production file, a metrics route with per-user labels, proxy auth on /api/ while the web port is also published, a handler trusting X-Forwarded-User on that port, and an upstream (billing) that exists nowhere. Negative controls: /staff/ behind proxy auth, the dev override (loopback bind, debug on), the constant /healthz, and the templated /reports port.",
+  "about": "The edge fixture: a web app (portal) and a back-office service (backoffice) with the deployment files that publish them. M1 pinned what the inventory makes of each deployment file (deployment_files). M2 pins the join (reached, not_reached: which handler each exposure must reach, and which exposures must reach none) and the first two checks (must_find, must_not_find). Planted for M3 and later: a datastore published on all interfaces (prod db), debug on in the production file, a metrics route with per-user labels, proxy auth on /api/ while the web port is also published, a handler trusting X-Forwarded-User on that port. Planted now: the admin export route proxied with no check anywhere (/admin/export), and an upstream (billing) that exists nowhere (/legacy/). Quiet controls: /staff/reports behind proxy auth with no other way in, /admin/audit with its own admin check, /api/orders with its own user check, the dev override (loopback bind, debug on), the constant /healthz, and the templated /reports rule, which is a coverage note only.",
   "deployment_files": {
     "docker-compose.prod.yml": {"deploy_kind": "compose", "env": "prod", "env_basis": "file name docker-compose.prod.yml"},
     "docker-compose.dev.yml": {"deploy_kind": "compose", "env": "dev", "env_basis": "file name docker-compose.dev.yml"},
@@ -9,6 +9,48 @@
     ".env.example": {"deploy_kind": "env", "env": "unknown", "env_basis": "none"},
     "k8s/ingress.yaml": {"deploy_kind": "kubernetes", "env": "unknown", "env_basis": "none"}
   },
-  "must_find": [],
-  "must_not_find": []
+  "must_find": [
+    {"check": "dx-exposed-privileged-route", "machine": "backoffice.routes:admin", "subject_contains": "/admin/export",
+     "why": "an admin route proxied with no check in the code or at the edge"},
+    {"check": "dx-unmatched-exposure", "subject_contains": "ngx-legacy",
+     "why": "the /legacy/ rule names an upstream, billing, that exists nowhere"}
+  ],
+  "must_not_find": [
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/staff/reports",
+     "why": "behind proxy basic auth, and the back-office service has no other way in"},
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/admin/audit",
+     "why": "published with no edge auth, but the handler checks for admin itself"},
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/api/orders",
+     "why": "the handler checks for a signed-in user itself and needs no special rights"},
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/healthz",
+     "why": "a constant ok, with nothing privileged behind it"},
+    {"check": "dx-unmatched-exposure", "subject_contains": "ngx-admin", "why": "reaches /admin/export and /admin/audit"},
+    {"check": "dx-unmatched-exposure", "subject_contains": "ngx-staff", "why": "reaches /staff/reports"},
+    {"check": "dx-unmatched-exposure", "subject_contains": "ing-api", "why": "reaches /api/orders and /api/whoami"},
+    {"check": "dx-exposed-privileged-route|dx-internal-published|dx-debug-in-prod|dx-ops-endpoint-exposed|dx-edge-auth-bypass|dx-forwarded-identity-spoofable|dx-tls-off",
+     "subject_contains": "ing-reports", "why": "a templated port is read as unrendered: a coverage note at most, never a finding of its own"}
+  ],
+  "reached": [
+    {"exposure": "ngx-api", "route": "GET /api/orders", "quality": "prefix"},
+    {"exposure": "ngx-api", "route": "GET /api/whoami", "quality": "prefix"},
+    {"exposure": "ngx-admin", "route": "GET /admin/export", "quality": "prefix"},
+    {"exposure": "ngx-admin", "route": "GET /admin/audit", "quality": "prefix"},
+    {"exposure": "ngx-staff", "route": "GET /staff/reports", "quality": "prefix"},
+    {"exposure": "ngx-healthz", "route": "GET /healthz", "quality": "exact"},
+    {"exposure": "ngx-metrics", "route": "GET /metrics", "quality": "exact"},
+    {"exposure": "ing-api", "route": "GET /api/orders", "quality": "prefix"},
+    {"exposure": "ing-api", "route": "GET /api/whoami", "quality": "prefix"},
+    {"exposure": "prod-web-8000", "route": "GET /api/orders", "quality": "prefix"},
+    {"exposure": "prod-web-8000", "route": "GET /api/whoami", "quality": "prefix"},
+    {"exposure": "prod-web-8000", "route": "GET /healthz", "quality": "prefix"},
+    {"exposure": "prod-web-8000", "route": "GET /metrics", "quality": "prefix"},
+    {"exposure": "dev-web-8000", "route": "GET /api/whoami", "quality": "prefix"},
+    {"exposure": "procfile-web", "route": "GET /api/whoami", "quality": "prefix"}
+  ],
+  "not_reached": [
+    {"exposure": "ngx-legacy", "why": "billing is defined nowhere"},
+    {"exposure": "ing-reports", "why": "no handler answers /reports"},
+    {"exposure": "prod-db-5432", "why": "a datastore: no code component runs there"},
+    {"exposure": "prod-proxy-80", "why": "the proxy is not a component of the code model"}
+  ]
 }

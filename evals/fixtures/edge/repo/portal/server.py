@@ -15,3 +15,7 @@ metrics_registry = None
 
 def require_user(fn):
     return fn
+
+
+def require_admin(fn):
+    return fn

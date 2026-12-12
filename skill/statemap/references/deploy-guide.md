@@ -96,7 +96,10 @@ file's own lines; the quote is the line, with a secret's value left out.
   switch, a `deploy_settings` entry (`kind: debug`, `value_class: on`).
 - **nginx (`nginx*.conf`).** A `location /admin/ { proxy_pass http://web:8000; }` is a `route` exposure:
   `path: /admin/`, `match: prefix` (`exact` for `=`, `regex` for `~`), `target {service: web, port: 8000}`. Quote
-  both lines. A `listen 443 ssl;` is a `listener` with `listen {port: 443, tls: true}`. `auth_basic "x";` inside
+  both lines. A `listen 443 ssl;` is a `listener` with `listen {port: 443, tls: true}`; nginx.conf cannot show whether
+  the proxy is published, so leave `published` out unless the repo's own compose or Kubernetes file publishes its
+  port (the join then reports the routes behind it as `unknown` and raises a privileged one as uncertain, never
+  silently). `auth_basic "x";` inside
   the block is `edge_auth {kind: basic, applies_to: /admin/}`; an `auth_basic off;` below it is an `except`.
 - **Dockerfile.** `EXPOSE 8000` is a `port` exposure with `published: false` (it documents, it does not publish)
   and `listen.port: 8000`. An `ENV DEBUG=1` is a `deploy_settings` entry. A `USER` or a `CMD` is not a fact here.
@@ -110,6 +113,43 @@ file's own lines; the quote is the line, with a secret's value left out.
 The rest of the formats (Helm values and overlays, Terraform gateways, `serverless.yml`, `fly.toml`,
 `vercel.json`, Caddy, Traefik, `app.yaml`) are classed and read today but get their worked examples with
 the wider fixture.
+
+## The join
+
+`S build` joins the facts to the code model with a script (`smlib/deploy.py`): no model judges anything here, and
+nothing is run. The result is `model["exposure_join"]`; `S deploy list` prints it. Per exposure it holds the derived
+scope and why, whether the reader's `scope_claimed` agrees, the handlers it reaches with how well they match, the
+checks at the edge, the strongest check in the code, and, when nothing matched, the reason.
+
+- **Scope is derived from raw fields.** A published port takes its scope from its bind address (empty or `0.0.0.0` is
+  `public`, loopback is `host-local`, a private address is `cluster`). A `LoadBalancer`, a `NodePort` and an Ingress
+  rule are public-facing mechanisms, unless every `cidr` is private. A port nothing publishes is `cluster`. A route
+  takes the most open scope of the listeners it passes through (`via`). A claim that disagrees is reported as a
+  `scope-claim-disagrees` problem and in `S deploy list`; the derived scope is used.
+- **A route is matched to a handler** by the handler's `route {method, path}` (the full path, mounts included).
+  Without it the `METHOD /path` event name is used, with `mount` put in front, and the match is marked fuzzy.
+  Parameters are written one way (`{id}`, `:id`, `<int:id>` and `[id]` are the same). nginx and Traefik prefixes are
+  string prefixes; Kubernetes prefixes match whole path elements.
+- **How well it matched:** `exact` (the same path), `prefix` (the handler is under the rule), `pattern` (a parameter
+  or a regex that matched), `ambiguous`. Within one server's rules the exact rule wins, then the longest prefix; a
+  heavier rule that sends a path to another component takes it from this one. What cannot be decided is `ambiguous`
+  and never forced: a regex and a prefix that both match, rules of equal weight that send the path to different
+  services, a path that differs by a trailing slash, a rewrite or a regex that is not read.
+- **A published port or a listener that names a service** reaches every route of that service's component (`prefix`).
+- **Which component a service runs:** config `deploy_map`, else the file's `component_hint`, else a component with the
+  service's name. Otherwise the exposure is unresolved, and says why.
+- **Edge auth** is credited to a path only where its scope is shown (`applies_to`, else the route's own path, else the
+  whole of the listener it is on), and not on a path it skips (`except`). It counts only in the `dx-` checks; it never
+  raises what the code model says a move proves.
+- **A regex is only run when it is safe:** at most 200 characters, no back-reference, lookaround or nested
+  quantifier. Otherwise the match is `ambiguous` and the pattern is never run. A rule is tried against a handler path
+  as a number and as a word; if the two disagree the match is `ambiguous`.
+- **The `rewrite` field** (as the file writes it) is read in these forms: `strip /api`, `add /v2`, `/old -> /new`,
+  nginx `rewrite ^/old/(.*)$ /new/$1 break;` and `proxy_pass http://host:port/uri` (the uri replaces the matched
+  location). Any other form makes the match `ambiguous`.
+- **Not assessed is not clean.** With no deployment files, none read yet, or `deploy` off, `exposure_join` says
+  `deployment not assessed` and why; `S deploy list` and `S analyse` print it. A handler that no file read publishes is
+  listed as "not exposed by the files read", which is not a finding and not a claim that it is safe.
 
 ## The checks
 
