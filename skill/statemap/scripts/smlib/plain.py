@@ -441,6 +441,36 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         why="This route is meant for people with special rights, such as an admin, so only they should be able to use it.",
         impact="Anyone who can reach that address could do what only an admin should do, unless something outside the repo blocks it.",
         todo="Add a sign-in and permission check to the route, or an auth rule where it is published, or stop publishing it."),
+    "dx-internal-published": T(
+        what="{subject} is something that should stay private, such as a database, but the deployment files open it to the outside.",
+        why="A database or cache is meant to be talked to only by the program next to it, not by strangers.",
+        impact="Anyone who can reach that address could try to read or change the data, unless something outside the repo blocks it.",
+        todo="Stop publishing it, or limit it to this machine or a private network."),
+    "dx-debug-in-prod": T(
+        what="Debug mode is switched on in a deployment file that looks like the real, live setup ({subject}), and the code reads that setting.",
+        why="Debug mode is for developers: when something goes wrong it can show the inside of the program to whoever is looking.",
+        impact="A visitor could see settings, file names or even secrets in an error page, and get help breaking in.",
+        todo="Turn debug off in the live file and keep it for the developer's own setup."),
+    "dx-ops-endpoint-exposed": T(
+        what="The page {subject} is for people who run the system, and it is open to everyone, with no check in front of it.",
+        why="Pages like this show how the system is doing, and what they show can include real people's details or inside information.",
+        impact="Strangers could read information that helps them attack the system or that belongs to its users.",
+        todo="Keep the page on a private port or network, or put a sign-in check in front of it."),
+    "dx-edge-auth-bypass": T(
+        what="The page {subject} is protected by a check at the front door on one path, but a second path in goes round that check.",
+        why="The page does not check who is asking, because it counts on the front door. The second path never goes past the front door.",
+        impact="Someone who finds the second path gets in without signing in, even though the page looks protected.",
+        todo="Close the second path, or send it past the same check, or let the page check for itself."),
+    "dx-forwarded-identity-spoofable": T(
+        what="The page {subject} believes a name that a header says the visitor has, and some ways in do not wipe that header first.",
+        why="A header is just text that the visitor can write. It is only trustworthy if the system in front always replaces it.",
+        impact="A visitor could write someone else's name in the header and be treated as that person.",
+        todo="Make every way in replace or remove that header, and close any way in that skips the front door."),
+    "dx-tls-off": T(
+        what="{subject} is switched to plain, unlocked connections, or it skips the check that it is talking to the right server.",
+        why="Without the lock, what travels is readable by anyone on the way, and without the check, a fake server can pose as the real one.",
+        impact="Passwords, cookies and other private data could be read or changed on the way.",
+        todo="Use a locked connection, redirect plain requests to it, and keep the certificate check on."),
     "dx-unmatched-exposure": T(
         what="The deployment files publish {subject}, but no route in the code matches it.",
         why="Either the review missed the route, or the config is out of date and points at something that does not exist.",

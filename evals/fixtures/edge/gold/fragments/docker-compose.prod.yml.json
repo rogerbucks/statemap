@@ -159,6 +159,32 @@
         "service": "db",
         "port": 5432
       }
+    },
+    {
+      "id": "prod-backoffice-9100",
+      "kind": "port",
+      "source_kind": "compose",
+      "env": "prod",
+      "env_basis": "file name docker-compose.prod.yml",
+      "resolution": "literal",
+      "quote": "expose: - \"9100\"",
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 21,
+          "end_line": 22
+        }
+      ],
+      "confidence": "high",
+      "published": false,
+      "listen": {
+        "port": 9100,
+        "bind": ""
+      },
+      "target": {
+        "service": "backoffice",
+        "port": 9100
+      }
     }
   ]
 }

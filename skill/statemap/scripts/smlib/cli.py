@@ -189,8 +189,9 @@ def cmd_validate(args, out: Path) -> int:
         ids = {f["id"] for f in found} if found is not None else None
         files = inventory_files(out)
         ruled = {f["id"] for f in found or [] if f.get("status") == "rejected"}
+        cats = {f["id"]: f.get("category", "") for f in found or []}
         checkers = {"fixes": check_fix, "reviews": check_review,
-                    "verdicts": lambda rec, ids: check_verdict(rec, ids, files),
+                    "verdicts": lambda rec, ids: check_verdict(rec, ids, files, cats),
                     "explanations": lambda rec, ids: check_explain(rec, ids, files, ruled)}
         folder = "fixes" if args.fixes else "reviews" if args.reviews else "explanations" if args.explanations else "verdicts"
         checker = checkers[folder]
@@ -471,7 +472,7 @@ def cmd_verdicts(args, out: Path) -> int:
             warn(f"{path.name}: unreadable ({err})")
             refused += 1
             continue
-        errors = check_verdict(v, set(index), files)
+        errors = check_verdict(v, set(index), files, {fid: f.get("category", "") for fid, f in index.items()})
         if errors:
             warn(f"{path.name}: {errors[0]}")
             refused += 1
@@ -1110,6 +1111,13 @@ def deploy_lines(join: dict[str, Any] | None) -> list[str]:
                          + (f"  [{m['why']}]" if m.get("why") else ""))
         if r["unresolved_reason"]:
             lines.append(f"    unresolved: {r['unresolved_reason']}")
+    for s in join.get("settings", []):
+        env = s["env"] if s["env"] != "unknown" else "unlabelled"
+        read = f"read by the code at {s['reads'][0]['file']}:{s['reads'][0]['evidence'][0]['line']}" if s["reads"] else "the code is not shown to read it"
+        lines.append(f"setting {s['key']:<18} {s['kind']:<14} {s['value_class']:<9} [{env}]  {read}  ({s['file']})")
+    for sv in join.get("services", []):
+        if sv["internal"]:
+            lines.append(f"service {sv['name']:<18} internal: {sv['internal_reason']}  ({sv['file']})")
     if join["unreached"]:
         route = {x["key"]: x["route"] for x in join["handlers"]}
         lines.append("handlers that no deployment file read publishes (that is, not exposed by the files read; it is not a finding): "

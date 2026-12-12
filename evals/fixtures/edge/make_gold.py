@@ -54,6 +54,7 @@ def X(file, xid, kind, source_kind, env, basis, ev, quote, resolution="literal",
 
 RT = "portal/routes.py"
 BO = "backoffice/routes.py"
+SRV = "portal/server.py"
 PROD = "docker-compose.prod.yml"
 DEV = "docker-compose.dev.yml"
 NGX = "deploy/nginx.prod.conf"
@@ -66,12 +67,12 @@ D_BASIS = "file name docker-compose.dev.yml"
 N_BASIS = "file name nginx.prod.conf"
 
 
-def handler(name, event, ev_def, ev_ret, **entry):
+def handler(name, event, ev_def, ev_ret, file=RT, prefix="portal.routes", **entry):
     """A one-function machine: the route is received, then answered."""
     return {
-        "id": f"portal.routes:{name}", "layer": "code", "kind": "function", "initial": ["received"],
-        "states": [S("received", "initial", E(RT, ev_def)), S("answered", "terminal", E(RT, ev_ret))],
-        "transitions": [T(f"{name}_request", "received", "answered", event, E(RT, ev_def, ev_ret), channel="http", entry=True,
+        "id": f"{prefix}:{name}", "layer": "code", "kind": "function", "initial": ["received"],
+        "states": [S("received", "initial", E(file, ev_def)), S("answered", "terminal", E(file, ev_ret))],
+        "transitions": [T(f"{name}_request", "received", "answered", event, E(file, ev_def, ev_ret), channel="http", entry=True,
                           **entry)],
     }
 
@@ -112,7 +113,19 @@ FRAGMENTS = {
                     T("report_done", "reporting", "outside", "respond", E(BO, 19)),
                 ],
             },
+            # An operations route that nothing outside the cluster is shown to reach, and a handler that takes the
+            # caller's name from a header, reached only through a proxy rule that sets it.
+            handler("stats", "GET /internal/stats", 22, 24, file=BO, prefix="backoffice.routes", route=route("/internal/stats"),
+                    ops_endpoint="metrics", data_exposed=["metrics-labels"]),
+            handler("staff_me", "GET /staff/me", 27, 29, file=BO, prefix="backoffice.routes", route=route("/staff/me"),
+                    trusts_forwarded_identity=True),
         ],
+    },
+    SRV: {
+        "component": "portal",
+        "machines": [],
+        "skipped": "no states of its own",
+        "config_reads": [{"key": "APP_DEBUG", "evidence": [E(SRV, 4)]}],
     },
     PROD: {
         "component": "root",
@@ -135,6 +148,8 @@ FRAGMENTS = {
               listen={"port": 80, "bind": ""}, target={"service": "proxy", "port": 80}),
             X(PROD, "prod-db-5432", "port", "compose", "prod", P_BASIS, E(PROD, 18), '- "5432:5432"', published=True,
               listen={"port": 5432, "bind": ""}, target={"service": "db", "port": 5432}),
+            X(PROD, "prod-backoffice-9100", "port", "compose", "prod", P_BASIS, E(PROD, 21, 22), 'expose: - "9100"',
+              published=False, listen={"port": 9100, "bind": ""}, target={"service": "backoffice", "port": 9100}),
         ],
     },
     DEV: {
@@ -178,6 +193,15 @@ FRAGMENTS = {
             X(NGX, "ngx-legacy", "route", "nginx", "prod", N_BASIS, E(NGX, 29, 30),
               "location /legacy/ { proxy_pass http://billing:9000;", host="portal.example.com", path="/legacy/",
               match="prefix", target={"service": "billing", "port": 9000}, via=["ngx-listen-80"]),
+            X(NGX, "ngx-staff-me", "route", "nginx", "prod", N_BASIS, E(NGX, 33, 37),
+              'location /staff/me { auth_basic "staff"; auth_basic_user_file /etc/nginx/htpasswd; '
+              "proxy_set_header X-Forwarded-User $remote_user; proxy_pass http://backoffice:9100;",
+              host="portal.example.com", path="/staff/me", match="prefix", target={"service": "backoffice", "port": 9100},
+              via=["ngx-listen-80"], edge_auth={"kind": "basic", "name": "staff", "applies_to": "/staff/me"},
+              header_policy={"sets": ["X-Forwarded-User"]}),
+            X(NGX, "ngx-listen-8080", "listener", "nginx", "prod", N_BASIS, E(NGX, 42, 44),
+              "listen 8080; server_name old.example.com; return 301 https://portal.example.com$request_uri;", published=True,
+              host="old.example.com", listen={"port": 8080, "protocol": "http", "tls": False, "redirect_to_tls": True}),
         ],
     },
     DKR: {

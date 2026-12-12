@@ -63,6 +63,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "security_critical": "deepest",
         "audit": "strong",
         "verify": "strong",
+        # The second verifier is for critical findings and for high security or deployment findings (shard.needs_second_opinion).
+        # It is one of the four `deepest` jobs; deployment context did not add a fifth.
         "verify_second": "deepest",
         "explain": "strong",
         "fix": "mid",

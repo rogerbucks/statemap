@@ -218,6 +218,7 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None, repo: Path |
                 errors.append(f"link end {end!r} must be machine, machine#transition or machine@state")
     errors.extend(deploy_fact_errors(frag, files))
     errors.extend(deploy_file_errors(frag, files, repo, is_pass, warnings))
+    errors.extend(config_read_errors(frag, files, repo, is_pass))
     if files is not None:
         for sec in frag.get("secrets_seen", []):
             errors.extend(_evidence_errors(sec["evidence"], files, "secrets_seen"))
@@ -297,6 +298,41 @@ def _regex_path_errors(path: str, where: str) -> list[str]:
     return errors
 
 
+_HEADER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+
+
+def config_read_errors(frag: dict[str, Any], files: dict[str, dict] | None, repo: Path | None, is_pass: bool) -> list[str]:
+    """`config_reads` are a code file's: the keys it reads. They cite their own file, and when the repo is at hand
+    the key is held to the lines cited, so a key the reader made up is refused."""
+    reads = frag.get("config_reads") or []
+    if not reads:
+        return []
+    if is_pass:
+        return ["config_reads belong to a code file's fragment, not a pass fragment"]
+    info = (files or {}).get(frag["file"]) if files is not None else None
+    if info is not None and info.get("deploy_kind"):
+        return [f"config_reads are for code files; {frag['file']} is a deployment file, whose settings go in deploy_settings"]
+    errors: list[str] = []
+    for r in reads:
+        where = f"config read {r['key']}"
+        errors.extend(_own_file_errors(r["evidence"], frag, where))
+        if files is not None:
+            errors.extend(_evidence_errors(r["evidence"], files, where))
+    if repo is not None and info is not None and frag.get("sha256") == info.get("sha256") and not errors:
+        path = Path(repo) / frag["file"]
+        try:
+            if path.is_symlink() or not path.is_file():
+                return errors
+            lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+        except OSError:
+            return errors
+        for r in reads:
+            if not _word_in(_cited(lines, r["evidence"]), r["key"]):
+                errors.append(f"config read {r['key']}: the key is not in the cited lines of {frag['file']}; "
+                              "cite the line that reads it (a key made up or taken from another place is refused)")
+    return errors
+
+
 def deploy_fact_errors(frag: dict[str, Any], files: dict[str, dict] | None) -> list[str]:
     """Rules the schema cannot say for the deployment arrays and the transition fields beside them."""
     errors: list[str] = []
@@ -332,6 +368,12 @@ def deploy_fact_errors(frag: dict[str, Any], files: dict[str, dict] | None) -> l
                 errors.append(f"{where}: via names the exposure itself")
             elif v not in ids:
                 errors.append(f"{where}: via {v!r} is not an exposure in this fragment")
+        for side in ("sets", "strips"):
+            for h in (e.get("header_policy") or {}).get(side) or []:
+                if not _HEADER_NAME.fullmatch(h):
+                    errors.append(f"{where}: header_policy.{side} names {h!r}, which is not a header name (letters, digits and hyphens)")
+        if (e.get("listen") or {}).get("redirect_to_tls") and (e.get("listen") or {}).get("tls"):
+            errors.append(f"{where}: a listener that ends TLS itself and also redirects to https says two things; record the one the file shows")
         errors.extend(_own_file_errors(e["evidence"], frag, where))
         if files is not None:
             errors.extend(_evidence_errors(e["evidence"], files, where))
@@ -669,12 +711,42 @@ def annotation_errors(a: dict[str, Any]) -> list[str]:
     return errors
 
 
-def check_verdict(v: Any, finding_ids: set[str] | None = None, files: dict[str, dict] | None = None) -> list[str]:
+def deployment_sides_errors(v: dict[str, Any], files: dict[str, dict] | None = None) -> list[str]:
+    """A confirmed deployment finding rests on both sides: the verifier opened the config lines and the code lines
+    (`sides_read`), and each side has evidence of its own (`side` on the lines cited). One side is a guess."""
+    errors: list[str] = []
+    read = set(v.get("sides_read") or [])
+    shown = {e.get("side") for e in v.get("evidence") or []}
+    for side in ("config", "code"):
+        if side not in read:
+            errors.append(f"sides_read: a deployment finding is confirmed only when both sides were read; `{side}` is missing")
+        elif side not in shown:
+            errors.append(f"evidence: a deployment finding needs evidence lines marked side `{side}`, the lines the ruling rests on")
+    if files is not None:  # a side is what the file is, not what the verdict calls it
+        errors.extend(_evidence_errors(v.get("evidence") or [], files, "evidence"))
+        for ev in v.get("evidence") or []:
+            info = files.get(ev["file"])
+            if info is None or ev.get("side") not in ("config", "code"):
+                continue
+            is_config = bool(info.get("deploy_kind"))
+            if ev["side"] == "config" and not is_config:
+                errors.append(f"evidence: {ev['file']} is not a deployment file, so it cannot be a `config` line")
+            elif ev["side"] == "code" and is_config:
+                errors.append(f"evidence: {ev['file']} is a deployment file, so it cannot be a `code` line")
+    return errors
+
+
+def check_verdict(v: Any, finding_ids: set[str] | None = None, files: dict[str, dict] | None = None,
+                  categories: dict[str, str] | None = None) -> list[str]:
+    """Return the errors in a verdict. CATEGORIES maps a finding id to its category, so a deployment finding can
+    be held to the rule that `confirmed` needs both sides (config and code)."""
     errors = schema_validate(v, _schema("verdict"))
     if not errors and finding_ids is not None and v["finding"] not in finding_ids:
         errors.append(f"finding {v['finding']} is not in the current model (stale verdict)")
     if not errors and v["verdict"] == "confirmed" and not v.get("evidence"):
         errors.append("a confirmed verdict needs evidence lines")
+    if not errors and v["verdict"] == "confirmed" and (categories or {}).get(v["finding"]) == "deployment":
+        errors.extend(deployment_sides_errors(v, files))
     if not errors:
         errors.extend(_terms_errors(v.get("terms")))
     if not errors and v.get("mechanism") is not None:

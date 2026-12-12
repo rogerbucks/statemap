@@ -218,7 +218,8 @@ class UnknownAndUncertainCover(unittest.TestCase):
         (out / "verdicts").mkdir(exist_ok=True)
         (out / "verdicts" / f"{f['id']}.json").write_text(json.dumps({
             "schema": "statemap.verdict/1", "finding": f["id"], "verdict": "confirmed", "reason": "it is real",
-            "evidence": [e for e in f["evidence"] if e.get("side") == "code"][:1] or f["evidence"][:1], "verifier": "test"}))
+            "evidence": [e for e in f["evidence"] if e.get("side") == "code"][:1] + [e for e in f["evidence"] if e.get("side") == "config"][:1],
+            "sides_read": ["config", "code"], "verifier": "test"}))
         self.assertEqual(run(out, "verdicts"), 0)
         after = next(x for x in read_json(path)["findings"] if x["id"] == f["id"])
         self.assertEqual(after["status"], "uncertain")
@@ -428,8 +429,11 @@ class DeployCommand(unittest.TestCase):
 
 
 class Untouched(unittest.TestCase):
-    def test_the_check_catalogue_gains_only_the_two_dx_checks_of_this_milestone(self):
-        self.assertEqual(sorted(cid for cid, cat, _ in checks.CHECKS if cat == "deployment"), [PRIV, UNMATCHED])
+    def test_the_check_catalogue_gains_only_the_dx_checks_of_the_milestones_so_far(self):
+        # M2 gave two; M3 adds the other six. dx-env-divergence is M5, and is in the docs and the table but not yet a check.
+        self.assertEqual(sorted(cid for cid, cat, _ in checks.CHECKS if cat == "deployment"),
+                         sorted([PRIV, UNMATCHED, "dx-internal-published", "dx-debug-in-prod", "dx-ops-endpoint-exposed",
+                                 "dx-edge-auth-bypass", "dx-forwarded-identity-spoofable", "dx-tls-off"]))
 
     def test_an_existing_fixture_gives_the_same_findings_with_or_without_the_join(self):
         out = Path(tempfile.mkdtemp(prefix="statemap-shop-same-"))

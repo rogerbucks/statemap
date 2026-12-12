@@ -597,11 +597,16 @@ class EdgeFixture(unittest.TestCase):
             "procfile-web": {"GET /api/orders": "prefix", "GET /api/whoami": "prefix", "GET /healthz": "prefix",
                              "GET /metrics": "prefix"},
             "prod-db-5432": {}, "prod-proxy-80": {}, "ngx-listen-80": {}, "dockerfile-expose-8000": {},
+            # M3 grew the fixture: a proxy rule for the header-trusting back-office route, a redirect-only listener, and a
+            # cluster-only back-office port that reaches every back-office route.
+            "ngx-staff-me": {"GET /staff/me": "exact"}, "ngx-listen-8080": {},
+            "prod-backoffice-9100": {"GET /admin/export": "prefix", "GET /admin/audit": "prefix", "GET /staff/reports": "prefix",
+                                     "GET /staff/me": "prefix", "GET /internal/stats": "prefix"},
         }
         for xid, routes in want.items():
             self.assertEqual({m["route"]: m["quality"] for m in self.by_id[xid]["matches"]}, routes, xid)
-        self.assertEqual(self.join["coverage"]["handlers"], 7)
-        self.assertEqual(self.join["coverage"]["exposed_handlers"], 7)
+        self.assertEqual(self.join["coverage"]["handlers"], 9)
+        self.assertEqual(self.join["coverage"]["exposed_handlers"], 9)
         self.assertEqual(self.join["unreached"], [])
 
     def test_the_scopes_are_derived_from_the_raw_fields(self):

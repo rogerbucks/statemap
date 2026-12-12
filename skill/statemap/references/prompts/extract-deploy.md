@@ -46,6 +46,12 @@ both and quote both.
   `prod`.
 - **Resolution:** `literal` when the value is written out; `resolved` when you followed a variable or default;
   `partial` when part is unknown; `unrendered` for a template (Helm, Terraform variables) that you did not render.
+- **Facts three checks read, copied only when the file shows them:** `listen.tls: false` when a listener serves
+  plain text (and `listen.redirect_to_tls: true` when it answers every request with a redirect to https);
+  `header_policy {sets, strips}` for identity headers a rule sets or removes before the request goes on
+  (`proxy_set_header X-Forwarded-User $remote_user;`); a `deploy_settings` entry of kind `tls-off`, value class
+  `on`, for a setting that turns certificate checking off (`proxy_ssl_verify off;`). Leave each out when the
+  file says nothing: silence is not a "no".
 - **Components the code has** (for `component_hint` on a service, when the file says which code it runs):
   {{COMPONENTS}}
 

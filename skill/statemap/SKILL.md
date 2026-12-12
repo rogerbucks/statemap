@@ -383,6 +383,14 @@ own capability.
    can someone get through without the right) and, per step of its path, what lets it happen,
    what should have stopped it and whether that check is missing, too weak, in the wrong place
    or got round, with the lines that show it. `S verdicts` keeps it on the finding.
+   The deployment checks (`dx-`, listed in `references/deploy-guide.md`) are exposed-privileged-route,
+   internal-published, debug-in-prod, ops-endpoint-exposed, edge-auth-bypass, forwarded-identity-spoofable,
+   tls-off, and the two coverage notes.
+   **A deployment finding (`dx-` checks) is confirmed only when the verifier read both the config lines and the
+   code lines:** its verdict says `sides_read: ["config", "code"]` and marks each evidence line with its `side`
+   (a `config` line is in a deployment file, a `code` line in a code file, and each line exists),
+   or `S validate` and `S verdicts` refuse it. A finding whose message says it can only be rated uncertain is held
+   at `uncertain` whatever the ruling.
    **Explain what is left (optional, 6d):** `S plan` lists `S brief explain <n>` batches
    (`strong`, read-only) for confirmed and uncertain findings with no such account; each writes
    `explanations/<F-id>.json` and runs `S validate --explanations`; then `S explanations`

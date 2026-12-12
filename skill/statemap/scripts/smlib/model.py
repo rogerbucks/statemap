@@ -88,6 +88,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
     secrets: list[dict[str, Any]] = []
     annotations: list[dict[str, Any]] = []
     deploy: dict[str, list[dict[str, Any]]] = {k: [] for k in DEPLOY_ARRAYS}
+    config_reads: list[dict[str, Any]] = []  # the keys the code reads, which a deployment setting is checked against
     components: dict[str, dict[str, Any]] = defaultdict(lambda: {"files": [], "machines": []})
 
     for frag in frags:
@@ -176,6 +177,8 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
         for key in DEPLOY_ARRAYS:
             for item in frag.get(key, []):
                 deploy[key].append(dict(item, file=frag["file"]))
+        for item in frag.get("config_reads", []):
+            config_reads.append(dict(item, file=frag["file"]))
 
     for ann in annotations:
         _apply_annotation(machines, ann, problems)
@@ -197,6 +200,7 @@ def stitch(frags: list[dict[str, Any]], problems: list[dict[str, Any]], comp_map
         "machines": out_machines, "links": links, "refs": refs, "label_notes": label_notes, "secrets_seen": secrets,
         "components": {k: dict(v) for k, v in sorted(components.items())},
         **{k: v for k, v in deploy.items() if v},
+        **({"config_reads": config_reads} if config_reads else {}),
     }
 
 
@@ -412,7 +416,7 @@ def build(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     if inventory and inventory.get("scope"):
         sc = inventory["scope"]
         model["scope"] = {"since": sc["since"], "commit": sc["commit"], "files": len(sc["files"])}
-    for key in DEPLOY_ARRAYS:
+    for key in (*DEPLOY_ARRAYS, "config_reads"):
         if stitched.get(key):
             model[key] = stitched[key]
     resolve_links(model, problems)

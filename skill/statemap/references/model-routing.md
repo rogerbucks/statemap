@@ -34,7 +34,9 @@ repeat this list; if the config changes, change all three.
 Deployment context adds three config entries and none of them is `deepest`: `extract_deploy_light`
 (`fast`, a small low-risk deployment file), `extract_deploy` (`mid`, the rest) and `deploy_join`
 (`strong`, judgement about which service runs which code, where the config does not say). The join
-itself is a script. The list of four `deepest` jobs stays four.
+itself is a script. The list of four `deepest` jobs stays four: deployment context extends only the rule of who gets
+a second verifier (high deployment findings, as high security findings already do), and a second verifier of a
+deployment finding, like the first, reads both sides.
 
 ### When `deepest` is not available
 
@@ -65,7 +67,7 @@ scope, reads subagent reports, retries failures and writes the summary.
 | 5c | **simplify** pass per component | `strong` | Judging what is truly dead or duplicated needs reading callers across the repo and knowing when two similar pieces change for different reasons. A weaker model proposes deleting things that are used dynamically, which is worse than proposing nothing. |
 | 5d | **opportunities** pass per component (the diverge lane) | `deepest` | Proposing what a product could become, from its model, its mission's experience block and its confirmed findings, is the most open-ended judgement in the review. A weaker model either repeats the findings or offers generic advice ("add onboarding"). Few jobs, optional, and none of their output becomes work until a person promotes it, so the cost is bounded and spent where taste matters. |
 | 5e | **plan** a feature or **work back** to an unmet capability (planned fragments) | `strong` | Designing the missing hops from a real anchor to a goal, under the mission's invariants and experience, is judgement across the model. The scripts find the anchors, order the milestones, run the checks and work out confidence, so the model only designs; a weaker one drafts hops that do not fit the code's routes and auth. One job per capability, and a person accepts each plan. |
-| 6b | **verify** every candidate finding | `strong` | Adversarial reading against the code. Rejecting false positives well is what makes the report trustworthy. |
+| 6b | **verify** every candidate finding | `strong` | Adversarial reading against the code. Rejecting false positives well is what makes the report trustworthy. A deployment finding is read on both sides, the config lines and the code lines, and a `confirmed` ruling without both is refused. |
 | 6b | **second verify**: critical findings, and high security or deployment findings | `deepest`, independently (see "When `deepest` is not available") | Two independent rulings; if they disagree the finding becomes `uncertain` for a person to settle. Catches both a false alarm and a wrongly dismissed real one on the findings that matter most. |
 | 6d | **explain**: how each confirmed or uncertain finding with no account yet comes about, read from the code (optional) | `strong` | Reads the code behind each step of the path and says what lets it happen and what should have stopped it. A wrong account misleads the person fixing it, and nothing later checks it. |
 | 6c | **audit again** on files where verifiers saw a missed defect | `strong` | Verifiers notice real defects while reading around a finding. Feeding those back to a re-read fixes the miss in the model, so it is checked and verified like any other finding. |

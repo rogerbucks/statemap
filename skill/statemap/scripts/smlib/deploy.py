@@ -30,6 +30,34 @@ DEPLOY_CHECKS: dict[str, tuple[str, str]] = {
     "dx-env-divergence": ("info", "the same listener or setting is more open in production than in staging"),
 }
 
+# Severity as data, so a test pins it and the docs can be held to it: check -> rule -> severity. The base severity
+# in DEPLOY_CHECKS is the most any rule of the check gives. The environment lowers it (ENV_STEPS) and the
+# resolution, an ambiguous match or an assumed outside control caps the finding at `uncertain` (checks_deploy).
+SEVERITY: dict[str, dict[str, str]] = {
+    "dx-exposed-privileged-route": {"needs a privilege": "critical", "crosses a trust boundary": "high"},
+    "dx-internal-published": {"datastore image": "critical", "internal component": "high"},
+    "dx-debug-in-prod": {"debug on": "high"},
+    "dx-ops-endpoint-exposed": {"env": "high", "config": "high", "stack-trace": "high", "user-data": "high",
+                                "metrics-labels": "medium", "internal-topology": "medium"},
+    "dx-edge-auth-bypass": {"needs a privilege": "critical", "no privilege needed": "high"},
+    "dx-forwarded-identity-spoofable": {"header trusted": "high"},
+    "dx-tls-off": {"plain http": "medium", "upstream not verified": "medium"},
+    "dx-unmatched-exposure": {"coverage note": "info"},
+    "dx-env-divergence": {"coverage note": "info"},
+}
+# The environments that raise a finding, and how many steps down the scale each puts it. A `dev`, `test` or
+# `staging` fact raises nothing; an unlabelled one is not proven to be the real thing, so it is a step lower.
+ENV_STEPS = {"prod": 0, "unknown": 1}
+
+# Images that are a datastore, cache or queue: a service running one is internal by what it is, not by its name.
+DATASTORE_IMAGES = (
+    "postgres", "postgresql", "mysql", "mariadb", "mongo", "mongodb", "redis", "valkey", "memcached", "rabbitmq",
+    "kafka", "zookeeper", "cassandra", "couchdb", "influxdb", "clickhouse", "elasticsearch", "opensearch", "etcd",
+    "nats", "neo4j", "cockroach", "cockroachdb", "mssql",
+)
+# A component whose stages all sit in one of these trust zones is marked internal by its own code model.
+INTERNAL_ZONES = ("internal", "private", "backend")
+
 EXPOSURE_KINDS = ("route", "port", "listener")
 SCOPES = ("public", "cluster", "host-local", "unknown")
 RESOLUTIONS = ("literal", "resolved", "partial", "unrendered")
@@ -343,6 +371,91 @@ def match_path(x: dict[str, Any], public: str) -> tuple[str | None, str]:
     return q, ""
 
 
+# ----- services and settings -----
+
+def image_name(image: Any) -> str:
+    """The bare name of an image: `registry.example.com/team/postgres:16` -> `postgres`."""
+    last = str(image or "").strip().lower().split("/")[-1]  # the tag sits on the last segment: `host:5000/redis` has none
+    return re.split(r"[:@]", last)[0]
+
+
+def is_datastore(image: Any) -> bool:
+    name = image_name(image)
+    return name in DATASTORE_IMAGES  # exact names only: `redis-commander` and `kafka-ui` are admin tools, not stores
+
+
+def _internal_zone(model: dict[str, Any], component: str | None) -> bool:
+    """True when every trust zone a component's stages name is an internal one (and at least one is named)."""
+    if not component:
+        return False
+    ids = set(model.get("components", {}).get(component, {}).get("machines", []))
+    zones = {s["trust"] for m in model["machines"] if m["id"] in ids for s in m["states"] if s.get("trust")}
+    return bool(zones) and all(str(z).lower() in INTERNAL_ZONES for z in zones)
+
+
+def service_records(model: dict[str, Any], components: set[str], deploy_map: dict[str, str] | None) -> list[dict[str, Any]]:
+    """Each service a deployment file defines, with the component it runs and whether it is internal by what it is."""
+    services = model.get("deploy_services", [])
+    out = []
+    for s in services:
+        comp, basis = service_component(s["name"], services, components, deploy_map)
+        if is_datastore(s.get("image")):
+            kind, why = "datastore image", f"its image `{s['image']}` is a datastore, cache or queue"
+        elif _internal_zone(model, comp):
+            kind, why = "internal component", f"every stage of component `{comp}` is in an internal trust zone"
+        else:
+            kind, why = "", ""
+        out.append({"name": s["name"], "file": s["file"], "image": s.get("image"), "component": comp, "component_basis": basis,
+                    "internal": kind, "internal_reason": why, "evidence": s["evidence"]})
+    return out
+
+
+def setting_records(model: dict[str, Any], components: set[str], deploy_map: dict[str, str] | None,
+                    inv_files: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each setting a deployment file makes, with the component it applies to and the lines of the code that read its key."""
+    services = model.get("deploy_services", [])
+    file_comp = {f: c for c, info in model.get("components", {}).items() for f in info.get("files", [])}
+    out = []
+    for st in model.get("deploy_settings", []):
+        comp, cbasis = (service_component(st["applies_to"], services, components, deploy_map) if st.get("applies_to")
+                        else (None, "the setting names no service"))
+        entry = inv_files.get(st["file"]) or {}
+        labelled = entry.get("env") == st["env"] and entry.get("env_basis") not in (None, "", "none")
+        reads = [{"file": r["file"], "evidence": r["evidence"]} for r in model.get("config_reads", [])
+                 if r["key"] == st["key"] and (not comp or file_comp.get(r["file"]) in (None, comp))]
+        out.append({"key": st["key"], "kind": st["kind"], "value_class": st["value_class"], "env": st["env"],
+                    "env_basis": entry["env_basis"] if labelled else "the setting's own label", "file": st["file"],
+                    "applies_to": st.get("applies_to"), "component": comp, "component_basis": cbasis,
+                    "resolution": "unrendered" if st["value_class"] == "templated" else "literal",
+                    "reads": reads, "quote": st["quote"], "evidence": st["evidence"]})
+    return out
+
+
+def edge_cover_note(model: dict[str, Any], machine_id: str, transition_id: str) -> str:
+    """For a code-only check: a sentence when every public way in to this entry move passes a check at the edge, else "".
+
+    The edge check is never credited to the code model (the move's proven rank stays what the code proves); the
+    note only tells the reader, so the same hole is not reported twice without a word."""
+    j = model.get("exposure_join")
+    if not isinstance(j, dict) or not j.get("assessed"):
+        return ""
+    key = f"{machine_id}#{transition_id}"
+    h = next((x for x in j["handlers"] if x["key"] == key), None)
+    if not h or not h["exposed_by"]:
+        return ""
+    recs = {r["id"]: r for r in j["exposures"]}
+    ways = []
+    for ex in h["exposed_by"]:
+        rec = recs[ex["exposure"]]
+        if rec["scope"] in ("public", "unknown"):
+            ways.append(next(m for m in rec["matches"] if m["handler"] == key))
+    if not ways or not all(m["edge_auth"] for m in ways):
+        return ""
+    kinds = sorted({e["kind"] for m in ways for e in m["edge_auth"]})
+    return (f" Note: every way in that the deployment files show passes a check at the edge ({', '.join(kinds)}); the code itself "
+            "checks nothing. The edge check is credited only in the deployment findings, never here.")
+
+
 # ----- handlers in the code model -----
 
 def _priv_rank(model: dict[str, Any], name: Any) -> int | None:
@@ -490,7 +603,7 @@ def join(model: dict[str, Any], cfg: dict[str, Any] | None, inventory: dict[str,
                          if f.get("deploy_kind") and f.get("status") in ("new", "changed", "unchanged"))
     files_read = sorted({x["file"] for x in exposures} | {s["file"] for s in services} | {s["file"] for s in model.get("deploy_settings", [])})
     base: dict[str, Any] = {"schema": JOIN_SCHEMA, "assessed": False, "message": "", "files_found": files_found,
-                            "files_read": files_read, "exposures": [], "handlers": [], "unreached": []}
+                            "files_read": files_read, "exposures": [], "handlers": [], "services": [], "settings": [], "unreached": []}
     if cfg.get("deploy") == "off":
         base["message"] = "deployment not assessed: deploy is off in the config"
         return base
@@ -514,6 +627,7 @@ def join(model: dict[str, Any], cfg: dict[str, Any] | None, inventory: dict[str,
             "resolution": x["resolution"], "scope": scope, "scope_basis": basis, "scope_claimed": x.get("scope_claimed"),
             "claim_agrees": None if not x.get("scope_claimed") else x["scope_claimed"] == scope,
             "path": x.get("path"), "host": x.get("host"), "service": (x.get("target") or {}).get("service"),
+            "via": list(x.get("via") or []), "listen": x.get("listen") or {}, "header_policy": x.get("header_policy") or {},
             "component": None, "component_basis": "", "matches": [], "edge_auth": x.get("edge_auth"),
             "strongest_code_auth": {"rank": 0, "checks": []}, "unresolved_reason": "", "evidence": x["evidence"],
         }
@@ -603,6 +717,9 @@ def join(model: dict[str, Any], cfg: dict[str, Any] | None, inventory: dict[str,
                                                "data_exposed", "trusts_forwarded_identity", "evidence")}
                             | {"exposed_by": sorted(reached, key=lambda r: r["exposure"])})
     recs = [records[x["id"]] for x in exposures]
+    inv_files = {f["path"]: f for f in (inventory or {}).get("files", [])}
+    svc_recs = service_records(model, components, cfg.get("deploy_map"))
+    set_recs = setting_records(model, components, cfg.get("deploy_map"), inv_files)
     matched = [r for r in recs if r["matches"]]
     routes = [r for r in recs if r["kind"] == "route"]
     out = dict(base)
@@ -610,7 +727,7 @@ def join(model: dict[str, Any], cfg: dict[str, Any] | None, inventory: dict[str,
         "assessed": True, "assume": [str(a) for a in cfg.get("deploy_assume") or []],
         "message": (f"deployment assessed from {len(files_read)} of {len(files_found) or len(files_read)} deployment file(s): "
                     f"{len(recs)} exposure(s), {len(matched)} matched to a handler"),
-        "exposures": recs, "handlers": out_handlers,
+        "exposures": recs, "handlers": out_handlers, "services": svc_recs, "settings": set_recs,
         "unreached": sorted(h["key"] for h in handlers if h["key"] not in exposed_by),
         "problems": problems,
         "coverage": {

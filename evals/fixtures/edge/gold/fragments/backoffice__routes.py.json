@@ -1,7 +1,7 @@
 {
   "schema": "statemap.fragment/1",
   "file": "backoffice/routes.py",
-  "sha256": "a8205f976368562bdbde003168afcd028c34c40ffe9012e0fe4b6b4070e9c055",
+  "sha256": "5d82773698caaa7550454e16feb127ae66d35bb9fefe47cccf8bdb834b643ab2",
   "language": "python",
   "extractor": "gold (hand-written)",
   "component": "backoffice",
@@ -161,6 +161,117 @@
               "line": 19
             }
           ]
+        }
+      ]
+    },
+    {
+      "id": "backoffice.routes:stats",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 22
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 24
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "stats_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /internal/stats",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 22,
+              "end_line": 24
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/internal/stats"
+          },
+          "ops_endpoint": "metrics",
+          "data_exposed": [
+            "metrics-labels"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "backoffice.routes:staff_me",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 27
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 29
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "staff_me_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /staff/me",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 27,
+              "end_line": 29
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/staff/me"
+          },
+          "trusts_forwarded_identity": true
         }
       ]
     }

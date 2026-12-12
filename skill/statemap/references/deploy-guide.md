@@ -27,6 +27,15 @@ stale exactly as a changed source file does.
 - **Entry moves in code fragments** gain `route {method, path}` (the full path, mounts included),
   `mount`, `ops_endpoint`, `data_exposed` and `trusts_forwarded_identity`. `route` is the key the join
   matches on; without it the join falls back to the `METHOD /path` event name and marks the match fuzzy.
+- **`config_reads` in code fragments**: the configuration keys the code reads (`APP_DEBUG`), name only, each
+  with the line that reads it. `dx-debug-in-prod` raises a debug setting only when the code reads its key.
+- **Raw fields that three checks read.** `listen.tls` (`false` only when the file says the listener serves plain
+  text) and `listen.redirect_to_tls` (the listener answers every request with a redirect to https) are for
+  `dx-tls-off`. `header_policy {sets, strips}` on an exposure names the identity headers the rule sets or
+  removes before the request reaches the code (`proxy_set_header X-Forwarded-User $remote_user;`), for
+  `dx-forwarded-identity-spoofable`; leave it out when the file shows none. A `deploy_settings` entry of kind
+  `tls-off` and `value_class` `on` is a setting that turns certificate checking off (`proxy_ssl_verify off;`,
+  `NODE_TLS_REJECT_UNAUTHORIZED=0`).
 - **`exposure_join`** is derived by `build` and never written by a reader. A fragment that carries it is
   refused.
 
@@ -155,3 +164,42 @@ checks at the edge, the strongest check in the code, and, when nothing matched, 
 
 The `dx-` checks are in [checks.md](checks.md) under *Deployment*, with what each means, how to verify
 it and its false positives, and the list of claims a report must never make.
+
+### How severity is set
+
+Severity is data (`deploy.SEVERITY`, one entry per rule of each check), pinned by a test, so a report and this
+guide cannot drift from the code. Then three limits apply to every `dx-` finding, in this order:
+
+1. **The environment.** Only `prod` and `unknown` raise a finding. `unknown` (an unlabelled file) is one step lower
+   than `prod`, because a file nobody labelled is not proven to be the live one. `dev`, `test` and `staging`
+   raise nothing.
+2. **The resolution.** A fact read from a `partial` or `unrendered` value, a match that is `ambiguous`, a way in
+   whose publication the files do not say, a check at the edge whose path scope the file does not show, or a
+   control the config names in `deploy_assume`, caps the finding at `uncertain` (`max_status`). It is raised for
+   a person to read, and `statemap verdicts` holds a `confirmed` ruling on it at `uncertain`.
+3. **Both sides.** A deployment finding is confirmed only when the verifier read the config lines and the code
+   lines: `sides_read` lists `config` and `code`, and the evidence has lines marked each `side`. A verdict
+   that says `confirmed` with one side is refused. Where a finding has no handler of its own (a published
+   database, a plain-HTTP listener), the `code` side is the code that uses the service or shows no TLS of its own.
+
+| Check | Rule that sets the severity | Base |
+|---|---|---|
+| `dx-exposed-privileged-route` | needs a privilege / crosses a trust boundary | critical / high |
+| `dx-internal-published` | datastore image / internal component | critical / high |
+| `dx-debug-in-prod` | debug or verbose errors on, key read by the code | high |
+| `dx-ops-endpoint-exposed` | env, config, stack-trace, user-data / metrics-labels, internal-topology | high / medium |
+| `dx-edge-auth-bypass` | needs a privilege / needs a signed-in caller | critical / high |
+| `dx-forwarded-identity-spoofable` | header trusted by the handler | high |
+| `dx-tls-off` | plain HTTP with no redirect / certificate checking off | medium |
+
+**What counts as internal** (`dx-internal-published`): a service whose image is a datastore, cache or queue
+(`postgres`, `redis`, `rabbitmq` and the like, by image name, never by the service's name), or a component whose
+stages are all in an `internal`, `private` or `backend` trust zone. A port that is not published, or is bound to
+loopback, or sits in a `dev` file, raises nothing. A public proxy route to a service that is internal only by
+its trust zone is the normal design and raises nothing; a port or listener that skips the proxy does.
+Image names match exactly (a registry port or tag is stripped from the last path part), so admin tools such as
+`redis-commander` or `kafka-ui` are not datastores.
+
+**What a quiet `dx-forwarded-identity-spoofable` means:** the handler's header name is not recorded, so a rule that
+sets or strips some header silences the finding, even an unrelated one such as `X-Request-Id`. Silence means some
+header is handled on that way in, not that the identity header is.

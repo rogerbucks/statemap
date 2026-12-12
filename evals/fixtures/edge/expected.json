@@ -1,5 +1,5 @@
 {
-  "about": "The edge fixture: a web app (portal) and a back-office service (backoffice) with the deployment files that publish them. M1 pinned what the inventory makes of each deployment file (deployment_files). M2 pins the join (reached, not_reached: which handler each exposure must reach, and which exposures must reach none) and the first two checks (must_find, must_not_find). Planted for M3 and later: a datastore published on all interfaces (prod db), debug on in the production file, a metrics route with per-user labels, proxy auth on /api/ while the web port is also published, a handler trusting X-Forwarded-User on that port. Planted now: the admin export route proxied with no check anywhere (/admin/export), and an upstream (billing) that exists nowhere (/legacy/). Quiet controls: /staff/reports behind proxy auth with no other way in, /admin/audit with its own admin check, /api/orders with its own user check, the dev override (loopback bind, debug on), the constant /healthz, and the templated /reports rule, which is a coverage note only.",
+  "about": "The edge fixture: a web app (portal) and a back-office service (backoffice) with the deployment files that publish them. M1 pinned what the inventory makes of each deployment file (deployment_files). M2 pinned the join (reached, not_reached: which handler each exposure must reach, and which exposures must reach none) and the first two checks. M3 adds the other six checks, one planted defect and at least one quiet control each. Planted: the admin export route proxied with no check anywhere (/admin/export); an upstream (billing) that exists nowhere (/legacy/); a datastore published on all interfaces (prod db); debug on in the production file where the code reads the key; a metrics route with per-user labels reached with no check; proxy auth on /api/ while the web port is also published directly, so /api/whoami can be reached without it; the same handler trusting X-Forwarded-User on ways in that do not set it; and a plain-HTTP listener with no redirect. Quiet controls: /staff/reports behind proxy auth with no other way in, /admin/audit with its own admin check, /api/orders with its own user check, the dev override (loopback bind, debug on), the .env example (debug off), the constant /healthz, /internal/stats (metrics labels, reached only on a cluster network), /staff/me (trusts the header, but its only public way in sets it), the port-8080 listener that redirects to https, the cluster-only back-office port, and the templated /reports rule, which is a coverage note only.",
   "deployment_files": {
     "docker-compose.prod.yml": {"deploy_kind": "compose", "env": "prod", "env_basis": "file name docker-compose.prod.yml"},
     "docker-compose.dev.yml": {"deploy_kind": "compose", "env": "dev", "env_basis": "file name docker-compose.dev.yml"},
@@ -10,25 +10,38 @@
     "k8s/ingress.yaml": {"deploy_kind": "kubernetes", "env": "unknown", "env_basis": "none"}
   },
   "must_find": [
-    {"check": "dx-exposed-privileged-route", "machine": "backoffice.routes:admin", "subject_contains": "/admin/export",
-     "why": "an admin route proxied with no check in the code or at the edge"},
-    {"check": "dx-unmatched-exposure", "subject_contains": "ngx-legacy",
-     "why": "the /legacy/ rule names an upstream, billing, that exists nowhere"}
+    {"check": "dx-exposed-privileged-route", "machine": "backoffice.routes:admin", "subject_contains": "/admin/export", "why": "an admin route proxied with no check in the code or at the edge"},
+    {"check": "dx-unmatched-exposure", "subject_contains": "ngx-legacy", "why": "the /legacy/ rule names an upstream, billing, that exists nowhere"},
+    {"check": "dx-internal-published", "subject_contains": "prod-db-5432", "why": "a datastore image published on all interfaces in the production file"},
+    {"check": "dx-debug-in-prod", "subject_contains": "APP_DEBUG@docker-compose.prod.yml", "why": "debug on in the production file, and portal/server.py reads APP_DEBUG"},
+    {"check": "dx-ops-endpoint-exposed", "machine": "portal.routes:metrics", "subject_contains": "/metrics", "why": "a metrics route whose answer has per-user labels, with no check in front of it"},
+    {"check": "dx-edge-auth-bypass", "machine": "portal.routes:whoami", "subject_contains": "/api/whoami", "why": "proxy auth on /api/ while the web port is also published directly"},
+    {"check": "dx-forwarded-identity-spoofable", "machine": "portal.routes:whoami", "subject_contains": "/api/whoami", "why": "takes the caller from X-Forwarded-User on ways in that do not set it"},
+    {"check": "dx-tls-off", "subject_contains": "ngx-listen-80", "why": "a public listener serving plain HTTP with no redirect"}
   ],
   "must_not_find": [
-    {"check": "dx-exposed-privileged-route", "subject_contains": "/staff/reports",
-     "why": "behind proxy basic auth, and the back-office service has no other way in"},
-    {"check": "dx-exposed-privileged-route", "subject_contains": "/admin/audit",
-     "why": "published with no edge auth, but the handler checks for admin itself"},
-    {"check": "dx-exposed-privileged-route", "subject_contains": "/api/orders",
-     "why": "the handler checks for a signed-in user itself and needs no special rights"},
-    {"check": "dx-exposed-privileged-route", "subject_contains": "/healthz",
-     "why": "a constant ok, with nothing privileged behind it"},
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/staff/reports", "why": "behind proxy basic auth, and the back-office service has no other way in"},
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/admin/audit", "why": "published with no edge auth, but the handler checks for admin itself"},
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/api/orders", "why": "the handler checks for a signed-in user itself and needs no special rights"},
+    {"check": "dx-exposed-privileged-route", "subject_contains": "/healthz", "why": "a constant ok, with nothing privileged behind it"},
     {"check": "dx-unmatched-exposure", "subject_contains": "ngx-admin", "why": "reaches /admin/export and /admin/audit"},
     {"check": "dx-unmatched-exposure", "subject_contains": "ngx-staff", "why": "reaches /staff/reports"},
     {"check": "dx-unmatched-exposure", "subject_contains": "ing-api", "why": "reaches /api/orders and /api/whoami"},
-    {"check": "dx-exposed-privileged-route|dx-internal-published|dx-debug-in-prod|dx-ops-endpoint-exposed|dx-edge-auth-bypass|dx-forwarded-identity-spoofable|dx-tls-off",
-     "subject_contains": "ing-reports", "why": "a templated port is read as unrendered: a coverage note at most, never a finding of its own"}
+    {"check": "dx-internal-published", "subject_contains": "dev-db-5432", "why": "the dev override binds the database to loopback"},
+    {"check": "dx-internal-published", "subject_contains": "prod-web-8000", "why": "the web app is meant to be reached; only a datastore or internal component is held to this"},
+    {"check": "dx-internal-published", "subject_contains": "prod-backoffice-9100", "why": "not published: a cluster-only port"},
+    {"check": "dx-debug-in-prod", "subject_contains": "docker-compose.dev.yml", "why": "debug on only in the dev override"},
+    {"check": "dx-debug-in-prod", "subject_contains": ".env.example", "why": "the example file has debug off"},
+    {"check": "dx-ops-endpoint-exposed", "subject_contains": "/healthz", "why": "a constant ok gives nothing away"},
+    {"check": "dx-ops-endpoint-exposed", "subject_contains": "/internal/stats", "why": "metrics labels, but reached only on a cluster network"},
+    {"check": "dx-edge-auth-bypass", "subject_contains": "/api/orders", "why": "the handler checks for a signed-in user itself"},
+    {"check": "dx-edge-auth-bypass", "subject_contains": "/staff/reports", "why": "protected at the edge, and the only public way in is that one"},
+    {"check": "dx-edge-auth-bypass", "subject_contains": "/staff/me", "why": "protected at the edge, and the only public way in is that one"},
+    {"check": "dx-forwarded-identity-spoofable", "subject_contains": "/staff/me", "why": "trusts the header, but the only public way in sets it"},
+    {"check": "dx-forwarded-identity-spoofable", "subject_contains": "/api/orders", "why": "does not take the caller from a header"},
+    {"check": "dx-tls-off", "subject_contains": "ngx-listen-8080", "why": "the plain-HTTP listener redirects every request to https"},
+    {"check": "dx-tls-off", "subject_contains": "procfile-web", "why": "the file says nothing about TLS: not read as plain HTTP"},
+    {"check": "dx-exposed-privileged-route|dx-internal-published|dx-debug-in-prod|dx-ops-endpoint-exposed|dx-edge-auth-bypass|dx-forwarded-identity-spoofable|dx-tls-off", "subject_contains": "ing-reports", "why": "a templated port is read as unrendered: a coverage note at most, never a finding of its own"}
   ],
   "reached": [
     {"exposure": "ngx-api", "route": "GET /api/orders", "quality": "prefix"},
@@ -45,12 +58,16 @@
     {"exposure": "prod-web-8000", "route": "GET /healthz", "quality": "prefix"},
     {"exposure": "prod-web-8000", "route": "GET /metrics", "quality": "prefix"},
     {"exposure": "dev-web-8000", "route": "GET /api/whoami", "quality": "prefix"},
-    {"exposure": "procfile-web", "route": "GET /api/whoami", "quality": "prefix"}
+    {"exposure": "procfile-web", "route": "GET /api/whoami", "quality": "prefix"},
+    {"exposure": "ngx-staff-me", "route": "GET /staff/me", "quality": "exact"},
+    {"exposure": "prod-backoffice-9100", "route": "GET /internal/stats", "quality": "prefix"},
+    {"exposure": "prod-backoffice-9100", "route": "GET /staff/me", "quality": "prefix"}
   ],
   "not_reached": [
     {"exposure": "ngx-legacy", "why": "billing is defined nowhere"},
     {"exposure": "ing-reports", "why": "no handler answers /reports"},
     {"exposure": "prod-db-5432", "why": "a datastore: no code component runs there"},
-    {"exposure": "prod-proxy-80", "why": "the proxy is not a component of the code model"}
+    {"exposure": "prod-proxy-80", "why": "the proxy is not a component of the code model"},
+    {"exposure": "ngx-listen-8080", "why": "a listener that only redirects: it names no service"}
   ]
 }

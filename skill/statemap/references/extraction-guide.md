@@ -191,7 +191,15 @@ Every transition has an `event` (what triggers it) and a `channel`:
   rather than guess. The event name stays `METHOD /path` as written. `route` is the key a script uses to match
   the handler to what a deployment file publishes; without it the match is fuzzy and is marked so.
   A health, metrics, docs or debug handler also gets `ops_endpoint`, and `data_exposed` for what its answer gives
-  away (`none` when it returns a constant `ok`).
+  away (`none` when it returns a constant `ok`). A handler that takes who the caller is from a header a proxy
+  sets (`X-Forwarded-User`, `X-Remote-User`) instead of checking a session or token gets
+  `trusts_forwarded_identity: true`.
+- **Configuration keys the code reads** go in the fragment's `config_reads`: `[{"key": "APP_DEBUG", "evidence":
+  [{"file": "app/settings.py", "line": 4}]}]` for `os.environ.get("APP_DEBUG")`, `process.env.PORT`, `getenv`, a
+  settings loader's field. The key's name only, never its value or default, and only a key the code itself names:
+  a framework that reads `FLASK_DEBUG` by itself is not seen here. A script uses this to tell a debug setting the
+  code reads (reported when it is on in a live file) from one that nothing reads (left alone). Cite the line that
+  reads it; a key that is not in the cited lines is refused.
 - When a transition publishes, enqueues, dispatches or calls across a boundary, list it in
   `emits: [{"event": "...", "channel": "..."}]`, using exactly the name the consumer will
   use. Event names are how the machines in different files are joined up; get them right.
