@@ -1,0 +1,8 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-11e5e951e6",
+ "verdict": "rejected",
+ "reason": "An example file holding an obvious placeholder.",
+ "plain": "It is a made-up example value.",
+ "verifier": "live verifier (in-session model)"
+}

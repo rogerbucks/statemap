@@ -1,0 +1,8 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-5d39cdbd9a",
+ "verdict": "rejected",
+ "reason": "The only way in is the Caddy rule, which puts basic_auth in front of /admin/stats (Caddyfile 2-6).",
+ "plain": "A password check sits in front of the page.",
+ "verifier": "live verifier (in-session model)"
+}

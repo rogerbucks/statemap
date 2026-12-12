@@ -1,0 +1,35 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "charts/ledger/templates/ingress.yaml",
+ "sha256": "c08d2c168d9801b83eac59209ec1b9380e626486399ad36053e470296f848077",
+ "language": "kubernetes",
+ "extractor": "live reader (in-session model)",
+ "component": "charts",
+ "machines": [],
+ "exposures": [
+  {
+   "id": "chart-ingress-reports",
+   "kind": "route",
+   "source_kind": "kubernetes",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "unrendered",
+   "confidence": "low",
+   "host": "{{ .Values.ingress.host }}",
+   "path": "{{ .Values.ingress.reportsPath }}",
+   "match": "prefix",
+   "target": {
+    "service": "ledger",
+    "port": 8080
+   },
+   "evidence": [
+    {
+     "file": "charts/ledger/templates/ingress.yaml",
+     "line": 8,
+     "end_line": 17
+    }
+   ],
+   "quote": "- host: {{ .Values.ingress.host }} http: paths: - path: {{ .Values.ingress.reportsPath }} pathType: Prefix backend: service: name: ledger port: number: 8080"
+  }
+ ]
+}

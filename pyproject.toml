@@ -18,6 +18,8 @@ ignore = ["UP006", "UP007", "UP035", "B023"]
 # HTML templates and user-facing finding sentences read better unwrapped.
 "skill/statemap/scripts/smlib/render.py" = ["E501"]
 "skill/statemap/scripts/smlib/checks.py" = ["E501"]
+"skill/statemap/scripts/smlib/render_deploy.py" = ["E501"]
+"skill/statemap/scripts/smlib/plain.py" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["smlib", "helpers"]

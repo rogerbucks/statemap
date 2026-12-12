@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-c17046eb51",
+ "verdict": "confirmed",
+ "reason": "whoami returns X-Forwarded-User, and the published web port sets no such header.",
+ "plain": "The page believes a name the visitor writes.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "A visitor could pose as someone else.",
+ "evidence": [
+  {
+   "file": "docker-compose.prod.yml",
+   "line": 7,
+   "end_line": 8,
+   "side": "config"
+  },
+  {
+   "file": "portal/routes.py",
+   "line": 22,
+   "end_line": 24,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

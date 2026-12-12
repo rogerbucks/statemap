@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-c56d659b3c",
+ "verdict": "confirmed",
+ "reason": "The gateway route has authorization_type NONE and export_entries has no check.",
+ "plain": "An admin page is open to everyone.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Anyone can download entries.",
+ "evidence": [
+  {
+   "file": "infra/main.tf",
+   "line": 24,
+   "end_line": 28,
+   "side": "config"
+  },
+  {
+   "file": "admin/routes.py",
+   "line": 7,
+   "end_line": 9,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

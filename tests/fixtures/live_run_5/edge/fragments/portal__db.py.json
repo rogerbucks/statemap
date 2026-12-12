@@ -1,0 +1,10 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "portal/db.py",
+ "sha256": "c2fa403f8b4a8562946ab0ce2afb49c429ee1e9a6b65ac59c049f507b8ed0dd5",
+ "language": "python",
+ "extractor": "live reader (in-session model)",
+ "component": "portal",
+ "machines": [],
+ "skipped": "nothing with states"
+}

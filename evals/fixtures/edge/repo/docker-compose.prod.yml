@@ -1,0 +1,22 @@
+services:
+  web:
+    build: .
+    environment:
+      APP_DEBUG: "1"
+      DB_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "8000:8000"
+  proxy:
+    image: nginx:1.27
+    ports:
+      - "80:80"
+    depends_on:
+      - web
+  db:
+    image: postgres:16
+    ports:
+      - "5432:5432"
+  backoffice:
+    build: ./backoffice
+    expose:
+      - "9100"

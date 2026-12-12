@@ -1,0 +1,115 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "infra/main.tf",
+ "sha256": "52ad162ede2ceb5b1d9797ebbc510266dba7679ab760236ea22622b134c62093",
+ "language": "terraform",
+ "extractor": "live reader (in-session model)",
+ "component": "infra",
+ "machines": [],
+ "exposures": [
+  {
+   "id": "tf-listener-plain",
+   "kind": "listener",
+   "source_kind": "terraform",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "published": true,
+   "listen": {
+    "port": 80,
+    "protocol": "http",
+    "tls": false
+   },
+   "evidence": [
+    {
+     "file": "infra/main.tf",
+     "line": 6,
+     "end_line": 9
+    }
+   ],
+   "quote": "resource \"aws_lb_listener\" \"plain\" { load_balancer_arn = aws_lb.front.arn port = 80 protocol = \"HTTP\""
+  },
+  {
+   "id": "tf-listener-secure",
+   "kind": "listener",
+   "source_kind": "terraform",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "published": true,
+   "listen": {
+    "port": 443,
+    "protocol": "https",
+    "tls": true
+   },
+   "evidence": [
+    {
+     "file": "infra/main.tf",
+     "line": 17,
+     "end_line": 20
+    }
+   ],
+   "quote": "port = 443 protocol = \"HTTPS\""
+  },
+  {
+   "id": "tf-route-export",
+   "kind": "route",
+   "source_kind": "terraform",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "path": "/admin/export",
+   "match": "exact",
+   "methods": [
+    "GET"
+   ],
+   "target": {
+    "service": "admin"
+   },
+   "via": [
+    "tf-listener-plain",
+    "tf-listener-secure"
+   ],
+   "evidence": [
+    {
+     "file": "infra/main.tf",
+     "line": 24,
+     "end_line": 27
+    }
+   ],
+   "quote": "resource \"aws_apigatewayv2_route\" \"export\" { api_id = aws_apigatewayv2_api.admin.id route_key = \"GET /admin/export\" authorization_type = \"NONE\""
+  },
+  {
+   "id": "tf-route-audit",
+   "kind": "route",
+   "source_kind": "terraform",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "path": "/admin/audit",
+   "match": "exact",
+   "methods": [
+    "GET"
+   ],
+   "target": {
+    "service": "admin"
+   },
+   "via": [
+    "tf-listener-plain",
+    "tf-listener-secure"
+   ],
+   "evidence": [
+    {
+     "file": "infra/main.tf",
+     "line": 31,
+     "end_line": 34
+    }
+   ],
+   "quote": "resource \"aws_apigatewayv2_route\" \"audit\" { api_id = aws_apigatewayv2_api.admin.id route_key = \"GET /admin/audit\" authorization_type = \"NONE\""
+  }
+ ]
+}

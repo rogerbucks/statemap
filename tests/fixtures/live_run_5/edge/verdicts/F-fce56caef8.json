@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-fce56caef8",
+ "verdict": "confirmed",
+ "reason": "nginx proxies /metrics with no check and the handler renders per-user labels (user_id, email).",
+ "plain": "The metrics page shows user details to everyone.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "User details leak to strangers.",
+ "evidence": [
+  {
+   "file": "deploy/nginx.prod.conf",
+   "line": 25,
+   "end_line": 27,
+   "side": "config"
+  },
+  {
+   "file": "portal/routes.py",
+   "line": 17,
+   "end_line": 19,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

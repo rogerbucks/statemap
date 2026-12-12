@@ -882,6 +882,45 @@
       ],
       "meaning": "How a problem comes about, step by step: what lets each step happen and what should have stopped it.",
       "example": "The mechanism: a feature hands out admin rights, and its only check is that you are signed in."
+    },
+    {
+      "term": "exposure",
+      "aliases": [],
+      "meaning": "One way in that a deployment file publishes: a route a proxy passes on, a port a container opens, or a listener. The exposure map joins each one to the code that answers it.",
+      "example": "The nginx rule for /admin/ is one exposure; the opened database port is another."
+    },
+    {
+      "term": "edge check",
+      "aliases": [
+        "edge auth",
+        "front door check"
+      ],
+      "meaning": "A sign-in or permission check in the proxy or gateway in front of the program, not in the code. The report only credits one that a file shows.",
+      "example": "A proxy that asks for a password before passing /staff/ on to the back office."
+    },
+    {
+      "term": "public-facing",
+      "aliases": [],
+      "meaning": "Published on all addresses, through a load balancer or through an ingress rule. It is what the files publish, not proof that anyone can get there.",
+      "example": "A container port published with no address is public-facing; one bound to 127.0.0.1 is not."
+    },
+    {
+      "term": "deployment file",
+      "aliases": [],
+      "meaning": "A file that says how the program is run and what it publishes, such as a compose file, a proxy config or a Procfile. It is read, never run.",
+      "example": "docker-compose.prod.yml and nginx.conf are deployment files."
+    },
+    {
+      "term": "environment",
+      "aliases": [
+        "unlabelled environment"
+      ],
+      "match": [
+        "environment",
+        "unlabelled environment"
+      ],
+      "meaning": "Which setup a deployment file is for, such as prod or dev. It is named only by a rule shown beside it, such as the file name; otherwise it is unlabelled.",
+      "example": "docker-compose.dev.yml is marked dev by its file name."
     }
   ]
 }

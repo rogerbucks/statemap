@@ -59,6 +59,11 @@ each):
 - a lifecycle described in a doc or table is bound to the code that makes its moves (every
   allowed move recorded as observed when the target status is a variable; `"source": "both"`
   when one file declares and makes a move)
+- every `http` entry move has `route` (method and the full path, router prefix included) and `mount` when the
+  prefix comes from a mount you can see; see "Events and channels" in the guide. Deployment files are read by
+  their own brief, so leave them out of these fragments
+- every configuration or environment key the code reads by name is in `config_reads` (key and the line that reads
+  it, never the value); a handler that takes the caller's name from a proxy header has `trusts_forwarded_identity`
 - a function registered through a decorator or table (`@check`) has `"registered": true`
 - a try body and its except handler have exclusive guards, and a doc that describes a file is
   not recorded as a second reader of it

@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-642ab48f2a",
+ "verdict": "confirmed",
+ "reason": "ledger-db runs postgres:16 behind a Service of type LoadBalancer. No code in the repo connects to it, so nothing needs it published.",
+ "plain": "The database is open to the network.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Strangers could try to read or change the data.",
+ "evidence": [
+  {
+   "file": "k8s/ledger.yaml",
+   "line": 14,
+   "end_line": 23,
+   "side": "config"
+  },
+  {
+   "file": "ledger/server.py",
+   "line": 1,
+   "end_line": 5,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

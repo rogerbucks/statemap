@@ -1,0 +1,19 @@
+service: ledger-fns
+provider:
+  name: aws
+  runtime: python3.12
+functions:
+  vars:
+    handler: admin.routes.show_vars
+    events:
+      - httpApi:
+          path: /admin/vars
+          method: get
+  entries:
+    handler: ledger.routes.list_entries
+    events:
+      - httpApi:
+          path: /ledger/entries
+          method: get
+          authorizer:
+            name: userJwt

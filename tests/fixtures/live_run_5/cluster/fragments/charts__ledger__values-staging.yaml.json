@@ -1,0 +1,72 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "charts/ledger/values-staging.yaml",
+ "sha256": "65ba1f926f8b78f34a0e524c9d02b0e386232d4e192094dc7f78f48f1b7c0f17",
+ "language": "helm-values",
+ "extractor": "live reader (in-session model)",
+ "component": "charts",
+ "machines": [],
+ "deploy_settings": [
+  {
+   "key": "LEDGER_DEBUG",
+   "kind": "debug",
+   "value_class": "on",
+   "env": "staging",
+   "applies_to": "ledger",
+   "quote": "LEDGER_DEBUG: \"true\"",
+   "evidence": [
+    {
+     "file": "charts/ledger/values-staging.yaml",
+     "line": 2
+    }
+   ]
+  },
+  {
+   "key": "API_DOCS",
+   "kind": "expose-docs",
+   "value_class": "off",
+   "env": "staging",
+   "applies_to": "ledger",
+   "quote": "API_DOCS: \"false\"",
+   "evidence": [
+    {
+     "file": "charts/ledger/values-staging.yaml",
+     "line": 3
+    }
+   ]
+  }
+ ],
+ "exposures": [
+  {
+   "id": "helm-staging-ingress",
+   "kind": "route",
+   "source_kind": "helm",
+   "env": "staging",
+   "env_basis": "file name values-staging.yaml",
+   "resolution": "partial",
+   "confidence": "medium",
+   "host": "ledger.staging.example.com",
+   "path": "/ledger",
+   "match": "prefix",
+   "cidr": [
+    "10.0.0.0/8"
+   ],
+   "target": {
+    "service": "ledger"
+   },
+   "edge_auth": {
+    "kind": "forward-auth",
+    "name": "https://auth.example.com/check",
+    "applies_to": "/ledger"
+   },
+   "evidence": [
+    {
+     "file": "charts/ledger/values-staging.yaml",
+     "line": 4,
+     "end_line": 10
+    }
+   ],
+   "quote": "ingress: enabled: true host: ledger.staging.example.com path: /ledger annotations: nginx.ingress.kubernetes.io/whitelist-source-range: \"10.0.0.0/8\" nginx.ingress.kubernetes.io/auth-url: \"https://auth.example.com/check\""
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-575765ed10",
+ "verdict": "confirmed",
+ "reason": "The load balancer has a port-80 HTTP listener that forwards to the admin target group with no redirect, next to an https listener.",
+ "plain": "The admin gateway also answers over an unlocked connection.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "What travels could be read on the way.",
+ "evidence": [
+  {
+   "file": "infra/main.tf",
+   "line": 6,
+   "end_line": 15,
+   "side": "config"
+  },
+  {
+   "file": "admin/routes.py",
+   "line": 1,
+   "end_line": 5,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ],
+ "severity": "low"
+}

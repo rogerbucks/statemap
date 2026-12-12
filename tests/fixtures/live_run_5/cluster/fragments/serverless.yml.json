@@ -1,0 +1,92 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "serverless.yml",
+ "sha256": "e3b26fff321f8aa3b4cd50dc8ef881f99331da4e880d65abfbce157a2a2aac15",
+ "language": "serverless",
+ "extractor": "live reader (in-session model)",
+ "component": "functions",
+ "machines": [],
+ "deploy_services": [
+  {
+   "name": "vars",
+   "component_hint": "admin",
+   "evidence": [
+    {
+     "file": "serverless.yml",
+     "line": 6,
+     "end_line": 11
+    }
+   ]
+  },
+  {
+   "name": "entries",
+   "component_hint": "ledger",
+   "evidence": [
+    {
+     "file": "serverless.yml",
+     "line": 12,
+     "end_line": 19
+    }
+   ]
+  }
+ ],
+ "exposures": [
+  {
+   "id": "sls-vars",
+   "kind": "route",
+   "source_kind": "platform",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "published": true,
+   "path": "/admin/vars",
+   "match": "exact",
+   "methods": [
+    "GET"
+   ],
+   "target": {
+    "service": "vars"
+   },
+   "evidence": [
+    {
+     "file": "serverless.yml",
+     "line": 7,
+     "end_line": 11
+    }
+   ],
+   "quote": "handler: admin.routes.show_vars events: - httpApi: path: /admin/vars method: get"
+  },
+  {
+   "id": "sls-entries",
+   "kind": "route",
+   "source_kind": "platform",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "published": true,
+   "path": "/ledger/entries",
+   "match": "exact",
+   "methods": [
+    "GET"
+   ],
+   "target": {
+    "service": "entries"
+   },
+   "edge_auth": {
+    "kind": "jwt",
+    "name": "userJwt",
+    "applies_to": "/ledger/entries"
+   },
+   "evidence": [
+    {
+     "file": "serverless.yml",
+     "line": 13,
+     "end_line": 19
+    }
+   ],
+   "quote": "handler: ledger.routes.list_entries events: - httpApi: path: /ledger/entries method: get authorizer: name: userJwt"
+  }
+ ]
+}

@@ -63,8 +63,27 @@
           "end_line": {
             "type": "integer",
             "minimum": 1
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "config",
+              "code"
+            ],
+            "description": "Deployment findings: which side these lines are from, the deployment file (config) or the application code (code)."
           }
         }
+      }
+    },
+    "sides_read": {
+      "type": "array",
+      "description": "Deployment findings: the sides the verifier opened. A deployment finding is confirmed only when both `config` and `code` are here and each has evidence.",
+      "items": {
+        "type": "string",
+        "enum": [
+          "config",
+          "code"
+        ]
       }
     },
     "verifier": {

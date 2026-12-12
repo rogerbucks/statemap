@@ -1,0 +1,12 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-cd167a7693",
+ "verdict": "uncertain",
+ "reason": "The file has no TLS for this listener, but another listener redirects to an https address, so something else probably ends TLS. A load balancer in front could settle it.",
+ "plain": "It is not clear whether something else locks the connection.",
+ "verifier": "live verifier (in-session model)",
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

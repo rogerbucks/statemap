@@ -109,7 +109,8 @@
     "security": "Security",
     "mission": "Mission",
     "simplify": "Could be simpler",
-    "experience": "Experience"
+    "experience": "Experience",
+    "deployment": "Deployment"
   },
   "layers": {
     "architecture": {
@@ -264,5 +265,22 @@
       "medium": "Two steps from real code",
       "low": "Three or more steps, or not connected"
     }
+  },
+  "exposure": {
+    "about": "The exposure map: what the deployment files publish. Colour only where it means something, and always with a word: amber for public-facing, green for an edge check, grey for the rest, the finding's own severity colour on a row that has one.",
+    "scope": {
+      "public": {"colour": "#8A5200", "label": "Public-facing"},
+      "cluster": {"colour": "#4F5358", "label": "Network only"},
+      "host-local": {"colour": "#4F5358", "label": "This machine only"},
+      "unknown": {"colour": "#4F5358", "label": "Scope not known"}
+    },
+    "edge": {
+      "checked": {"colour": "#0F6E56", "label": "Edge check"},
+      "none": {"colour": "#4F5358", "label": "No edge check read"}
+    },
+    "attention": "#1A56DB",
+    "ground": "#FAF9F5",
+    "text": "#202124",
+    "line": "#5F6368"
   }
 }

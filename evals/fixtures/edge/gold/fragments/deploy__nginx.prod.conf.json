@@ -1,0 +1,268 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "deploy/nginx.prod.conf",
+  "sha256": "b629175883ac6804a4e601e681963920f68701ce74059560671f8a902ebb8f04",
+  "language": "nginx",
+  "extractor": "gold (hand-written)",
+  "component": "deploy",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "ngx-listen-80",
+      "kind": "listener",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "listen 80;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 2
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "host": "portal.example.com",
+      "listen": {
+        "port": 80,
+        "protocol": "http",
+        "tls": false
+      }
+    },
+    {
+      "id": "ngx-api",
+      "kind": "route",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "location /api/ { auth_basic \"api\"; auth_basic_user_file /etc/nginx/htpasswd; proxy_pass http://web:8000;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 5,
+          "end_line": 8
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/api/",
+      "match": "prefix",
+      "target": {
+        "service": "web",
+        "port": 8000
+      },
+      "via": [
+        "ngx-listen-80"
+      ],
+      "edge_auth": {
+        "kind": "basic",
+        "name": "api",
+        "applies_to": "/api/"
+      }
+    },
+    {
+      "id": "ngx-admin",
+      "kind": "route",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "location /admin/ { proxy_pass http://backoffice:9100;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 11,
+          "end_line": 12
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/admin/",
+      "match": "prefix",
+      "target": {
+        "service": "backoffice",
+        "port": 9100
+      },
+      "via": [
+        "ngx-listen-80"
+      ]
+    },
+    {
+      "id": "ngx-staff",
+      "kind": "route",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "location /staff/ { auth_basic \"staff\"; auth_basic_user_file /etc/nginx/htpasswd; proxy_pass http://backoffice:9100;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 15,
+          "end_line": 18
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/staff/",
+      "match": "prefix",
+      "target": {
+        "service": "backoffice",
+        "port": 9100
+      },
+      "via": [
+        "ngx-listen-80"
+      ],
+      "edge_auth": {
+        "kind": "basic",
+        "name": "staff",
+        "applies_to": "/staff/"
+      }
+    },
+    {
+      "id": "ngx-healthz",
+      "kind": "route",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "location = /healthz { proxy_pass http://web:8000;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 21,
+          "end_line": 22
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/healthz",
+      "match": "exact",
+      "target": {
+        "service": "web",
+        "port": 8000
+      },
+      "via": [
+        "ngx-listen-80"
+      ]
+    },
+    {
+      "id": "ngx-metrics",
+      "kind": "route",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "location /metrics { proxy_pass http://web:8000;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 25,
+          "end_line": 26
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/metrics",
+      "match": "prefix",
+      "target": {
+        "service": "web",
+        "port": 8000
+      },
+      "via": [
+        "ngx-listen-80"
+      ]
+    },
+    {
+      "id": "ngx-legacy",
+      "kind": "route",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "location /legacy/ { proxy_pass http://billing:9000;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 29,
+          "end_line": 30
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/legacy/",
+      "match": "prefix",
+      "target": {
+        "service": "billing",
+        "port": 9000
+      },
+      "via": [
+        "ngx-listen-80"
+      ]
+    },
+    {
+      "id": "ngx-staff-me",
+      "kind": "route",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "location /staff/me { auth_basic \"staff\"; auth_basic_user_file /etc/nginx/htpasswd; proxy_set_header X-Forwarded-User $remote_user; proxy_pass http://backoffice:9100;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 33,
+          "end_line": 37
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/staff/me",
+      "match": "prefix",
+      "target": {
+        "service": "backoffice",
+        "port": 9100
+      },
+      "via": [
+        "ngx-listen-80"
+      ],
+      "edge_auth": {
+        "kind": "basic",
+        "name": "staff",
+        "applies_to": "/staff/me"
+      },
+      "header_policy": {
+        "sets": [
+          "X-Forwarded-User"
+        ]
+      }
+    },
+    {
+      "id": "ngx-listen-8080",
+      "kind": "listener",
+      "source_kind": "nginx",
+      "env": "prod",
+      "env_basis": "file name nginx.prod.conf",
+      "resolution": "literal",
+      "quote": "listen 8080; server_name old.example.com; return 301 https://portal.example.com$request_uri;",
+      "evidence": [
+        {
+          "file": "deploy/nginx.prod.conf",
+          "line": 42,
+          "end_line": 44
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "host": "old.example.com",
+      "listen": {
+        "port": 8080,
+        "protocol": "http",
+        "tls": false,
+        "redirect_to_tls": true
+      }
+    }
+  ]
+}

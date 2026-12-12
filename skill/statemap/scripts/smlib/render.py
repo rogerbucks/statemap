@@ -15,7 +15,7 @@ from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any
 
-from . import delta, geom, plain
+from . import delta, geom, plain, render_deploy
 from . import terms as termlib
 from .checks import statuses
 from .model import event_key
@@ -77,6 +77,7 @@ class Ctx:
         self.style = style
         self.repo = Path(model["repo"])
         self.link_template = link_template
+        self.exposure = render_deploy.prepare(model, {"files": self.inventory})
         self.walks: dict[str, list[dict[str, Any]]] = {}
         self.mechs: dict[str, dict[str, Any]] = {}
         self.host_ids: set[str] = set()
@@ -1439,7 +1440,7 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
     mlink = f' · <a href="#{ctx.anchor(f["machine"])}">machine {esc(f["machine"])}</a>' if f.get("machine") else ""
     text = finding_text(f, ctx)
     head = (f'<article class="finding sev-{f["severity"]}{done}{" ruled" if ruled else ""} lvl-w" id="{esc(f["id"])}" '
-            f'data-sev="{esc(f["severity"])}" data-group="{status_group(status)}" data-text="{esc((text + " " + f["check"] + " " + (f.get("machine") or "")).lower())}">'
+            f'data-sev="{esc(f["severity"])}" data-category="{esc(f["category"])}" data-group="{status_group(status)}" data-text="{esc((text + " " + f["check"] + " " + (f.get("machine") or "")).lower())}">'
             f'<div class="fh"><span class="pill" style="background:{ctx.sev_colour(f["severity"])}">{esc(sev_label(ctx.style, f["severity"]))}</span> '
             f'<span class="pill" style="background:{st["colour"]}">{esc(st["label"])}</span> '
             f'<span class="muted">{esc(ctx.style["categories"].get(f["category"], f["category"]))}</span></div>')
@@ -1447,7 +1448,8 @@ def finding_card(f: dict[str, Any], ctx: Ctx, number: int | None = None) -> str:
         body = (f'<h4 class="fwhat"><span class="muted">What the tool claimed:</span> {mdt(p["what"])}</h4>'
                 f'<dl class="plain"><dt>Why it was a false alarm</dt><dd>{mdt(p["ruled_out"])}</dd></dl>')
     else:
-        where = (f'<dt>Where in the code</dt><dd class="evs">{ctx.links(f.get("evidence", []))}</dd>')
+        where = (render_deploy.finding_where(f, ctx) if f["category"] == "deployment"
+                 else f'<dt>Where in the code</dt><dd class="evs">{ctx.links(f.get("evidence", []))}</dd>')
         body = (f'<h4 class="fwhat">{f"<span class=fnum>Issue {number}.</span> " if number else ""}{mdt(p["what"])}</h4><dl class="plain">'
                 f'<dt>Why it matters</dt><dd>{mdt(p["why"])}</dd>'
                 f'<dt>If it is not fixed</dt><dd>{mdt(p["impact"])}</dd>{where}</dl>')
@@ -1611,6 +1613,7 @@ def overview(ctx: Ctx) -> str:
     for layer, info in style["layers"].items():
         cards.append(f'<div class="card" style="border-top:4px solid {info["colour"]};border-radius:0 0 10px 10px">'
                      f'<div class="big">{layers.get(layer, 0)}</div><div>{esc(info["label"])} machines</div></div>')
+    cards.append(render_deploy.overview_card(ctx))
     open_f = [f for f in findings if f.get("status", "candidate") in OPEN]
     cat_cards = []
     for cat, label in style["categories"].items():
@@ -2519,14 +2522,16 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
     css = css.replace("OPPACCENT", style["opportunity"]["accent"]).replace("LIGHTVARS", _vars("light")).replace("DARKVARS", _vars("dark"))
     css = css.replace("HLCOL", HL).replace("PROBLEMCOL", PROBLEM).replace("DIAGRAMBG", DIAGRAM_BG).replace("DIAGRAMTEXT", DIAGRAM_TEXT)
     css = css.replace("PLANACCENT", style["planned"]["accent"])
+    ex = style["exposure"]
+    css = css + render_deploy.CSS.replace("EXGROUND", ex["ground"]).replace("EXTEXT", ex["text"]).replace("EXLINE", ex["line"])
     title = f"statemap · {model['bundle']}"
-    body = f"{delta_section(ctx, out)}{overview(ctx)}{mission_section(ctx)}{working(ctx)}{opportunities_section(ctx)}{planned_section(ctx)}{full(ctx, paths)}"
+    body = f"{delta_section(ctx, out)}{overview(ctx)}{mission_section(ctx)}{working(ctx)}{render_deploy.section(ctx)}{opportunities_section(ctx)}{planned_section(ctx)}{full(ctx, paths)}"
     # Every section is a named region: its h2 names it.
     body = re.sub(r'<section id="([\w-]+)"((?: class="[^"]*")?)><h2((?: class="[^"]*")?)>', r'<section id="\1"\2 aria-labelledby="h-\1"><h2 id="h-\1"\3>', body)
     body = body.replace("<th>", '<th scope="col">')
     toc = "".join(f'<li><a href="#{i}">{esc(label)}</a></li>' for i, label in (
         ("delta", "Since last scan"), ("overview", "Overview"), ("mission", "Mission"), ("working", "Findings"),
-        ("opportunities", "Ideas"), ("planned", "Planned features"), ("full", "Machines")) if f'id="{i}"' in body)
+        ("exposure", "Exposure map"), ("opportunities", "Ideas"), ("planned", "Planned features"), ("full", "Machines")) if f'id="{i}"' in body)
     page = (
         "<!DOCTYPE html>\n"
         '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -2545,5 +2550,7 @@ def render(model: dict[str, Any], out: Path, link_template: str) -> Path:
         f'<ul class="toc">{toc}</ul></div></nav>'
         f'<main id="main" tabindex="-1">{body}</main><script type="application/json" id="sm-data">{interaction_data(ctx)}</script><script>{JS}\n{VIEWER_JS}</script></body></html>\n'
     )
+    for problem in render_deploy.wording_problems(page):  # fail loudly: a deployment report never claims what the files cannot show
+        warn(f"exposure wording: {problem}")
     write_text(paths["report"], page)
     return paths["report"]

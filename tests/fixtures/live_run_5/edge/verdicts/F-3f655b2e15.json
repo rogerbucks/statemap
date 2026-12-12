@@ -1,0 +1,8 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-3f655b2e15",
+ "verdict": "rejected",
+ "reason": "An example file holding an obvious placeholder; it says never to commit real values.",
+ "plain": "It is a made-up example value, not a real password.",
+ "verifier": "live verifier (in-session model)"
+}

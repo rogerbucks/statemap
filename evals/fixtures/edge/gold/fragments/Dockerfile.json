@@ -1,0 +1,32 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "Dockerfile",
+  "sha256": "1d0da21a2221a23e29aa0cab35dba0618250e1bb6fadfc99d9fa104bd53e6a81",
+  "language": "dockerfile",
+  "extractor": "gold (hand-written)",
+  "component": "root",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "dockerfile-expose-8000",
+      "kind": "port",
+      "source_kind": "dockerfile",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "EXPOSE 8000",
+      "evidence": [
+        {
+          "file": "Dockerfile",
+          "line": 4
+        }
+      ],
+      "confidence": "high",
+      "published": false,
+      "listen": {
+        "port": 8000,
+        "protocol": "tcp"
+      }
+    }
+  ]
+}

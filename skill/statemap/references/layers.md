@@ -80,6 +80,21 @@ security       sessions, privileges, trust zones, untrusted data, sinks
   that raise privilege without checking enough, boundaries crossed without a guard,
   untrusted data reaching a sink with no sanitiser on the path, secrets written in code.
 
+## Exposure (an overlay)
+
+- **What it holds:** what the repo's deployment files publish: a route a proxy forwards, a port a
+  container publishes, a listener that binds an address. Each is a fact copied as written, with the
+  environment it belongs to, how fully it could be read, and the config lines that show it.
+- **Why it is not a fifth layer:** the four layers stay four. Exposure facts sit beside the code
+  model and are joined to its entry moves (the ones with `entry: true`), so the report can say which
+  handler a published route reaches and what checks it on the way.
+- **What it catches:** a privileged route published with no check anywhere, a database published to
+  everyone, debug left on in a production file, an operations endpoint that gives data away, a check
+  at the edge that another way in skips. The checks are listed in [checks.md](checks.md) under
+  *Deployment*, and the reading rules are in [deploy-guide.md](deploy-guide.md).
+- **What it never does:** run `helm`, `terraform`, `docker compose config` or `kubectl`, or touch a
+  network. Files are read, never rendered or run, so a templated value is recorded as unrendered.
+
 ## How the layers are linked
 
 - **refines**: a state of a higher machine is expanded by a lower machine

@@ -11,7 +11,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from . import __version__, delta, mission, opportunities, planning, simplify
+from . import __version__, checks_deploy, delta, deploy, mission, opportunities, planning, simplify  # noqa: F401  (checks_deploy registers its checks)
 from .checks import CHECKS, FIX_ROUND_CAP, analyse, check_gap_move, check_move, lifecycle_row, match_gaps, move, statuses
 from .inventory import extractable, fragment_state, run_inventory
 from .model import build
@@ -110,6 +110,10 @@ def cmd_inventory(args, out: Path) -> int:
     langs = Counter(f["language"] for f in extractable(inv))
     print(f"{len(inv['files'])} files: " + ", ".join(f"{v} {k}" for k, v in sorted(status.items())))
     print("languages: " + ", ".join(f"{k} {v}" for k, v in langs.most_common()))
+    deploy_kinds = Counter(f["deploy_kind"] for f in extractable(inv) if f.get("deploy_kind"))
+    if deploy_kinds:
+        print("deployment files: " + ", ".join(f"{k} {v}" for k, v in sorted(deploy_kinds.items()))
+              + " (read by their own brief; values of secrets are hidden from it)")
     if inv["deleted"]:
         print(f"{len(inv['deleted'])} files deleted since last run; their fragments were removed")
     gen = [f["path"] for f in inv["files"] if f["status"] == "generated"]
@@ -185,8 +189,9 @@ def cmd_validate(args, out: Path) -> int:
         ids = {f["id"] for f in found} if found is not None else None
         files = inventory_files(out)
         ruled = {f["id"] for f in found or [] if f.get("status") == "rejected"}
+        cats = {f["id"]: f.get("category", "") for f in found or []}
         checkers = {"fixes": check_fix, "reviews": check_review,
-                    "verdicts": lambda rec, ids: check_verdict(rec, ids, files),
+                    "verdicts": lambda rec, ids: check_verdict(rec, ids, files, cats),
                     "explanations": lambda rec, ids: check_explain(rec, ids, files, ruled)}
         folder = "fixes" if args.fixes else "reviews" if args.reviews else "explanations" if args.explanations else "verdicts"
         checker = checkers[folder]
@@ -283,6 +288,9 @@ def cmd_analyse(args, out: Path) -> int:
     sev = Counter(f["severity"] for f in model["findings"] if f["status"] in ("candidate", "confirmed", "uncertain"))
     print(f"{len(model['findings'])} findings (" + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) + "); open by severity: "
           + ", ".join(f"{sev[s]} {s}" for s in SEVERITY_ORDER if sev[s]))
+    join = model.get("exposure_join")
+    if join is not None and not join.get("assessed"):
+        print(join["message"] + " (this is not a clean result: no deployment finding can be made)")
     batches = verify_batches(model, verify_min=cfg["verify_min"])
     if batches:
         print(f"{len(batches)} verify batch(es): `statemap brief verify 1` .. `{len(batches)}`")
@@ -464,7 +472,7 @@ def cmd_verdicts(args, out: Path) -> int:
             warn(f"{path.name}: unreadable ({err})")
             refused += 1
             continue
-        errors = check_verdict(v, set(index), files)
+        errors = check_verdict(v, set(index), files, {fid: f.get("category", "") for fid, f in index.items()})
         if errors:
             warn(f"{path.name}: {errors[0]}")
             refused += 1
@@ -489,8 +497,12 @@ def cmd_verdicts(args, out: Path) -> int:
         f["verdict_records"] = records
         vs = [records[k] for k in sorted(records)]
         rulings = {v["verdict"] for v in vs}
+        ruling = "uncertain" if len(rulings) > 1 else vs[0]["verdict"]
+        capped = ruling == "confirmed" and f.get("max_status") == "uncertain"  # a check that said it can only be uncertain
+        if capped:
+            ruling = "uncertain"
         try:
-            check_move(f, "uncertain" if len(rulings) > 1 else vs[0]["verdict"])
+            check_move(f, ruling)
         except StatemapError as exc:
             warn(f"verdict for {fid} not applied: {exc}")
             refused += 1
@@ -501,8 +513,10 @@ def cmd_verdicts(args, out: Path) -> int:
             f["verdict_reason"] = "Verifiers disagree. " + " / ".join(
                 f"{v.get('verifier', 'verifier')}: {v['verdict']}: {v['reason']}" for v in vs)
         else:
-            move(f, vs[0]["verdict"])
+            move(f, ruling)
             f["verdict_reason"] = " / ".join(v["reason"] for v in vs)
+            if capped:
+                f["verdict_reason"] += " (Held at uncertain: the check could not rate this finding higher, so a person settles it.)"
         f["verifier"] = ", ".join(v.get("verifier", "?") for v in vs)
         for key, src in (("verdict_plain", "plain"), ("verdict_impact", "impact")):  # the verifiers' own plain words, for the report
             f.pop(key, None)
@@ -824,6 +838,13 @@ def cmd_plan(args, out: Path) -> int:
     lines = dispatch_plan(out, cfg)
     src = bundle_paths(out, cfg["name"])["source"]
     lines += planning.dispatch_lines(out, cfg, _load(out, cfg) if src.exists() else None)
+    if (out / "inventory.json").exists():
+        inv = read_json(out / "inventory.json")
+        if any(f.get("deploy_kind") for f in inv.get("files", [])) or cfg.get("deploy") == "off":
+            model = read_json(src) if src.exists() else {}
+            lines.append(deploy.deploy_coverage(model.get("exposure_join"), inv)["line"]
+                         + ("  (deploy is off in the config)" if cfg.get("deploy") == "off" else "")
+                         + "  (`statemap deploy list` says which exposure reaches which route)")
     print("\n".join(lines) if lines else "nothing left to dispatch; run `statemap status`")
     print("model tiers: " + ", ".join(f"{k}={v}" for k, v in cfg["models"].items()), file=sys.stderr)
     return 0
@@ -930,6 +951,12 @@ def cmd_status(args, out: Path) -> int:
         gaps = Counter(g["status"] for g in model.get("gaps", []))
         if gaps:
             print("gaps reported by verifiers: " + ", ".join(f"{v} {k}" for k, v in sorted(gaps.items())))
+        print(deploy.deploy_coverage(model.get("exposure_join"), inv)["line"])
+        dfind = Counter(f.get("status", "candidate") for f in model.get("findings", []) if f.get("category") == "deployment")
+        if dfind:
+            print("deployment findings: " + ", ".join(f"{v} {k}" for k, v in sorted(dfind.items())))
+    if not src.exists() and any(f.get("deploy_kind") for f in files):
+        print(deploy.deploy_coverage(None, inv)["line"])
     sc = inv.get("scope")
     if sc:
         print(f"scoped review: files changed since {sc['since']} ({sc['commit']}) only, {len(sc['files'])} file(s) plus untracked")
@@ -1058,6 +1085,59 @@ def cmd_machines(args, out: Path) -> int:
     return 0
 
 
+def cmd_deploy(args, out: Path) -> int:
+    """`deploy list`: what the deployment files publish, its derived scope, the handlers it reaches and the edge auth."""
+    cfg = load_config(out)
+    model = _load(out, cfg)
+    print("\n".join(deploy_lines(model.get("exposure_join"))))
+    return 0
+
+
+def deploy_lines(join: dict[str, Any] | None) -> list[str]:
+    """The `deploy list` text. A repo with nothing read says so; it never reads as a clean result."""
+    if not join:
+        return ["deployment not assessed: the model has no join (run `statemap build`)"]
+    lines = [join["message"] or "deployment not assessed"]
+    if not join.get("assessed"):
+        return lines
+    cov = join["coverage"]
+    lines.append(f"files read: {', '.join(join['files_read'])}")
+    unread = sorted(set(join["files_found"]) - set(join["files_read"]))
+    if unread:
+        lines.append(f"deployment files not read yet: {', '.join(unread)}")
+    lines.append(f"coverage: {cov['matched']}/{cov['exposures']} exposures matched, {cov['unmatched_routes']} route(s) matched to no handler, "
+                 f"{cov['ambiguous']} ambiguous, {cov['exposed_handlers']}/{cov['handlers']} handlers published by a file that was read"
+                 + (f", {cov['fuzzy_handlers']} matched by event name only" if cov["fuzzy_handlers"] else ""))
+    for r in join["exposures"]:
+        env = r["env"] if r["env"] != "unknown" else "unlabelled"
+        claim = "" if r["claim_agrees"] is None else (" claim agrees" if r["claim_agrees"] else f" CLAIM DISAGREES ({r['scope_claimed']})")
+        where = f"{r['path']} " if r.get("path") else ""
+        lines.append(f"{r['id']:<22} {r['kind']:<8} {where}[{env}, {r['resolution']}] scope {r['scope']}{claim}  ({r['file']})")
+        lines.append(f"    scope because: {r['scope_basis']}")
+        if r["edge_auth"]:
+            a = r["edge_auth"]
+            lines.append(f"    edge auth: {a['kind']}" + (f" `{a['name']}`" if a.get("name") else "") + f" on {a.get('applies_to') or 'its own path'}")
+        for m in r["matches"]:
+            how = f"{m['quality']}{' (by event name)' if m['fuzzy'] else ''}"
+            edge = ", ".join(e["kind"] for e in m["edge_auth"]) or "none"
+            lines.append(f"    -> {m['route']:<24} {how:<10} code auth {', '.join(m['code_auth']) or 'none'}; edge auth {edge}"
+                         + (f"  [{m['why']}]" if m.get("why") else ""))
+        if r["unresolved_reason"]:
+            lines.append(f"    unresolved: {r['unresolved_reason']}")
+    for s in join.get("settings", []):
+        env = s["env"] if s["env"] != "unknown" else "unlabelled"
+        read = f"read by the code at {s['reads'][0]['file']}:{s['reads'][0]['evidence'][0]['line']}" if s["reads"] else "the code is not shown to read it"
+        lines.append(f"setting {s['key']:<18} {s['kind']:<14} {s['value_class']:<9} [{env}]  {read}  ({s['file']})")
+    for sv in join.get("services", []):
+        if sv["internal"]:
+            lines.append(f"service {sv['name']:<18} internal: {sv['internal_reason']}  ({sv['file']})")
+    if join["unreached"]:
+        route = {x["key"]: x["route"] for x in join["handlers"]}
+        lines.append("handlers that no deployment file read publishes (that is, not exposed by the files read; it is not a finding): "
+                     + ", ".join(route.get(k, k) for k in join["unreached"]))
+    return lines
+
+
 def cmd_checks(args, out: Path) -> int:
     for check_id, cat, _fn in CHECKS:
         print(f"{check_id:<30} {cat}")
@@ -1082,7 +1162,18 @@ def cmd_eval(args, out: Path) -> int:
         if exp.get("machine_contains") and not any(k.lower() in mid for k in exp["machine_contains"].split("|")):
             return False
         text = ((f.get("subject") or "") + " " + f.get("message", "")).lower()
-        if exp.get("subject_contains") and not any(k.lower() in text for k in exp["subject_contains"].split("|")):
+        by_name = exp.get("subject_contains") and any(k.lower() in text for k in exp["subject_contains"].split("|"))
+        # A live reader names its own exposures, so a deployment entry may instead point at the lines it is about:
+        # `evidence_file` (part of a path) and `evidence_line`, which an evidence range of the finding must cover.
+        by_lines = bool(exp.get("evidence_file")) and any(
+            exp["evidence_file"] in (e.get("file") or "")
+            and (exp.get("evidence_line") is None
+                 or e.get("line", 0) <= exp["evidence_line"] <= (e.get("end_line") or e.get("line", 0)))
+            for e in f.get("evidence") or [])
+        # When an entry gives both selectors, both must match: the lines alone never stand in for the subject.
+        if exp.get("subject_contains") and not by_name:
+            return False
+        if exp.get("evidence_file") and not by_lines:
             return False
         return True
 
@@ -1106,7 +1197,54 @@ def cmd_eval(args, out: Path) -> int:
     extra = [f for f in findings if f["id"] not in used]
     recall = hit / total if total else 1.0
     print(f"recall {hit}/{total} = {recall:.2f} · false positives on controls {false_pos} · other findings {len(extra)}")
-    return 0 if recall >= args.min_recall and false_pos == 0 else 1
+    join_wrong = _score_join(model.get("exposure_join") or {}, expected)
+    return 0 if recall >= args.min_recall and false_pos == 0 and join_wrong == 0 else 1
+
+
+def _find_exposure(recs: list[dict[str, Any]], exp: dict[str, Any]) -> dict[str, Any] | None:
+    """The join record an expected entry means. By `exposure` (its id) when a record has that id; otherwise by the
+    selector a live extraction can meet, since a live reader chooses its own ids: `file` with any of `kind`, `path`,
+    `service` and `port` (the listen port). A selector that picks no record, or more than one, gives None."""
+    for r in recs:
+        if r["id"] == exp.get("exposure"):
+            return r
+    if not exp.get("file"):
+        return None
+    found = [r for r in recs if r["file"] == exp["file"]
+             and all(exp.get(k) is None or got == exp[k]
+                     for k, got in (("kind", r["kind"]), ("path", r.get("path")), ("service", r.get("service")),
+                                    ("port", (r.get("listen") or {}).get("port"))))]
+    return found[0] if len(found) == 1 else None
+
+
+def _score_join(join: dict[str, Any], expected: dict[str, Any]) -> int:
+    """The join itself, scored apart from the checks: `reached` lists (exposure, route, quality) that must be matched,
+    `not_reached` lists exposures that must match no handler. A join regression fails here even when no check fires.
+    An entry names its exposure by id, or by a `file` selector (see `_find_exposure`) so a live extraction is scored too."""
+    want, none = expected.get("reached", []), expected.get("not_reached", [])
+    if not want and not none:
+        return 0
+    recs = join.get("exposures", [])
+    made = left = 0
+    for exp in want:
+        rec = _find_exposure(recs, exp)
+        quality = next((m["quality"] for m in rec["matches"] if m["route"] == exp["route"]), None) if rec else None
+        if quality is not None and exp.get("quality", quality) == quality:
+            made += 1
+            continue
+        print(f"NOT REACHED  {exp['exposure']} -> {exp['route']}" + (f" as {exp['quality']}" if exp.get("quality") else "")
+              + (f"  (got {quality})" if quality else "") + (f"  ({exp['why']})" if exp.get("why") else ""))
+    for exp in none:
+        rec = _find_exposure(recs, exp)
+        if rec is None:
+            print(f"MISSING  exposure {exp['exposure']} is not in the join")
+        elif rec["matches"]:
+            print(f"REACHED  {exp['exposure']} matched {[m['route'] for m in rec['matches']]}"
+                  + (f"  ({exp['why']})" if exp.get("why") else ""))
+        else:
+            left += 1
+    print(f"join: {made}/{len(want)} expected matches made · {left}/{len(none)} exposures correctly left without a handler")
+    return (len(want) - made) + (len(none) - left)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1185,6 +1323,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("action", choices=["list", "promote"])
     s.add_argument("id", nargs="?", help="promote: the opportunity id (O-...)")
     s.add_argument("--note", help="promote: why it is worth doing now")
+    s = sub.add_parser("deploy", help="what the deployment files publish, joined to the code: scope, handlers, edge auth")
+    s.add_argument("action", nargs="?", default="list", choices=["list"])
     sub.add_parser("machines", help="list machines in the model")
     sub.add_parser("checks", help="list the checks")
     s = sub.add_parser("eval", help="score findings against an expected.json")

@@ -1,0 +1,12 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-5c9440ffce",
+ "verdict": "uncertain",
+ "reason": "The docs switch differs between the overlays, but no code in the repo reads API_DOCS, so its effect is unknown.",
+ "plain": "It is not clear what the docs switch does.",
+ "verifier": "live verifier (in-session model)",
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

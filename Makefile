@@ -17,6 +17,7 @@ eval:
 	@sh evals/run_gold.sh > /dev/null && echo "eval: shop fixture passes"
 	@sh evals/run_ui_gold.sh > /dev/null && echo "eval: notes (UI) fixture passes"
 	@sh evals/run_plan_gold.sh > /dev/null && echo "eval: tasks (planning) fixture passes"
+	@sh evals/run_deploy_gold.sh > /dev/null && echo "eval: edge and cluster (deployment) fixtures pass"
 
 # Refresh the gold fragments' hashes after editing the fixture code.
 gold:
@@ -24,6 +25,8 @@ gold:
 	$(PY) evals/fixtures/expenses/make_gold.py
 	$(PY) evals/fixtures/notes/make_gold.py
 	$(PY) evals/fixtures/tasks/make_gold.py
+	$(PY) evals/fixtures/edge/make_gold.py
+	$(PY) evals/fixtures/cluster/make_gold.py
 
 hooks:
 	git config core.hooksPath .githooks

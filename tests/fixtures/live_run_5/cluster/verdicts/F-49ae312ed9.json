@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-49ae312ed9",
+ "verdict": "confirmed",
+ "reason": "The serverless route has no authorizer and the handler has no check.",
+ "plain": "An admin page is open to everyone.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Anyone can read the environment.",
+ "evidence": [
+  {
+   "file": "serverless.yml",
+   "line": 6,
+   "end_line": 11,
+   "side": "config"
+  },
+  {
+   "file": "admin/routes.py",
+   "line": 18,
+   "end_line": 20,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

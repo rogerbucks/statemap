@@ -1,0 +1,234 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "portal/routes.py",
+  "sha256": "03b03c38319bc9c9ae89eeaa25e1e3ab9335041e6f76a5b346cd77c542d1e987",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "portal",
+  "machines": [
+    {
+      "id": "portal.routes:list_orders",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 6
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 9
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "list_orders_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /api/orders",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 6,
+              "end_line": 9
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "auth": [
+            "user"
+          ],
+          "route": {
+            "method": "GET",
+            "path": "/api/orders"
+          }
+        }
+      ]
+    },
+    {
+      "id": "portal.routes:healthz",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 12
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 14
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "healthz_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /healthz",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 12,
+              "end_line": 14
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/healthz"
+          },
+          "ops_endpoint": "health",
+          "data_exposed": [
+            "none"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "portal.routes:metrics",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 17
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 19
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "metrics_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /metrics",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 17,
+              "end_line": 19
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/metrics"
+          },
+          "ops_endpoint": "metrics",
+          "data_exposed": [
+            "metrics-labels"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "portal.routes:whoami",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 22
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 24
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "whoami_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /api/whoami",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "portal/routes.py",
+              "line": 22,
+              "end_line": 24
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/api/whoami"
+          },
+          "trusts_forwarded_identity": true
+        }
+      ]
+    }
+  ]
+}

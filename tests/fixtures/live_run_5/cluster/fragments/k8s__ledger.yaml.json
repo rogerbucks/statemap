@@ -1,0 +1,125 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "k8s/ledger.yaml",
+ "sha256": "f50436628c4e505199e28d03419ba21ff0d8060bc8c7fde46d50aba515eaea7e",
+ "language": "kubernetes",
+ "extractor": "live reader (in-session model)",
+ "component": "k8s",
+ "machines": [],
+ "deploy_services": [
+  {
+   "name": "ledger",
+   "ports": [
+    8080
+   ],
+   "component_hint": "ledger",
+   "evidence": [
+    {
+     "file": "k8s/ledger.yaml",
+     "line": 1,
+     "end_line": 11
+    }
+   ]
+  },
+  {
+   "name": "ledger-db",
+   "image": "postgres:16",
+   "ports": [
+    5432
+   ],
+   "evidence": [
+    {
+     "file": "k8s/ledger.yaml",
+     "line": 14,
+     "end_line": 40
+    }
+   ]
+  }
+ ],
+ "exposures": [
+  {
+   "id": "k8s-svc-ledger",
+   "kind": "port",
+   "source_kind": "kubernetes",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "service_type": "ClusterIP",
+   "listen": {
+    "port": 8080
+   },
+   "target": {
+    "service": "ledger",
+    "port": 8080
+   },
+   "evidence": [
+    {
+     "file": "k8s/ledger.yaml",
+     "line": 6,
+     "end_line": 11
+    }
+   ],
+   "quote": "type: ClusterIP selector: app: ledger ports: - port: 8080 targetPort: 8080"
+  },
+  {
+   "id": "k8s-svc-ledger-db",
+   "kind": "port",
+   "source_kind": "kubernetes",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "service_type": "LoadBalancer",
+   "published": true,
+   "listen": {
+    "port": 5432
+   },
+   "target": {
+    "service": "ledger-db",
+    "port": 5432
+   },
+   "evidence": [
+    {
+     "file": "k8s/ledger.yaml",
+     "line": 18,
+     "end_line": 23
+    }
+   ],
+   "quote": "type: LoadBalancer selector: app: ledger-db ports: - port: 5432 targetPort: 5432"
+  },
+  {
+   "id": "k8s-ingress-ledger",
+   "kind": "route",
+   "source_kind": "kubernetes",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "host": "ledger.example.com",
+   "path": "/ledger",
+   "match": "prefix",
+   "target": {
+    "service": "ledger",
+    "port": 8080
+   },
+   "edge_auth": {
+    "kind": "forward-auth",
+    "name": "https://auth.example.com/check",
+    "applies_to": "/ledger"
+   },
+   "evidence": [
+    {
+     "file": "k8s/ledger.yaml",
+     "line": 47
+    },
+    {
+     "file": "k8s/ledger.yaml",
+     "line": 50,
+     "end_line": 59
+    }
+   ],
+   "quote": "- host: ledger.example.com http: paths: - path: /ledger pathType: Prefix backend: service: name: ledger port: number: 8080"
+  }
+ ]
+}

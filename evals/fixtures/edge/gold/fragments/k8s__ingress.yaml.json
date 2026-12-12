@@ -1,0 +1,68 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "k8s/ingress.yaml",
+  "sha256": "de942a41d9fed5aab85a723c4f89d3efafee0dfd10e40367c3fe01739e526a90",
+  "language": "kubernetes",
+  "extractor": "gold (hand-written)",
+  "component": "k8s",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "ing-api",
+      "kind": "route",
+      "source_kind": "kubernetes",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "- path: /api pathType: Prefix backend: service: name: web port: number: 8000",
+      "evidence": [
+        {
+          "file": "k8s/ingress.yaml",
+          "line": 12,
+          "end_line": 18
+        },
+        {
+          "file": "k8s/ingress.yaml",
+          "line": 6
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/api",
+      "match": "prefix",
+      "target": {
+        "service": "web",
+        "port": 8000
+      },
+      "edge_auth": {
+        "kind": "forward-auth",
+        "name": "https://auth.example.com/check",
+        "applies_to": "/api"
+      }
+    },
+    {
+      "id": "ing-reports",
+      "kind": "route",
+      "source_kind": "kubernetes",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "unrendered",
+      "quote": "- path: /reports pathType: Prefix backend: service: name: web port: number: {{ .Values.reportsPort }}",
+      "evidence": [
+        {
+          "file": "k8s/ingress.yaml",
+          "line": 19,
+          "end_line": 25
+        }
+      ],
+      "confidence": "high",
+      "host": "portal.example.com",
+      "path": "/reports",
+      "match": "prefix",
+      "target": {
+        "service": "web",
+        "port": "{{ .Values.reportsPort }}"
+      }
+    }
+  ]
+}

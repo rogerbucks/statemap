@@ -212,7 +212,9 @@ not cover that privilege (none, or only a lower role).
 
 **`unguarded-boundary`** (high when marked crossing; medium when trust zones differ): control
 crosses a trust boundary with no auth on that transition. Not raised for an operator's own
-command line (`cli`) unless the transition is marked as crossing.
+command line (`cli`) unless the transition is marked as crossing. When deployment files were read and every
+public way in to an entry move passes a check at the edge, the message adds a note saying so (the finding
+itself, its severity and its id do not change: the edge check is credited only in the `dx-` findings).
 - Verify: is the check made on an earlier transition, or by infrastructure (mTLS, network
   policy)? If so, reject and name it.
 
@@ -441,6 +443,118 @@ elements are left as the code has them in the overlay: the code wins. A mileston
 elements have all landed is `landed`. The milestone statuses are `ready`, `blocked`,
 `waiting` and `landed`. Snapshots keep each plan's milestone statuses and
 counts, so `statemap diff` shows plan progress from one scan to the next.
+
+## Deployment
+
+Category `deployment`, ids start `dx-`. These read the repo's deployment files (see
+[deploy-guide.md](deploy-guide.md)) and join what they publish to the code. A script derives the scope
+(public, cluster, host-local or unknown) from the raw fields; a model's own claim is kept as
+`scope_claimed` and a disagreement is reported. Severity applies only when the environment is `prod`
+or `unknown` (lower for `unknown`) and the value is `literal` or `resolved`; a `partial` or
+`unrendered` value caps a finding at `uncertain`. A deployment finding is confirmed only when the
+verifier read both sides, the config lines and the code lines: the verdict lists `config` and `code` in
+`sides_read` and its evidence has lines marked each `side`, or `validate` refuses it (a finding with no
+handler of its own, such as a published database, takes as its code side the code that uses the service). Severity
+is a table in `deploy.SEVERITY`, pinned by a test; [deploy-guide.md](deploy-guide.md) lists it. Edge
+auth is credited only inside `dx-` checks; it never raises a move's proven rank, so `auth-bypass-path`
+is untouched. Deployment findings are reported with a suggested change and are never fixed
+automatically: a wrong config edit can take a service down.
+
+**`dx-exposed-privileged-route`** (critical when the handler reaches a stage that needs a privilege,
+else high): a public exposure matches an entry move with no code auth and no edge auth covering it.
+A move needs a privilege when the stage it reaches (without leaving through another entry move) has `requires`
+above `anonymous`; `high` is the case of a move marked `crosses_boundary` that needs no privilege. A check in the
+code counts when it proves at least what is required; a check at the edge counts only on the path its scope shows.
+One finding per handler, however many ways in; it names up to three. A `dev`, `test` or `staging` exposure raises
+nothing, an unlabelled one is a step lower, and a `partial` or `unrendered` value, an `ambiguous` match or a control
+named in `deploy_assume` sets `max_status: uncertain` on the finding, and `statemap verdicts` holds a `confirmed`
+ruling on such a finding at `uncertain`. A way in whose publication the files do not say (`unknown` scope, such as a
+proxy listener nginx alone cannot show published) is raised the same way, capped, never dropped. A listener-wide
+edge check with no stated path scope, and any edge check on an ambiguous match, is not credited.
+- Verify: read the handler, the middleware chain and the proxy rule.
+- False positives: auth in middleware the extractor missed; an IP allowlist that is really private.
+
+**`dx-internal-published`** (high; critical for a datastore image): a component marked internal (a
+database, cache or queue, or a trust zone with no outside callers) has a public scope: a compose port
+published on all interfaces, a LoadBalancer or NodePort, an Ingress rule.
+An internal component is one by what it is: its image is a datastore, cache or queue (by the image's name, never the
+service's name), or every stage of its component is in an `internal`, `private` or `backend` trust zone. A way in
+whose publication the files do not say is raised, capped at `uncertain`. One finding per exposure.
+- Verify: a loopback bind, a dev-only file, a firewall outside the repo (say so).
+- False positives: a port published on purpose for a managed network the repo cannot show.
+
+**`dx-debug-in-prod`** (high; medium when the environment is `unknown`): a debug-on or
+verbose-errors setting in a production file, and the code reads that key (`config_reads` in the code's fragment).
+A setting nothing reads, a dev override and a setting that is off stay quiet. A templated value, or a setting that
+does not say which component it applies to, caps the finding at `uncertain`. One finding per setting and file.
+- Verify: that the file really is the production one, and that the code reads the key.
+- False positives: a setting a later override turns off.
+
+**`dx-ops-endpoint-exposed`** (high for env, config, stack trace or user data; medium for metrics
+labels or topology): a public exposure matches a handler marked `ops_endpoint` whose `data_exposed`
+is not `none`, with no check in the code (`code_rank` 0) and none at the edge on the path. A constant liveness `ok`,
+a route that checks who is asking, and a route reached only on a cluster network stay quiet. The severity is the
+worst of the kinds of data it gives away. One finding per handler.
+- Verify: what the handler really returns.
+- False positives: a metrics route that proxy rules limit to the cluster.
+
+**`dx-edge-auth-bypass`** (critical when the handler needs a privilege, else high): edge auth
+protects a component through one exposure, but another exposure reaches the same handlers with no
+edge auth or through an `except` path, and the handler has no code auth. Covers a second Ingress
+rule, a directly published port, an unprefixed location and path normalisation (`/admin` against
+`/admin/`). A handler the code already checks enough is quiet. For a handler that needs a privilege, the same
+way in is also raised by `dx-exposed-privileged-route` (which asks only whether any check stands in front); the
+bypass finding says so, so the two are read together. Only a way in that is public or unknown counts, never a
+cluster-only port. One finding per handler.
+- Verify: that the second way in is real and reaches the same handler.
+- False positives: a second way in that only the cluster can use.
+
+**`dx-forwarded-identity-spoofable`** (high): a handler trusts a forwarded-identity header
+(`trusts_forwarded_identity`), and its component is reachable by an exposure that does not set or
+strip that header. What a rule sets or strips is its `header_policy`; the file must show it, so a rule that
+sets the header without the file saying so is a false positive, and a forward-auth or oauth check at the edge on
+every such way in caps the finding at `uncertain`. One finding per handler.
+- Limit: the check does not match header names, so any set or strip rule silences it (see deploy-guide.md).
+- Verify: the proxy rule on every way in, and that the header it handles is the identity header.
+- False positives: a header set by a gateway outside the repo (name it in `deploy_assume`).
+
+**`dx-tls-off`** (medium): a public listener serves plain HTTP with no redirect, or the proxy skips
+TLS verification to its upstream. Raised only when the file says the listener serves plain text
+(`listen.tls` false) and does not redirect (`listen.redirect_to_tls`); a file that says nothing about TLS is not
+read as plain HTTP. A `tls-off` setting that is on is the second form.
+- Verify: whether TLS is ended by something in front that the repo does not show.
+- False positives: an edge load balancer that ends TLS.
+
+**`dx-unmatched-exposure`** (info; a coverage note, never a vulnerability): an exposure with no
+handler in the code model, or a handler named by config that does not exist. A missing handler is
+raised, for route exposures only (a port that reaches no code, such as a database, is not a route); a route
+nothing publishes is informational only, listed by `S deploy list`, and not a finding. It is raised in any
+environment.
+- Verify: whether the extractor missed the route, or the config is stale.
+- False positives: a route registered in a way the extractor cannot see.
+
+**`dx-env-divergence`** (info or medium): the same listener, route or setting is more open in the file labelled
+`prod` than in its twin labelled `staging`. Medium when staging has a check at the edge and prod has none; info when the
+derived scope is wider, or a debug, verbose-errors, tls-off, expose-metrics, expose-docs or cors-any setting is on in prod
+and off in staging. Only labelled files are compared (a `dev` or unlabelled file is not a twin), an unknown scope is
+never called more open, and a rule read from a partly known value (a Helm values file) is capped at `uncertain`.
+- Verify: that the two files describe the same service, and whether prod is meant to be more open.
+- False positives: a staging that is meant to be closed; a twin found by path alone that is a different service.
+
+### What a report must never claim
+
+- "Reachable from the internet." The wording is "published by this config on a public-facing
+  mechanism and not blocked by anything in the repo". Cloud firewalls, security groups, NAT and DNS
+  are out of sight.
+- "Not exposed" or "safe" from absence: only "not exposed by the files read". With no deployment
+  files the report says "deployment not assessed", never "no deployment findings".
+- "Production", unless a rule (file name, folder, explicit setting) is shown in the evidence;
+  otherwise "unlabelled environment".
+- A default value as if it were resolved: defaults are shown as defaults.
+- That a proxy rule covers a route, unless the rule's path scope is shown.
+- That a service is internal-only from its name: only from a cluster-internal service type, a missing
+  publish, or a loopback bind.
+- Any secret value.
 
 ## Adding a check
 

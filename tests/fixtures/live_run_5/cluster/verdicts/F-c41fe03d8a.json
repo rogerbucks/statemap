@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-c41fe03d8a",
+ "verdict": "confirmed",
+ "reason": "show_vars returns dict(os.environ) and the serverless route has no authorizer.",
+ "plain": "A page that shows the settings is open to all.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Secrets in the environment could leak.",
+ "evidence": [
+  {
+   "file": "serverless.yml",
+   "line": 6,
+   "end_line": 11,
+   "side": "config"
+  },
+  {
+   "file": "admin/routes.py",
+   "line": 18,
+   "end_line": 20,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

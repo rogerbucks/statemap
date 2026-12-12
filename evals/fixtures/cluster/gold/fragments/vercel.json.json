@@ -1,0 +1,55 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "vercel.json",
+  "sha256": "c814cf6cfb3e4075e843b4cb5c939fb18cf475b37621dc3d74c795b5aef5a888",
+  "language": "vercel",
+  "extractor": "gold (hand-written)",
+  "component": "platform",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "vercel-status",
+      "kind": "route",
+      "source_kind": "platform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "{ \"source\": \"/status\", \"destination\": \"https://ledger.example.com/status\" }",
+      "evidence": [
+        {
+          "file": "vercel.json",
+          "line": 3
+        }
+      ],
+      "confidence": "high",
+      "path": "/status",
+      "match": "exact",
+      "published": true,
+      "target": {
+        "service": "ledger"
+      }
+    },
+    {
+      "id": "vercel-ledger",
+      "kind": "route",
+      "source_kind": "platform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "{ \"source\": \"/ledger/(.*)\", \"destination\": \"https://ledger.example.com/ledger/$1\" }",
+      "evidence": [
+        {
+          "file": "vercel.json",
+          "line": 4
+        }
+      ],
+      "confidence": "high",
+      "path": "/ledger/(.*)",
+      "match": "regex",
+      "published": true,
+      "target": {
+        "service": "ledger"
+      }
+    }
+  ]
+}

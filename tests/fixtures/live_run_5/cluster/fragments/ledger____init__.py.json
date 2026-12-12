@@ -1,0 +1,10 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "ledger/__init__.py",
+ "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+ "language": "python",
+ "extractor": "live reader (in-session model)",
+ "component": "ledger",
+ "machines": [],
+ "skipped": "empty"
+}

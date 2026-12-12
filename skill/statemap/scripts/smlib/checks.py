@@ -11,7 +11,7 @@ import re
 from collections import defaultdict, deque
 from typing import Any, Callable, Iterator
 
-from . import logic
+from . import deploy, logic
 from .model import CROSS_CHANNELS, event_key
 from .util import StatemapError, fingerprint, sev_rank
 
@@ -683,7 +683,8 @@ def _boundary(model):
             if t.get("crosses_boundary") or zones_differ:
                 why = "is marked as crossing a trust boundary" if t.get("crosses_boundary") else f"moves from trust zone `{a['trust']}` to `{b['trust']}`"
                 yield finding("unguarded-boundary", "security", "high" if t.get("crosses_boundary") else "medium",
-                              f"`{t['id']}` in `{m['id']}` {why} with no auth or validation guard.",
+                              f"`{t['id']}` in `{m['id']}` {why} with no auth or validation guard."
+                              + (deploy.edge_cover_note(model, m["id"], t["id"]) if t.get("entry") else ""),
                               machine=m["id"], subject=f"{frm}:{t['id']}", layer=m["layer"], evidence=ev(t),
                               suggestion="Check identity and validate input where the boundary is crossed.")
 
@@ -1265,7 +1266,7 @@ def analyse(model: dict[str, Any], only: set[str] | None = None,
     that depends on a machine in a changed file goes back to candidate too, with `recheck`
     saying why (see delta.neighbour_reasons).
     """
-    from . import delta, mission, opportunities, simplify  # noqa: F401  (they register their checks; they import this module)
+    from . import checks_deploy, delta, mission, opportunities, simplify  # noqa: F401  (they register their checks; they import this module)
     previous = {f["id"]: f for f in model.get("findings", [])}
     fresh = run_checks(model, only)
     changed = delta.changed_files(model, baseline)

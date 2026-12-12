@@ -1,0 +1,279 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "backoffice/routes.py",
+  "sha256": "5d82773698caaa7550454e16feb127ae66d35bb9fefe47cccf8bdb834b643ab2",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "backoffice",
+  "machines": [
+    {
+      "id": "backoffice.routes:admin",
+      "layer": "security",
+      "kind": "other",
+      "long_lived": true,
+      "initial": [
+        "outside"
+      ],
+      "states": [
+        {
+          "id": "outside",
+          "kind": "initial"
+        },
+        {
+          "id": "exporting",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "auditing",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 14
+            }
+          ]
+        },
+        {
+          "id": "reporting",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 19
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "export",
+          "from": "outside",
+          "to": "exporting",
+          "event": "GET /admin/export",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 6,
+              "end_line": 8
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/admin/export"
+          }
+        },
+        {
+          "id": "export_done",
+          "from": "exporting",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 8
+            }
+          ]
+        },
+        {
+          "id": "audit",
+          "from": "outside",
+          "to": "auditing",
+          "event": "GET /admin/audit",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 11,
+              "end_line": 14
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "auth": [
+            "admin"
+          ],
+          "route": {
+            "method": "GET",
+            "path": "/admin/audit"
+          }
+        },
+        {
+          "id": "audit_done",
+          "from": "auditing",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 14
+            }
+          ]
+        },
+        {
+          "id": "report",
+          "from": "outside",
+          "to": "reporting",
+          "event": "GET /staff/reports",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 17,
+              "end_line": 19
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/staff/reports"
+          }
+        },
+        {
+          "id": "report_done",
+          "from": "reporting",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 19
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "backoffice.routes:stats",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 22
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 24
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "stats_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /internal/stats",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 22,
+              "end_line": 24
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/internal/stats"
+          },
+          "ops_endpoint": "metrics",
+          "data_exposed": [
+            "metrics-labels"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "backoffice.routes:staff_me",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 27
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 29
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "staff_me_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /staff/me",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "backoffice/routes.py",
+              "line": 27,
+              "end_line": 29
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/staff/me"
+          },
+          "trusts_forwarded_identity": true
+        }
+      ]
+    }
+  ]
+}

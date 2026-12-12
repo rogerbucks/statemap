@@ -1,0 +1,28 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-cfe37410c6",
+ "verdict": "confirmed",
+ "reason": "billing is not defined by any file read, and neither route file has a /legacy/ handler.",
+ "plain": "The rule points at something that does not exist.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Nothing breaks, but the rule is dead or the review is blind to it.",
+ "evidence": [
+  {
+   "file": "deploy/nginx.prod.conf",
+   "line": 29,
+   "end_line": 31,
+   "side": "config"
+  },
+  {
+   "file": "portal/routes.py",
+   "line": 6,
+   "end_line": 24,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ],
+ "severity": "info"
+}

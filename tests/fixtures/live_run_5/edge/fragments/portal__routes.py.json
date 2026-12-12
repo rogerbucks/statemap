@@ -1,0 +1,246 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "portal/routes.py",
+ "sha256": "03b03c38319bc9c9ae89eeaa25e1e3ab9335041e6f76a5b346cd77c542d1e987",
+ "language": "python",
+ "extractor": "live reader (in-session model)",
+ "component": "portal",
+ "machines": [
+  {
+   "id": "portal.routes:list_orders",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 6
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 9
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "list_orders",
+     "from": "start",
+     "to": "done",
+     "event": "GET /api/orders",
+     "label": "when a signed-in user asks for their orders",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 6,
+       "end_line": 9
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/api/orders"
+     },
+     "auth": [
+      "user"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "portal.routes:healthz",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 12
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 14
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "healthz",
+     "from": "start",
+     "to": "done",
+     "event": "GET /healthz",
+     "label": "when someone asks if it is up",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 12,
+       "end_line": 14
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/healthz"
+     },
+     "ops_endpoint": "health",
+     "data_exposed": [
+      "none"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "portal.routes:metrics",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 17
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 19
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "metrics",
+     "from": "start",
+     "to": "done",
+     "event": "GET /metrics",
+     "label": "when someone asks for the metrics",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 17,
+       "end_line": 19
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/metrics"
+     },
+     "ops_endpoint": "metrics",
+     "data_exposed": [
+      "metrics-labels"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "portal.routes:whoami",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 22
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 24
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "whoami",
+     "from": "start",
+     "to": "done",
+     "event": "GET /api/whoami",
+     "label": "when someone asks who they are",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "portal/routes.py",
+       "line": 22,
+       "end_line": 24
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/api/whoami"
+     },
+     "trusts_forwarded_identity": true
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,34 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "app.yaml",
+  "sha256": "6aeeebc449041bc7fca9a43a9428b378292a9deca6fb5042e463add1f8a4788f",
+  "language": "appengine",
+  "extractor": "gold (hand-written)",
+  "component": "platform",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "gae-status",
+      "kind": "route",
+      "source_kind": "platform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "- url: /status script: auto secure: always",
+      "evidence": [
+        {
+          "file": "app.yaml",
+          "line": 3,
+          "end_line": 5
+        }
+      ],
+      "confidence": "high",
+      "path": "/status",
+      "match": "regex",
+      "published": true,
+      "target": {
+        "service": "ledger"
+      }
+    }
+  ]
+}

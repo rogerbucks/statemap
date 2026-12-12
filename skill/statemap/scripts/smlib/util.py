@@ -42,6 +42,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # How many scan snapshots (history/*.json) to keep for `statemap diff`.
     "history_keep": 20,
     "components": {},
+    # Deployment context (references/deploy-guide.md). auto: read deployment files when the repo has any, and do
+    # nothing at all when it has none; off: never; only: deployment files only.
+    "deploy": "auto",
+    # Deployment service name -> code component, where the file does not say which component a service runs.
+    "deploy_map": {},
+    # The environment given to a deployment fact no rule places (never guessed as prod).
+    "deploy_env_default": "unknown",
+    # Controls outside the repo that the reviewer knows of (a named firewall, a gateway). Config only, never
+    # read from the code under review. A deployment finding that one could change is capped at uncertain.
+    "deploy_assume": [],
     # Which model tier does which job: fast < mid < strong < deepest.
     # references/model-routing.md says why, and maps tiers to vendor models.
     "models": {
@@ -53,6 +63,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "security_critical": "deepest",
         "audit": "strong",
         "verify": "strong",
+        # The second verifier is for critical findings and for high security or deployment findings (shard.needs_second_opinion).
+        # It is one of the four `deepest` jobs; deployment context did not add a fifth.
         "verify_second": "deepest",
         "explain": "strong",
         "fix": "mid",
@@ -63,6 +75,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "review_critical": "deepest",
         "opportunities": "deepest",
         "plan": "strong",
+        # Deployment context: reading a small config file is light work; a big or high-risk one, or a join that
+        # needs judgement about which service runs which code, is not. The join itself is a script.
+        "extract_deploy_light": "fast",
+        "extract_deploy": "mid",
+        "deploy_join": "strong",
     },
     # The experience checks: past this many user steps to a must-have capability is friction.
     "experience": {"max_user_steps": 6},
@@ -245,7 +262,12 @@ _CONFIG_TYPES: dict[str, tuple[type, ...]] = {
     "shard_tokens": (int,), "max_parallel": (int,), "large_file_lines": (int,), "chunk_lines": (int,),
     "documents": (str,), "history_keep": (int,), "ignore": (list,), "components": (dict,), "models": (dict,),
     "test_data": (str,), "verify_min": (str,),
+    "deploy": (str,), "deploy_map": (dict,), "deploy_env_default": (str,), "deploy_assume": (list,),
 }
+
+DEPLOY_MODES = ("off", "auto", "only")
+DEPLOY_ENVS = ("prod", "staging", "dev", "test", "unknown")
+MODEL_TIERS = ("fast", "mid", "strong", "deepest")
 
 
 def config_errors(cfg: dict[str, Any]) -> list[str]:
@@ -264,13 +286,24 @@ def config_errors(cfg: dict[str, Any]) -> list[str]:
         errors.append(f"test_data must be skip or include, not {cfg['test_data']!r}")
     if isinstance(cfg.get("verify_min"), str) and cfg["verify_min"] not in SEVERITY_ORDER:
         errors.append(f"verify_min must be one of {', '.join(SEVERITY_ORDER)}, not {cfg['verify_min']!r}")
-    for key in ("privilege_order", "ignore"):
+    if isinstance(cfg.get("deploy"), str) and cfg["deploy"] not in DEPLOY_MODES:
+        errors.append(f"deploy must be one of {', '.join(DEPLOY_MODES)}, not {cfg['deploy']!r}")
+    if isinstance(cfg.get("deploy_env_default"), str) and cfg["deploy_env_default"] not in DEPLOY_ENVS:
+        errors.append(f"deploy_env_default must be one of {', '.join(DEPLOY_ENVS)}, not {cfg['deploy_env_default']!r}")
+    if isinstance(cfg.get("deploy_map"), dict) and not all(isinstance(k, str) and isinstance(v, str)
+                                                           for k, v in cfg["deploy_map"].items()):
+        errors.append("deploy_map must map strings to strings")
+    for key in ("privilege_order", "ignore", "deploy_assume"):
         if isinstance(cfg.get(key), list) and not all(isinstance(x, str) for x in cfg[key]):
             errors.append(f"{key} must be a list of strings")
     for key in ("components", "models"):
         if isinstance(cfg.get(key), dict) and not all(isinstance(k, str) and isinstance(v, str)
                                                        for k, v in cfg[key].items()):
             errors.append(f"{key} must map strings to strings")
+    if isinstance(cfg.get("models"), dict):
+        for job, tier in cfg["models"].items():
+            if isinstance(tier, str) and tier not in MODEL_TIERS:
+                errors.append(f"models.{job} must be one of {', '.join(MODEL_TIERS)}, not {tier!r}")
     return errors
 
 

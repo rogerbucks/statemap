@@ -1,0 +1,92 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "serverless.yml",
+  "sha256": "e3b26fff321f8aa3b4cd50dc8ef881f99331da4e880d65abfbce157a2a2aac15",
+  "language": "serverless",
+  "extractor": "gold (hand-written)",
+  "component": "functions",
+  "machines": [],
+  "deploy_services": [
+    {
+      "name": "vars",
+      "evidence": [
+        {
+          "file": "serverless.yml",
+          "line": 6,
+          "end_line": 11
+        }
+      ],
+      "component_hint": "admin"
+    },
+    {
+      "name": "entries",
+      "evidence": [
+        {
+          "file": "serverless.yml",
+          "line": 12,
+          "end_line": 19
+        }
+      ],
+      "component_hint": "ledger"
+    }
+  ],
+  "exposures": [
+    {
+      "id": "sls-vars",
+      "kind": "route",
+      "source_kind": "platform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "handler: admin.routes.show_vars events: - httpApi: path: /admin/vars method: get",
+      "evidence": [
+        {
+          "file": "serverless.yml",
+          "line": 7,
+          "end_line": 11
+        }
+      ],
+      "confidence": "high",
+      "path": "/admin/vars",
+      "match": "exact",
+      "methods": [
+        "GET"
+      ],
+      "published": true,
+      "target": {
+        "service": "vars"
+      }
+    },
+    {
+      "id": "sls-entries",
+      "kind": "route",
+      "source_kind": "platform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "handler: ledger.routes.list_entries events: - httpApi: path: /ledger/entries method: get authorizer: name: userJwt",
+      "evidence": [
+        {
+          "file": "serverless.yml",
+          "line": 13,
+          "end_line": 19
+        }
+      ],
+      "confidence": "high",
+      "path": "/ledger/entries",
+      "match": "exact",
+      "methods": [
+        "GET"
+      ],
+      "published": true,
+      "target": {
+        "service": "entries"
+      },
+      "edge_auth": {
+        "kind": "jwt",
+        "name": "userJwt",
+        "applies_to": "/ledger/entries"
+      }
+    }
+  ]
+}

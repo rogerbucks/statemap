@@ -1,0 +1,21 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "portal/server.py",
+  "sha256": "7e403f15dcedb564867e7792bed83c8b57c2035a97bbe6158c52ac8c9e2f7a8f",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "portal",
+  "machines": [],
+  "skipped": "no states of its own",
+  "config_reads": [
+    {
+      "key": "APP_DEBUG",
+      "evidence": [
+        {
+          "file": "portal/server.py",
+          "line": 4
+        }
+      ]
+    }
+  ]
+}

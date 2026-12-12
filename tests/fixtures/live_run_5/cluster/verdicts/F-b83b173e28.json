@@ -1,0 +1,33 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-b83b173e28",
+ "verdict": "confirmed",
+ "reason": "Both overlays publish /ledger for the ledger service; staging has an auth-url check and a private source range, prod has neither.",
+ "plain": "The live copy dropped a lock the trial copy has.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "A page guarded in the trial setup may be open in the live one.",
+ "evidence": [
+  {
+   "file": "charts/ledger/values-prod.yaml",
+   "line": 4,
+   "end_line": 7,
+   "side": "config"
+  },
+  {
+   "file": "charts/ledger/values-staging.yaml",
+   "line": 4,
+   "end_line": 10,
+   "side": "config"
+  },
+  {
+   "file": "ledger/routes.py",
+   "line": 5,
+   "end_line": 8,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

@@ -1,0 +1,9 @@
+# Defaults for the ledger chart. Overlays: values-staging.yaml and values-prod.yaml.
+replicaCount: 1
+service:
+  type: ClusterIP
+  port: 8080
+env:
+  LEDGER_DEBUG: "false"
+ingress:
+  enabled: false
