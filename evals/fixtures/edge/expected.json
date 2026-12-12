@@ -1,0 +1,14 @@
+{
+  "about": "The edge fixture: a six-route web app and the deployment files that publish it. Milestone M1 pins what the inventory makes of each deployment file (deployment_files). The dx- findings (must_find, must_not_find) arrive with the join in M2; until then both lists are empty and `sm eval` has nothing to score. Planted for later: an admin route proxied with no check (/admin/), a datastore published on all interfaces (prod db), debug on in the production file, a metrics route with per-user labels, proxy auth on /api/ while the web port is also published, a handler trusting X-Forwarded-User on that port, and an upstream (billing) that exists nowhere. Negative controls: /staff/ behind proxy auth, the dev override (loopback bind, debug on), the constant /healthz, and the templated /reports port.",
+  "deployment_files": {
+    "docker-compose.prod.yml": {"deploy_kind": "compose", "env": "prod", "env_basis": "file name docker-compose.prod.yml"},
+    "docker-compose.dev.yml": {"deploy_kind": "compose", "env": "dev", "env_basis": "file name docker-compose.dev.yml"},
+    "deploy/nginx.prod.conf": {"deploy_kind": "nginx", "env": "prod", "env_basis": "file name nginx.prod.conf"},
+    "Dockerfile": {"deploy_kind": "dockerfile", "env": "unknown", "env_basis": "none"},
+    "Procfile": {"deploy_kind": "procfile", "env": "unknown", "env_basis": "none"},
+    ".env.example": {"deploy_kind": "env", "env": "unknown", "env_basis": "none"},
+    "k8s/ingress.yaml": {"deploy_kind": "kubernetes", "env": "unknown", "env_basis": "none"}
+  },
+  "must_find": [],
+  "must_not_find": []
+}

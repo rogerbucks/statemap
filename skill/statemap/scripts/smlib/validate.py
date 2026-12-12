@@ -29,7 +29,7 @@ SECRET_PATTERNS = [
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
-    re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@'\"]+:[^/\s@'\"]{3,}@"),
+    re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@'\"]*:[^/\s@'\"]{3,}@"),
     re.compile(r"(?i)\b(?:AccountKey|SharedAccessKey|SharedAccessSignature)=[A-Za-z0-9+/=]{16,}"),
     re.compile(r"(?i)\b\w*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth)\w*"
                r"\s*[:=]\s*['\"][^'\"\s]{8,}['\"]"),
@@ -112,8 +112,11 @@ def _restates(label: str, *names: Any) -> bool:
     return bool(mine) and any(n and _squash(n) == mine for n in names)
 
 
-def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[list[str], list[str]]:
-    """Return (errors, warnings) for one fragment. files maps path -> inventory entry."""
+def check_fragment(frag: Any, files: dict[str, dict] | None = None, repo: Path | None = None) -> tuple[list[str], list[str]]:
+    """Return (errors, warnings) for one fragment. files maps path -> inventory entry.
+
+    REPO, when given, is the reviewed repo's root: a deployment fact is then checked against the file's own text
+    (its quote must be in the cited lines), so a made-up exposure is refused."""
     errors = schema_validate(frag, _schema("fragment"))
     if isinstance(frag, dict) and "exposure_join" in frag:
         # The join is derived by `build`; an extractor that writes one is claiming a result it cannot know.
@@ -214,6 +217,7 @@ def check_fragment(frag: Any, files: dict[str, dict] | None = None) -> tuple[lis
             if not re.match(r"^[A-Za-z0-9_.:/-]+(?:[#@][A-Za-z0-9_.:>*-]+)?$", end):
                 errors.append(f"link end {end!r} must be machine, machine#transition or machine@state")
     errors.extend(deploy_fact_errors(frag, files))
+    errors.extend(deploy_file_errors(frag, files, repo, is_pass, warnings))
     if files is not None:
         for sec in frag.get("secrets_seen", []):
             errors.extend(_evidence_errors(sec["evidence"], files, "secrets_seen"))
@@ -356,6 +360,293 @@ def deploy_fact_errors(frag: dict[str, Any], files: dict[str, dict] | None) -> l
             if (t.get("ops_endpoint") or t.get("data_exposed") or r or t.get("mount") or t.get("trusts_forwarded_identity")) and not t.get("entry"):
                 errors.append(f"machine {m['id']} transition {t.get('id')}: route, mount, ops_endpoint, data_exposed and "
                               "trusts_forwarded_identity belong on an entry transition")
+    return errors
+
+
+# What the inventory calls a deployment file's format, and the `source_kind` words a fact from it may use.
+_SOURCE_KINDS: dict[str, tuple[str, ...]] = {
+    "compose": ("compose",), "kubernetes": ("kubernetes", "helm"), "helm-values": ("helm", "kubernetes"),
+    "nginx": ("nginx",), "caddy": ("caddy",), "traefik": ("traefik",), "terraform": ("terraform",),
+    "tfvars": ("terraform",), "dockerfile": ("dockerfile",), "procfile": ("procfile",), "env": ("env",),
+    "flyio": ("platform",), "vercel": ("platform",), "appengine": ("platform",), "serverless": ("platform",),
+}
+# A `.env` file is read for its keys. These keys hold no secret, so their values stay in the redacted copy.
+ENV_KEEP_KEYS = {"debug", "flask_debug", "django_debug", "app_debug", "node_env", "app_env", "environment",
+                 "flask_env", "rails_env", "log_level", "port"}
+REDACTED = "<redacted>"
+_FACT_ARRAYS = ("exposures", "deploy_services", "deploy_settings")
+
+
+_URL_PATTERN = SECRET_PATTERNS[9]
+MIN_HIDDEN = 2
+# Secret shapes the redacted copy hides on top of SECRET_PATTERNS. Each hides the value only, so the line stays readable.
+_URL_USERINFO = re.compile(r"\b[a-z][a-z0-9+.-]*://([^/\s:@'\"<>]*):([^/\s@'\"<>]+)@")
+_FLAG_WORDS = {"requirepass", "masterauth", "pass", "auth", "apikey", "authkey", "authtoken"}
+_FLAG = re.compile(r"(?<![\w-])--?([A-Za-z][\w-]*)(?:=|[\s,]+[\"']?|[\"'\],\s]+)(\"[^\"]*\"|'[^']*'|[^\s,\"'\]=][^\s,\"'\]]*)")
+_FLAG_USER = re.compile(r"(?<![\w-])(?:-u|--user|--proxy-user|--basic-auth)(?:=|\s+)[\"']?([^\s\"']*:[^\s\"']+)")
+_FLAG_P_ATTACHED = re.compile(r"(?<![\w-])-p(?=[A-Za-z_])([^\s\"',\]]+)")
+_FLAG_P_SPACED = re.compile(r"(?i)\b(?:mysql|mariadb|mysqldump|psql|redis-cli|sshpass|htpasswd)\b[^\n]*?\s-p\s+([^\s\"']+)")
+_AUTH_HEADER = re.compile(r"(?i)\bauthorization\b[\"']?\s*[:=,\s]\s*[\"']?(?:(?:basic|bearer|token|digest)\s+)?([^\s\"';,]+)")
+_BEARER = re.compile(r"(?i)\b(?:bearer|token)\s+([A-Za-z0-9._~+/=-]{6,})")
+_NGINX_HEADER = re.compile(r"""(?i)^\s*(?:proxy_set_header|add_header|fastcgi_param|uwsgi_param)\s+([\w$-]+)\s+("[^"]*"|'[^']*'|[^;\s][^;]*?)\s*;""")
+_NGINX_SET = re.compile(r"""^\s*set\s+\$(\w+)\s+("[^"]*"|'[^']*'|[^;\s][^;]*?)\s*;""")
+_HASH = re.compile(r"(?:[\w.@-]+:)?\${1,2}(?:apr1|2[aby]?|[156])\${1,2}[^\s'\",]+|(?:[\w.@-]+:)?\{(?:SHA|SSHA)\}[A-Za-z0-9+/=]+")
+_BLOCK_START = re.compile(r"^(\s*)(?:-\s+)?([A-Za-z_][\w.-]*)\s*:\s*[|>][+-]?\d?\s*(?:#.*)?$")
+_STRUCTURAL = re.compile(r"[/:$.]|^\d+$|^(?:true|false|on|off|yes|no)$", re.I)
+_HEADER_SECRET_PARTS = {"authorization", "cookie", "auth", "token", "key", "secret", "password", "passwd", "apikey", "credential"}
+
+
+def _flag_is_secret(name: str) -> bool:
+    parts = [p for p in re.split(r"[^a-z0-9]+", name.lower()) if p]
+    if not parts or parts[-1] in _NAME_ENDINGS or "public" in parts:
+        return False
+    return any(p in _SECRET_WORDS or p in _FLAG_WORDS for p in parts)
+
+
+def _redact_line(line: str, kind: str | None) -> tuple[str, list[str]]:
+    """One config line with every secret-looking value replaced by <redacted>, and the values it hid.
+
+    Only the values hidden because they may be secrets come back: a `.env` value hidden just to keep the copy to
+    keys is not a secret, and a quote that happens to contain it (`app`, `0.0.0.0`) is not a leak.
+    """
+    env_file = kind == "env"
+    spans: list[tuple[int, int, bool]] = []
+
+    def hide(a: int, b: int, hard: bool = True) -> None:
+        if b > a:
+            spans.append((a, b, hard))
+
+    for m in _KV.finditer(line):
+        key, value = m.group(1), m.group(2)
+        secret_key = _key_is_secret_named(key)
+        if env_file:
+            keep = not secret_key and (key.lower() in ENV_KEEP_KEYS or _value_is_placeholder(value))
+            keep = keep or (secret_key and _value_is_placeholder(value))
+            if not keep:
+                hide(m.start(2), m.end(2), secret_key)
+        elif secret_key and not _value_is_placeholder(value):
+            hide(m.start(2), m.end(2))
+    em = _ENV_SPACE.match(line)
+    if em and _key_is_secret_named(em.group(1)) and not _value_is_placeholder(em.group(2)):
+        hide(em.start(2), em.end(2))
+    for rx in SECRET_PATTERNS:
+        if rx is _URL_PATTERN:
+            continue  # hidden by the userinfo rule below, which keeps the scheme and host
+        for m in rx.finditer(line):
+            hide(m.start(), m.end())
+    # scheme://user:password@host: hide the credentials, keep the scheme and host.
+    for m in _URL_USERINFO.finditer(line):
+        if not m.group(2).startswith(("$", "{", "<")):
+            hide(m.start(1), m.end(2))
+    for m in _FLAG.finditer(line):
+        if _flag_is_secret(m.group(1)) and not _value_is_placeholder(m.group(2)):
+            hide(m.start(2), m.end(2))
+    for rx in (_FLAG_USER, _FLAG_P_ATTACHED, _FLAG_P_SPACED, _AUTH_HEADER, _BEARER):
+        for m in rx.finditer(line):
+            if not _value_is_placeholder(m.group(1)):
+                hide(m.start(1), m.end(1))
+    for m in _HASH.finditer(line):
+        hide(m.start(), m.end())
+    hm = _NGINX_HEADER.match(line)
+    if hm:
+        parts = {p for p in re.split(r"[^a-z0-9]+", hm.group(1).lower()) if p}
+        if parts & _HEADER_SECRET_PARTS and not _value_is_placeholder(hm.group(2)):
+            hide(hm.start(2), hm.end(2))
+    sm = _NGINX_SET.match(line) if kind in (None, "nginx") else None
+    if sm:
+        v = sm.group(2).strip("\"'")
+        if not _value_is_placeholder(sm.group(2)) and (_key_is_secret_named(sm.group(1)) or not _STRUCTURAL.search(v)):
+            hide(sm.start(2), sm.end(2))
+    tok = high_entropy(line)
+    if tok:
+        i = line.find(tok)
+        hide(i, i + len(tok))
+    if not spans:
+        return line, []
+    spans.sort()
+    merged: list[list[Any]] = []
+    for a, b, hard in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+            merged[-1][2] = merged[-1][2] or hard
+        else:
+            merged.append([a, b, hard])
+    out, pos, hidden = [], 0, []
+    for a, b, hard in merged:
+        out.append(line[pos:a])
+        piece = line[a:b]
+        out.append(REDACTED)
+        pos = b
+        value = piece.strip("\"'")
+        if hard and len(value) >= MIN_HIDDEN and value != REDACTED:
+            hidden.append(value)
+            # a credential pair (`user:password`) is also a leak when only its password is copied
+            if ":" in value and len(value.split(":", 1)[1]) >= MIN_HIDDEN:
+                hidden.append(value.split(":", 1)[1])
+    out.append(line[pos:])
+    return "".join(out), hidden
+
+
+def redact_text(text: str, kind: str | None = None) -> tuple[str, list[int], set[str]]:
+    """A deployment file with its secret values hidden, line for line.
+
+    Returns (redacted text, the line numbers that hid something, the hidden values). The line count never
+    changes, so a fact cited against the copy cites the same lines in the file. A `.env` file keeps only the
+    values of keys that hold no secret (ENV_KEEP_KEYS), and of references to other variables. A block scalar
+    (`|` or `>`) under a secret-named key is hidden through the end of its indented block. The values come
+    back only so `validate` can refuse a quote that copies one; they are never written anywhere.
+    """
+    out, changed, hidden = [], [], set()
+    block_indent: int | None = None
+    for i, line in enumerate(text.split("\n"), start=1):
+        if block_indent is not None:
+            indent = len(line) - len(line.lstrip())
+            if not line.strip():
+                out.append(line)
+                continue
+            if indent > block_indent:
+                value = line.strip()
+                out.append(line[:indent] + REDACTED)
+                changed.append(i)
+                if len(value) >= MIN_HIDDEN:
+                    hidden.add(value)
+                    hidden.update(w for w in re.findall(r"[^\s\"',]+", value) if len(w) >= MIN_HIDDEN)
+                continue
+            block_indent = None
+        bm = _BLOCK_START.match(line) if kind != "env" else None
+        if bm and _key_is_secret_named(bm.group(2)):
+            block_indent = len(bm.group(1)) + (2 if line.lstrip().startswith("- ") else 0)
+            out.append(line)
+            continue
+        new, gone = _redact_line(line, kind)
+        if new != line:
+            changed.append(i)
+        hidden.update(gone)
+        out.append(new)
+    return "\n".join(out), changed, hidden
+
+
+def _norm(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def _cited(lines: list[str], evs: list[dict]) -> str:
+    parts = []
+    for ev in evs:
+        a, b = ev["line"], ev.get("end_line") or ev["line"]
+        parts.append(" ".join(lines[a - 1:b]))
+    return _norm(" ".join(parts))
+
+
+def _number_in(quote: str, n: int) -> bool:
+    """The number stands alone in the quote: not part of a longer number, a name, an address or a version (10.0.80.5)."""
+    return re.search(rf"(?<![\w.]){n}(?![\w]|\.\d)", quote) is not None
+
+
+def _word_in(quote: str, word: str) -> bool:
+    return re.search(rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])", quote) is not None
+
+
+MIN_QUOTE = 4
+
+
+def _service_errors(s: dict[str, Any], cited: tuple[str, str]) -> list[str]:
+    """A deployment service against the lines it cites: its name, image, ports, networks and variable names are there."""
+    where, errors = f"deploy service {s['name']}", []
+    text = " ".join(cited)
+
+    def absent(what: str, value: str) -> None:
+        errors.append(f"{where}: {what} {value!r} is not in the cited lines; cite the lines that show it "
+                      "(a service, image, port or network made up or taken from another place is refused)")
+
+    if not _word_in(text, s["name"]):
+        absent("name", s["name"])
+    if s.get("image") and _norm(s["image"]) not in text:
+        absent("image", s["image"])
+    for p in s.get("ports") or []:
+        if not (_number_in(text, p) if isinstance(p, int) else _norm(p) in text):
+            absent("port", str(p))
+    for n in s.get("networks") or []:
+        if not _word_in(text, n):
+            absent("network", n)
+    for r in s.get("env_refs") or []:
+        if not _word_in(text, r):
+            absent("env_ref", r)
+    return errors
+
+
+def echo_errors(frag: dict[str, Any], text: str, kind: str | None = None) -> list[str]:
+    """A deployment fact against the file it cites: its quote is in the cited lines, a literal port or path is in
+    the quote, and the quote copies no value the redacted copy hides. A service is held to its cited lines.
+
+    The quote may be written from the file or from its redacted copy. Ports and paths are held to the quote only
+    for a `literal` fact: a `resolved` one followed a variable to a value that is not on the cited line (a
+    recorded deviation, see the plan). A hidden value is refused only as a whole word, and only when it was
+    hidden as a secret, so `app` in `app:8000` is not a leak because a `.env` file also says `APP_NAME=app`.
+    """
+    errors: list[str] = []
+    redacted, _, hidden = redact_text(text, kind)
+    raw_lines, red_lines = text.split("\n"), redacted.split("\n")
+    items = [("exposure " + e["id"], e) for e in frag.get("exposures") or []]
+    items += [("deploy setting " + s["key"], s) for s in frag.get("deploy_settings") or []]
+    for where, item in items:
+        quote = _norm(item["quote"])
+        evs = item.get("evidence") or []
+        cited = (_cited(raw_lines, evs), _cited(red_lines, evs))
+        if len(quote) < MIN_QUOTE or not any(quote in c for c in cited):
+            errors.append(f"{where}: quote is not in the cited lines of {frag['file']}, or is shorter than {MIN_QUOTE} characters; "
+                          "copy the config text from the lines you cite (a quote made up or taken from another place is refused)")
+            continue
+        for v in sorted(hidden):
+            if _word_in(item["quote"], v):
+                errors.append(f"{where}: quote copies a value the redacted copy hides; quote the line with the value left out")
+                break
+        if where.startswith("exposure ") and item.get("resolution") == "literal":
+            for label, n in (("listen.port", (item.get("listen") or {}).get("port")), ("target.port", (item.get("target") or {}).get("port"))):
+                if isinstance(n, int) and not _number_in(item["quote"], n):
+                    errors.append(f"{where}: {label} {n} is not in the quote; a literal port must be written in the config text quoted "
+                                  "(mark it `resolved` when it came from a variable or a default)")
+            path = (item.get("path") or "").strip()
+            if path and path not in item["quote"]:
+                errors.append(f"{where}: path {path!r} is not in the quote; a literal path must be written in the config text quoted")
+    for s in frag.get("deploy_services") or []:
+        cited = (_cited(raw_lines, s.get("evidence") or []), _cited(red_lines, s.get("evidence") or []))
+        # a fact that cites lines outside the file is refused by the evidence check; here it has nothing to be held to
+        errors.extend(_service_errors(s, (cited[0], cited[1]))[:])
+    return errors
+
+
+def deploy_file_errors(frag: dict[str, Any], files: dict[str, dict] | None, repo: Path | None, is_pass: bool,
+                       warnings: list[str]) -> list[str]:
+    """Deployment facts belong to a deployment file, in the format the file is, and are checked against its text."""
+    has = [k for k in _FACT_ARRAYS if frag.get(k)]
+    if not has:
+        return []
+    if is_pass:
+        return [f"{', '.join(has)} belong to a deployment file's fragment, not a pass fragment"]
+    if files is None:
+        return []
+    info = files.get(frag["file"])
+    if info is None:
+        return []  # reported as not in the inventory already
+    kind = info.get("deploy_kind")
+    if not kind:
+        return [f"{', '.join(has)} are for deployment files, and {frag['file']} is not one the inventory classed "
+                "(compose, Kubernetes, nginx, Dockerfile, Procfile and so on); put them in a fragment of a deployment file"]
+    errors = []
+    allowed = _SOURCE_KINDS.get(kind, ())
+    for e in frag.get("exposures") or []:
+        if e["source_kind"] != "other" and allowed and e["source_kind"] not in allowed:
+            errors.append(f"exposure {e['id']}: source_kind {e['source_kind']!r} does not match the file, which the inventory classed as {kind}")
+    if repo is not None and frag.get("sha256") == info.get("sha256"):
+        path = Path(repo) / frag["file"]
+        try:
+            if path.is_symlink() or not path.is_file():
+                return errors
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return errors
+        errors.extend(echo_errors(frag, text, kind))
     return errors
 
 
@@ -609,9 +900,22 @@ def inventory_files(out: Path) -> dict[str, dict] | None:
     return {f["path"]: f for f in read_json_checked(path, "re-run `statemap inventory`", ("files",))["files"]}
 
 
+def inventory_repo(out: Path) -> Path | None:
+    """The repo root the inventory was taken from, for the checks that read a file's own text."""
+    path = out / "inventory.json"
+    if not path.exists():
+        return None
+    try:
+        repo = read_json(path).get("repo")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return Path(repo) if isinstance(repo, str) and repo else None
+
+
 def validate_paths(out: Path, paths: list[Path]) -> tuple[int, list[str]]:
     """Validate fragment files; returns (error count, report lines)."""
     files = inventory_files(out)
+    repo = inventory_repo(out)
     report: list[str] = []
     total = 0
     for path in paths:
@@ -621,7 +925,7 @@ def validate_paths(out: Path, paths: list[Path]) -> tuple[int, list[str]]:
             report.append(f"FAIL {path}: cannot read JSON: {exc}")
             total += 1
             continue
-        errors, warnings = check_fragment(frag, files)
+        errors, warnings = check_fragment(frag, files, repo)
         total += len(errors)
         status = "FAIL" if errors else ("WARN" if warnings else "ok")
         report.append(f"{status} {path}")

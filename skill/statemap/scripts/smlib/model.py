@@ -14,7 +14,7 @@ from typing import Any
 
 from .inventory import component_of
 from .util import bundle_paths, now_iso, read_json, read_json_checked, warn
-from .validate import PASS_PREFIXES, annotation_errors, check_fragment, inventory_files
+from .validate import PASS_PREFIXES, annotation_errors, check_fragment, inventory_files, inventory_repo
 
 KIND_STRENGTH = ["normal", "wait", "initial", "error", "terminal"]
 CROSS_CHANNELS = {"call", "http", "queue", "signal", "db", "handoff"}
@@ -46,6 +46,7 @@ def _merge_evidence(a: list[dict], b: list[dict]) -> list[dict]:
 
 def load_fragments(out: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     files = inventory_files(out)
+    repo = inventory_repo(out)
     frags: list[dict[str, Any]] = []
     problems: list[dict[str, Any]] = []
     frag_dir = out / "fragments"
@@ -59,7 +60,7 @@ def load_fragments(out: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]
         info = (files or {}).get(frag.get("file", "")) if isinstance(frag, dict) else None
         if info and info.get("status") in ("ignored", "generated") and not str(frag["file"]).startswith(PASS_PREFIXES):
             continue  # no longer extractable (for example test data after an upgrade): not modelled, not stale
-        errors, warnings = check_fragment(frag, files)
+        errors, warnings = check_fragment(frag, files, repo)
         if errors:
             problems.append({"type": "fragment-invalid", "file": path.name, "detail": errors[:5]})
             warn(f"skipping invalid fragment {path.name}: {errors[0]}")

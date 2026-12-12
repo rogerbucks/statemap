@@ -110,6 +110,10 @@ def cmd_inventory(args, out: Path) -> int:
     langs = Counter(f["language"] for f in extractable(inv))
     print(f"{len(inv['files'])} files: " + ", ".join(f"{v} {k}" for k, v in sorted(status.items())))
     print("languages: " + ", ".join(f"{k} {v}" for k, v in langs.most_common()))
+    deploy = Counter(f["deploy_kind"] for f in extractable(inv) if f.get("deploy_kind"))
+    if deploy:
+        print("deployment files: " + ", ".join(f"{k} {v}" for k, v in sorted(deploy.items()))
+              + " (read by their own brief; values of secrets are hidden from it)")
     if inv["deleted"]:
         print(f"{len(inv['deleted'])} files deleted since last run; their fragments were removed")
     gen = [f["path"] for f in inv["files"] if f["status"] == "generated"]

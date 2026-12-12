@@ -1,0 +1,34 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "Procfile",
+  "sha256": "623155f97610d7dc44ce89aefdb052dcc131471067f867c8af32530877774550",
+  "language": "procfile",
+  "extractor": "gold (hand-written)",
+  "component": "root",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "procfile-web",
+      "kind": "listener",
+      "source_kind": "procfile",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "partial",
+      "quote": "web: gunicorn -b 0.0.0.0:$PORT portal.server:app",
+      "evidence": [
+        {
+          "file": "Procfile",
+          "line": 1
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "listen": {
+        "bind": "0.0.0.0"
+      },
+      "target": {
+        "service": "web"
+      }
+    }
+  ]
+}

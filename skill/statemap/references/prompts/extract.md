@@ -59,6 +59,9 @@ each):
 - a lifecycle described in a doc or table is bound to the code that makes its moves (every
   allowed move recorded as observed when the target status is a variable; `"source": "both"`
   when one file declares and makes a move)
+- every `http` entry move has `route` (method and the full path, router prefix included) and `mount` when the
+  prefix comes from a mount you can see; see "Events and channels" in the guide. Deployment files are read by
+  their own brief, so leave them out of these fragments
 - a function registered through a decorator or table (`@check`) has `"registered": true`
 - a try body and its except handler have exclusive guards, and a doc that describes a file is
   not recorded as a second reader of it

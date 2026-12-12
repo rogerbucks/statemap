@@ -58,14 +58,58 @@ the name of another variable. This is a name-based check, so a secret held under
 is not caught; do not copy values at all.
 
 Every fact cites its own file, or a file listed in the fragment's `covers` so that a change to it marks the
-fragment stale. Until M1 the inventory does not say which files are deployment files, so `validate` cannot
-yet refuse these arrays on an ordinary code file, and `quote` stays unverified free text until the M1 check
-that it appears in the cited lines.
+fragment stale.
 
-## What this guide leaves for later
+## How a fact is checked against the file
 
-Per-format cheat sheets (compose, nginx, Dockerfile, Procfile, Kubernetes Ingress first; the rest
-later), the extraction brief and the join rules arrive with the milestones that build them.
+The inventory classes a deployment file (`deploy_kind`: `compose`, `kubernetes`, `helm-values`, `nginx`, `caddy`,
+`traefik`, `terraform`, `tfvars`, `dockerfile`, `procfile`, `flyio`, `vercel`, `appengine`, `serverless`, `env`)
+and gives it an environment only when a rule in its name or folder says so. Then `validate` refuses:
+
+- **Facts on a file that is not a deployment file**, or a `source_kind` that does not match the file's format.
+- **A quote that is not in the cited lines** (whitespace does not matter). This is what stops a made-up exposure.
+- **A literal port or path that is not written in the quote.** `listen.port`, `target.port` and `path` are held to
+  the quote when the fact is `literal`. A `resolved` fact followed a variable or default, so its value need not be
+  on the cited line; mark a fact `resolved` only when that is true.
+- **A quote that copies a value the redacted copy hides.**
+
+The model is handed a **redacted copy** of each file, in `<out>/deploy/`, with the same line numbers. Secret
+values, and every value in a `.env` file except a few that hold no secret (`DEBUG`, `NODE_ENV`, `PORT` and
+similar), read `<redacted>`. The model never reads the original. The inventory notes only the line numbers where
+something was hidden (`secret_lines`), never the values.
+
+Deployment files under a folder such as `deploy`, `infra`, `k8s` or `charts` are kept even when a build-like
+folder sits below it (`deploy/build/`, `infra/env/`); the folders of other people's code (`node_modules`,
+`vendor`, `.terraform`) are never read. With `deploy` set to `off` no file is classed and the review is exactly
+what it was before deployment context; `only` reads deployment files and nothing else.
+
+## One worked example per format
+
+Each is the fragment's `exposures` entry for the line shown, with `env` and `env_basis` as the inventory gave
+them. Fields not shown (`id`, `source_kind`, `resolution`, `confidence`, `evidence`) are always present. Cite the
+file's own lines; the quote is the line, with a secret's value left out.
+
+- **Compose (`docker-compose*.yml`).** `ports: - "8080:80"` is a `port` exposure: `published: true`,
+  `listen {port: 8080, bind: ""}` (empty when no address is written), `target {service: web, port: 80}`. The same
+  line as `"127.0.0.1:5432:5432"` has `bind: 127.0.0.1`. A bare `"5432"` publishes nothing at a known port: leave
+  `listen.port` out. `expose:` is not a publish. `environment:` entries give `env_refs` names and, for a debug
+  switch, a `deploy_settings` entry (`kind: debug`, `value_class: on`).
+- **nginx (`nginx*.conf`).** A `location /admin/ { proxy_pass http://web:8000; }` is a `route` exposure:
+  `path: /admin/`, `match: prefix` (`exact` for `=`, `regex` for `~`), `target {service: web, port: 8000}`. Quote
+  both lines. A `listen 443 ssl;` is a `listener` with `listen {port: 443, tls: true}`. `auth_basic "x";` inside
+  the block is `edge_auth {kind: basic, applies_to: /admin/}`; an `auth_basic off;` below it is an `except`.
+- **Dockerfile.** `EXPOSE 8000` is a `port` exposure with `published: false` (it documents, it does not publish)
+  and `listen.port: 8000`. An `ENV DEBUG=1` is a `deploy_settings` entry. A `USER` or a `CMD` is not a fact here.
+- **Procfile.** `web: gunicorn -b 0.0.0.0:$PORT app:app` is a `listener` with `listen.bind: 0.0.0.0` and
+  `resolution: partial` (the port is a variable). Only the `web` process type is published.
+- **Kubernetes Ingress.** One `route` exposure per `path` in each rule: `host`, `path`, `match` from `pathType`
+  (`Exact`, `Prefix`; `ImplementationSpecific` is `prefix` and `partial`), `target {service, port}` from the
+  backend, and `edge_auth` from an auth annotation (`nginx.ingress.kubernetes.io/auth-url` is `forward-auth`).
+  A `Service` of type `LoadBalancer` or `NodePort` is a `port` exposure with `service_type` set.
+
+The rest of the formats (Helm values and overlays, Terraform gateways, `serverless.yml`, `fly.toml`,
+`vercel.json`, Caddy, Traefik, `app.yaml`) are classed and read today but get their worked examples with
+the wider fixture.
 
 ## The checks
 

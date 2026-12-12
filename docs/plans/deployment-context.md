@@ -71,6 +71,7 @@ Estimates are estimates. One session is about 3 to 4 hours.
   - `shard.py`: deployment files in their own shards, grouped by folder; tier by signals (auth blocks, `0.0.0.0`, ingress go higher); new `brief_extract` branch for deployment shards; a line-preserving redacted copy under the run folder that the brief points at; `dispatch_plan` lists them.
   - New `references/prompts/extract-deploy.md`, and the per-format cheat sheet in `references/deploy-guide.md` (formats in the fixture first).
   - `validate.py` evidence-echo check: the `quote` must appear, whitespace-normalised, in the cited lines, and any port or path field must appear in the quote, so a hallucinated exposure is refused. Secret scan on config values.
+  - **Recorded deviations (M1 review):** a `resolved` exposure is not held to its ports and paths, because it followed a variable to a value that is not on the cited line; the join (M2) must treat a resolved port as lower confidence. Redaction is by shape (URL credentials, secret-named keys, flags, auth headers, nginx `set`, basic-auth hashes, block scalars), so a secret in a shape not listed can still reach the copy; the hidden-value check refuses only values hidden as secrets, as whole words.
 - **Done-test:**
   - Inventory on the `edge` fixture lists every deployment file with the right `deploy_kind` and environment, and the four existing fixtures give identical inventories and shard counts.
   - A gold fragment with a wrong port or a fabricated quote is refused.

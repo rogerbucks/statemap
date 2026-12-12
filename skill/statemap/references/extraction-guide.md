@@ -182,6 +182,16 @@ Every transition has an `event` (what triggers it) and a `channel`:
 
 - A transition triggered from outside the system (a route, a CLI command, a cron job, a
   UI event, a consumer of a queue fed by another system) gets `entry: true`.
+- **A route entry also says where it is mounted** (deployment context). Every `http` entry transition gets
+  `route: {"method": "POST", "path": "/api/v1/orders"}`: the full path the handler answers, written as the code
+  writes it (`{id}`, `:id` and `<int:id>` are all fine), with the router prefix put in front, and `*` for a handler
+  that answers any method. When the prefix is set in another place (`app.include_router(r, prefix="/api")`,
+  `app.use("/api", router)`, a `Blueprint` url_prefix), put it in `mount` too and say so in the transition's
+  `notes`; if the mount is not in the files you were given, write the path you can see and leave `mount` out
+  rather than guess. The event name stays `METHOD /path` as written. `route` is the key a script uses to match
+  the handler to what a deployment file publishes; without it the match is fuzzy and is marked so.
+  A health, metrics, docs or debug handler also gets `ops_endpoint`, and `data_exposed` for what its answer gives
+  away (`none` when it returns a constant `ok`).
 - When a transition publishes, enqueues, dispatches or calls across a boundary, list it in
   `emits: [{"event": "...", "channel": "..."}]`, using exactly the name the consumer will
   use. Event names are how the machines in different files are joined up; get them right.

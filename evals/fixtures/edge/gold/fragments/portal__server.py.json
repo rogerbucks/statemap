@@ -1,0 +1,9 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "portal/server.py",
+  "sha256": "6dfa4dc97236178acde32904bfe6f61b7687f404c192ac06bcb4c36406be6faf",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "machines": [],
+  "skipped": "no states of its own"
+}

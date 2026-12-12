@@ -24,6 +24,7 @@ gold:
 	$(PY) evals/fixtures/expenses/make_gold.py
 	$(PY) evals/fixtures/notes/make_gold.py
 	$(PY) evals/fixtures/tasks/make_gold.py
+	$(PY) evals/fixtures/edge/make_gold.py
 
 hooks:
 	git config core.hooksPath .githooks

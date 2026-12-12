@@ -1,0 +1,150 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "docker-compose.prod.yml",
+  "sha256": "91d4344bbcab8652d7ac0c2b005893777eb99269c10c980c8e31946e152ed145",
+  "language": "compose",
+  "extractor": "gold (hand-written)",
+  "component": "root",
+  "machines": [],
+  "deploy_services": [
+    {
+      "name": "web",
+      "ports": [
+        8000
+      ],
+      "env_refs": [
+        "APP_DEBUG",
+        "DB_PASSWORD"
+      ],
+      "component_hint": "portal",
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 2,
+          "end_line": 8
+        }
+      ]
+    },
+    {
+      "name": "proxy",
+      "image": "nginx:1.27",
+      "ports": [
+        80
+      ],
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 9,
+          "end_line": 14
+        }
+      ]
+    },
+    {
+      "name": "db",
+      "image": "postgres:16",
+      "ports": [
+        5432
+      ],
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 15,
+          "end_line": 18
+        }
+      ]
+    }
+  ],
+  "deploy_settings": [
+    {
+      "key": "APP_DEBUG",
+      "kind": "debug",
+      "value_class": "on",
+      "env": "prod",
+      "applies_to": "web",
+      "quote": "APP_DEBUG: \"1\"",
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 5
+        }
+      ]
+    }
+  ],
+  "exposures": [
+    {
+      "id": "prod-web-8000",
+      "kind": "port",
+      "source_kind": "compose",
+      "env": "prod",
+      "env_basis": "file name docker-compose.prod.yml",
+      "resolution": "literal",
+      "quote": "- \"8000:8000\"",
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 8
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "listen": {
+        "port": 8000,
+        "bind": ""
+      },
+      "target": {
+        "service": "web",
+        "port": 8000
+      }
+    },
+    {
+      "id": "prod-proxy-80",
+      "kind": "port",
+      "source_kind": "compose",
+      "env": "prod",
+      "env_basis": "file name docker-compose.prod.yml",
+      "resolution": "literal",
+      "quote": "- \"80:80\"",
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 12
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "listen": {
+        "port": 80,
+        "bind": ""
+      },
+      "target": {
+        "service": "proxy",
+        "port": 80
+      }
+    },
+    {
+      "id": "prod-db-5432",
+      "kind": "port",
+      "source_kind": "compose",
+      "env": "prod",
+      "env_basis": "file name docker-compose.prod.yml",
+      "resolution": "literal",
+      "quote": "- \"5432:5432\"",
+      "evidence": [
+        {
+          "file": "docker-compose.prod.yml",
+          "line": 18
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "listen": {
+        "port": 5432,
+        "bind": ""
+      },
+      "target": {
+        "service": "db",
+        "port": 5432
+      }
+    }
+  ]
+}

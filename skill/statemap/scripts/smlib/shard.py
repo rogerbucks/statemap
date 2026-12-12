@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -29,6 +30,7 @@ from .util import (
     write_json,
     write_text,
 )
+from .validate import redact_text
 
 SCRIPT = Path(__file__).resolve().parents[1] / "statemap.py"
 RISK_ORDER = ["light", "standard", "critical"]
@@ -56,10 +58,13 @@ def run_shard(out: Path, cfg: dict[str, Any], redo_all: bool = False) -> dict[st
             and (in_scope is None or f["path"] in in_scope)]
     # Group by risk tier, so each shard goes to the model its files need. Within a tier,
     # files stay in component order so a shard mostly covers one component.
-    # Documents and code never share a shard: each has its own extraction brief.
-    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    # Documents, deployment files and code never share a shard: each has its own extraction brief.
+    # Deployment files are also grouped by folder, so a shard reads one place's deployment files together.
+    groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for f in todo:
-        groups.setdefault((f.get("risk", "standard"), "document" if f.get("document") else "code"), []).append(f)
+        kind = "document" if f.get("document") else "deploy" if f.get("deploy_kind") else "code"
+        folder = os.path.dirname(f["path"]) if kind == "deploy" else ""
+        groups.setdefault((f.get("risk", "standard"), kind, folder), []).append(f)
     models = cfg["models"]
     comp_risk: dict[str, str] = {}
     for f in extractable(inv):
@@ -76,21 +81,24 @@ def run_shard(out: Path, cfg: dict[str, Any], redo_all: bool = False) -> dict[st
             "component": ", ".join(sorted({f["component"] for f in files})),
             "tier": tier,
             "kind": kind,
-            "model": models[f"extract_{tier}"],
+            # A small, low-risk deployment file is light work; every other one gets the deployment tier.
+            "model": (models.get("extract_deploy_light" if tier == "light" else "extract_deploy", models[f"extract_{tier}"])
+                      if kind == "deploy" else models[f"extract_{tier}"]),
             "tokens": sum(f["tokens"] for f in files),
             "files": [
-                {k: f[k] for k in ("path", "language", "lines", "tokens", "sha256", "chunks", "risk", "component", "document")
+                {k: f[k] for k in ("path", "language", "lines", "tokens", "sha256", "chunks", "risk", "component", "document",
+                                   "deploy_kind", "env", "env_basis")
                  if k in f}
                 for f in files
             ],
         })
 
     # Critical shards first: they are the most valuable and the slowest.
-    for tier, kind in sorted(groups, key=lambda g: (-RISK_ORDER.index(g[0]), g[1])):
+    for tier, kind, folder in sorted(groups, key=lambda g: (-RISK_ORDER.index(g[0]), g[1], g[2])):
         current: list[dict[str, Any]] = []
         used = 0
         budget_here = budget // 2 if tier == "critical" else budget
-        for f in sorted(groups[(tier, kind)], key=lambda x: (x["component"], x["path"])):
+        for f in sorted(groups[(tier, kind, folder)], key=lambda x: (x["component"], x["path"])):
             if current and used + f["tokens"] > budget_here:
                 close(tier, kind, current)
                 current, used = [], 0
@@ -294,6 +302,8 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
             ranges = ", ".join(f"{a}-{b}" for a, b in f["chunks"])
             line += f"\n  Large file: read it in these line ranges, one at a time: {ranges}"
         file_lines.append(line)
+    if shard.get("kind") == "deploy":
+        return _brief_extract_deploy(out, cfg, shard, comps)
     doc = shard.get("kind") == "document"
     text = _fill(_template("extract-doc" if doc else "extract"), {
         "SHARD": shard_id,
@@ -311,6 +321,62 @@ def brief_extract(out: Path, cfg: dict[str, Any], shard_id: str) -> Path:
             _q(out / "fragments" / fragment_name(f["path"])) for f in shard["files"]),
     })
     return _write_brief(out, f"extract-{shard_id}.md", text)
+
+
+def redacted_copy_path(out: Path, rel: str) -> Path:
+    """Where a deployment file's redacted copy is written: one text file per source file, same line numbers."""
+    return out / "deploy" / (fragment_name(rel)[:-len(".json")] + ".txt")
+
+
+def write_redacted_copy(out: Path, repo: Path, entry: dict[str, Any]) -> Path:
+    """Write the line-for-line copy of a deployment file with its secret values hidden, and return its path.
+
+    A model reads this copy, never the file, so a value in a config cannot reach a brief or a fragment. Refused when
+    the file is not a plain file inside the repo, or has changed since the inventory (the lines would not line up).
+    """
+    rel = entry["path"]
+    src = (repo / rel)
+    try:
+        inside = src.resolve().is_relative_to(repo.resolve())
+        plain = src.is_file() and not src.is_symlink()
+        raw = src.read_bytes() if inside and plain else None
+    except OSError:
+        raw = None
+    if raw is None:
+        raise StatemapError(f"{safe_path(rel)} is not a plain file inside the repo any more: re-run `statemap inventory`")
+    if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+        raise StatemapError(f"{safe_path(rel)} changed since the inventory: re-run `statemap inventory` and `statemap shard`")
+    redacted, _, _ = redact_text(raw.decode("utf-8", errors="replace"), entry.get("deploy_kind"))
+    target = redacted_copy_path(out, rel)
+    write_text(target, redacted)
+    return target
+
+
+def _brief_extract_deploy(out: Path, cfg: dict[str, Any], shard: dict[str, Any], comps: set[str]) -> Path:
+    repo = Path(cfg["repo"])
+    file_lines = []
+    for f in shard["files"]:
+        copy = write_redacted_copy(out, repo, f)
+        target = out / "fragments" / fragment_name(f["path"])
+        file_lines.append(
+            f"- `{safe_path(f['path'])}` ({f.get('deploy_kind', '?')}, {f['lines']} lines, component `{f.get('component', 'root')}`, "
+            f"environment `{f.get('env', 'unknown')}` by rule `{safe_path(str(f.get('env_basis', 'none')))}`, "
+            f"sha256 `{f['sha256']}`)\n  read the copy `{copy}` (same line numbers, secret values hidden) -> write `{target}`")
+    inv_components = sorted({c.get("component", "") for c in _read_inventory(out)["files"] if c.get("component")
+                             and SAFE_WORD.fullmatch(c["component"]) and not c.get("deploy_kind")})
+    text = _fill(_template("extract-deploy"), {
+        "SHARD": shard["id"],
+        "COMPONENT": ", ".join(sorted(comps)),
+        "REPO": str(repo),
+        "OUT": str(out),
+        "FILES": "\n".join(file_lines),
+        "COMPONENTS": ", ".join(f"`{c}`" for c in inv_components) or "(none)",
+        "SCHEMA": str(SCHEMA_DIR / "fragment.schema.json"),
+        "GUIDE": str(REFERENCES_DIR / "deploy-guide.md"),
+        "VALIDATE": _cmd(out) + " validate " + " ".join(
+            _q(out / "fragments" / fragment_name(f["path"])) for f in shard["files"]),
+    })
+    return _write_brief(out, f"extract-{shard['id']}.md", text)
 
 
 def _load_model(out: Path, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -903,7 +969,8 @@ def dispatch_plan(out: Path, cfg: dict[str, Any]) -> list[str]:
         for n, wave in enumerate(data["waves"], start=1):
             todo = [pending[i] for i in wave if i in pending]
             if todo:
-                lines.append(f"extract wave {n}: " + ", ".join(f"{s['id']}={s['model']}" for s in todo)
+                lines.append(f"extract wave {n}: " + ", ".join(
+                    f"{s['id']}={s['model']}" + (" (deployment)" if s.get("kind") == "deploy" else "") for s in todo)
                              + f"  ({S} brief extract W{n}, or one shard: {S} brief extract <id>)")
     src = bundle_paths(out, cfg["name"])["source"]
     if (out / "inventory.json").exists() and (out / "fragments").exists():

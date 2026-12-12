@@ -1,0 +1,77 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "docker-compose.dev.yml",
+  "sha256": "1989d9bfb25cd75f9446ba879a01dd7430f517f90f7724b412934594a4178e77",
+  "language": "compose",
+  "extractor": "gold (hand-written)",
+  "component": "root",
+  "machines": [],
+  "deploy_settings": [
+    {
+      "key": "APP_DEBUG",
+      "kind": "debug",
+      "value_class": "on",
+      "env": "dev",
+      "applies_to": "web",
+      "quote": "APP_DEBUG: \"1\"",
+      "evidence": [
+        {
+          "file": "docker-compose.dev.yml",
+          "line": 4
+        }
+      ]
+    }
+  ],
+  "exposures": [
+    {
+      "id": "dev-web-8000",
+      "kind": "port",
+      "source_kind": "compose",
+      "env": "dev",
+      "env_basis": "file name docker-compose.dev.yml",
+      "resolution": "literal",
+      "quote": "- \"127.0.0.1:8000:8000\"",
+      "evidence": [
+        {
+          "file": "docker-compose.dev.yml",
+          "line": 6
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "listen": {
+        "port": 8000,
+        "bind": "127.0.0.1"
+      },
+      "target": {
+        "service": "web",
+        "port": 8000
+      }
+    },
+    {
+      "id": "dev-db-5432",
+      "kind": "port",
+      "source_kind": "compose",
+      "env": "dev",
+      "env_basis": "file name docker-compose.dev.yml",
+      "resolution": "literal",
+      "quote": "- \"127.0.0.1:5432:5432\"",
+      "evidence": [
+        {
+          "file": "docker-compose.dev.yml",
+          "line": 9
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "listen": {
+        "port": 5432,
+        "bind": "127.0.0.1"
+      },
+      "target": {
+        "service": "db",
+        "port": 5432
+      }
+    }
+  ]
+}
