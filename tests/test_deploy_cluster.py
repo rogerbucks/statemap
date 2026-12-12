@@ -136,7 +136,7 @@ class ClusterFixture(unittest.TestCase):
         for path in (CLUSTER / "repo").rglob("*"):
             if path.is_file():
                 for host in re.findall(r"https?://([A-Za-z0-9.-]+)", path.read_text(encoding="utf-8")):
-                    self.assertTrue(host.endswith("example.com") or host in ("localhost",) or "." not in host, f"{path}: {host}")
+                    self.assertTrue(host == "example.com" or host.endswith(".example.com") or "." not in host, f"{path}: {host}")
 
     def test_the_gold_fragments_are_current(self):
         for frag in (CLUSTER / "gold" / "fragments").glob("*.json"):
