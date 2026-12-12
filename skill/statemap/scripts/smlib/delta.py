@@ -121,7 +121,7 @@ def save_snapshot(model: dict[str, Any], out: Path, cfg: dict[str, Any]) -> Path
     while True:
         path = d / f"{stamp}-{n:02d}.json"
         try:
-            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))  # claim the name; write_json replaces it
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))  # claim the name, owner-only; write_json replaces it
             break
         except FileExistsError:
             n += 1
