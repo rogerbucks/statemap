@@ -85,7 +85,7 @@ class SeverityTable(unittest.TestCase):
             "dx-forwarded-identity-spoofable": {"header trusted": "high"},
             "dx-tls-off": {"plain http": "medium", "upstream not verified": "medium"},
             "dx-unmatched-exposure": {"coverage note": "info"},
-            "dx-env-divergence": {"coverage note": "info"},
+            "dx-env-divergence": {"more open": "info", "check missing in prod": "medium"},
         })
         self.assertEqual(deploy.ENV_STEPS, {"prod": 0, "unknown": 1})
 

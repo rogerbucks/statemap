@@ -430,10 +430,11 @@ class DeployCommand(unittest.TestCase):
 
 class Untouched(unittest.TestCase):
     def test_the_check_catalogue_gains_only_the_dx_checks_of_the_milestones_so_far(self):
-        # M2 gave two; M3 adds the other six. dx-env-divergence is M5, and is in the docs and the table but not yet a check.
+        # M2 gave two; M3 added six; M5 adds dx-env-divergence.
         self.assertEqual(sorted(cid for cid, cat, _ in checks.CHECKS if cat == "deployment"),
                          sorted([PRIV, UNMATCHED, "dx-internal-published", "dx-debug-in-prod", "dx-ops-endpoint-exposed",
-                                 "dx-edge-auth-bypass", "dx-forwarded-identity-spoofable", "dx-tls-off"]))
+                                 "dx-edge-auth-bypass", "dx-forwarded-identity-spoofable", "dx-tls-off",
+                                 "dx-env-divergence"]))
 
     def test_an_existing_fixture_gives_the_same_findings_with_or_without_the_join(self):
         out = Path(tempfile.mkdtemp(prefix="statemap-shop-same-"))

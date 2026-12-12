@@ -1,0 +1,25 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-9694e9a642",
+ "verdict": "confirmed",
+ "reason": "LEDGER_DEBUG is on in the prod overlay and ledger/server.py reads it.",
+ "plain": "Debug mode is on in the live setup.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Visitors could see inside the program when it fails.",
+ "evidence": [
+  {
+   "file": "charts/ledger/values-prod.yaml",
+   "line": 2,
+   "side": "config"
+  },
+  {
+   "file": "ledger/server.py",
+   "line": 4,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

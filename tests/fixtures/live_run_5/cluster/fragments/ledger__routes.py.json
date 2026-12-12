@@ -1,0 +1,129 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "ledger/routes.py",
+ "sha256": "c6370f4df9a9e412566d730b7c139cc48d7a5ee148f91ac594e01cdc11a5edfd",
+ "language": "python",
+ "extractor": "live reader (in-session model)",
+ "component": "ledger",
+ "machines": [
+  {
+   "id": "ledger.routes:list_entries",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "ledger/routes.py",
+       "line": 5
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "ledger/routes.py",
+       "line": 8
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "list_entries",
+     "from": "start",
+     "to": "done",
+     "event": "GET /ledger/entries",
+     "label": "when someone asks for their entries",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "ledger/routes.py",
+       "line": 5,
+       "end_line": 8
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/ledger/entries"
+     },
+     "auth": [
+      "user"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ledger.routes:status",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "ledger/routes.py",
+       "line": 11
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "ledger/routes.py",
+       "line": 13
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "status",
+     "from": "start",
+     "to": "done",
+     "event": "GET /status",
+     "label": "when someone asks for the status",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "ledger/routes.py",
+       "line": 11,
+       "end_line": 13
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/status"
+     },
+     "ops_endpoint": "health",
+     "data_exposed": [
+      "none"
+     ]
+    }
+   ]
+  }
+ ]
+}

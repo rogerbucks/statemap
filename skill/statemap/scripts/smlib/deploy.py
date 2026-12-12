@@ -27,7 +27,7 @@ DEPLOY_CHECKS: dict[str, tuple[str, str]] = {
     "dx-forwarded-identity-spoofable": ("high", "a handler trusts a forwarded identity header that a way in does not set or strip"),
     "dx-tls-off": ("medium", "a public listener serves plain HTTP, or the proxy skips TLS to its upstream"),
     "dx-unmatched-exposure": ("info", "a coverage note: an exposure with no handler, or a handler named by config that does not exist"),
-    "dx-env-divergence": ("info", "the same listener or setting is more open in production than in staging"),
+    "dx-env-divergence": ("medium", "the same listener or setting is more open in production than in staging"),
 }
 
 # Severity as data, so a test pins it and the docs can be held to it: check -> rule -> severity. The base severity
@@ -43,7 +43,7 @@ SEVERITY: dict[str, dict[str, str]] = {
     "dx-forwarded-identity-spoofable": {"header trusted": "high"},
     "dx-tls-off": {"plain http": "medium", "upstream not verified": "medium"},
     "dx-unmatched-exposure": {"coverage note": "info"},
-    "dx-env-divergence": {"coverage note": "info"},
+    "dx-env-divergence": {"more open": "info", "check missing in prod": "medium"},
 }
 # The environments that raise a finding, and how many steps down the scale each puts it. A `dev`, `test` or
 # `staging` fact raises nothing; an unlabelled one is not proven to be the real thing, so it is a step lower.

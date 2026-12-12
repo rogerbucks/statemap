@@ -533,10 +533,13 @@ environment.
 - Verify: whether the extractor missed the route, or the config is stale.
 - False positives: a route registered in a way the extractor cannot see.
 
-**`dx-env-divergence`** (info or medium): the same listener or setting is more open in production
-than in staging.
-- Verify: that the two files describe the same service.
-- False positives: a staging that is meant to be closed.
+**`dx-env-divergence`** (info or medium): the same listener, route or setting is more open in the file labelled
+`prod` than in its twin labelled `staging`. Medium when staging has a check at the edge and prod has none; info when the
+derived scope is wider, or a debug, verbose-errors, tls-off, expose-metrics, expose-docs or cors-any setting is on in prod
+and off in staging. Only labelled files are compared (a `dev` or unlabelled file is not a twin), an unknown scope is
+never called more open, and a rule read from a partly known value (a Helm values file) is capped at `uncertain`.
+- Verify: that the two files describe the same service, and whether prod is meant to be more open.
+- False positives: a staging that is meant to be closed; a twin found by path alone that is a different service.
 
 ### What a report must never claim
 

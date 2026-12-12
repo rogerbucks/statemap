@@ -1,0 +1,7 @@
+env:
+  LEDGER_DEBUG: "true"
+  API_DOCS: "true"
+ingress:
+  enabled: true
+  host: ledger.example.com
+  path: /ledger

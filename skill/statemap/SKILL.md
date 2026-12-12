@@ -389,7 +389,7 @@ own capability.
    or got round, with the lines that show it. `S verdicts` keeps it on the finding.
    The deployment checks (`dx-`, listed in `references/deploy-guide.md`) are exposed-privileged-route,
    internal-published, debug-in-prod, ops-endpoint-exposed, edge-auth-bypass, forwarded-identity-spoofable,
-   tls-off, and the two coverage notes.
+   tls-off, env-divergence (prod more open than its staging twin), and the coverage note unmatched-exposure.
    **A deployment finding (`dx-` checks) is confirmed only when the verifier read both the config lines and the
    code lines:** its verdict says `sides_read: ["config", "code"]` and marks each evidence line with its `side`
    (a `config` line is in a deployment file, a `code` line in a code file, and each line exists),

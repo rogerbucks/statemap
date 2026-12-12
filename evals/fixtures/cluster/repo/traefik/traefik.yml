@@ -1,0 +1,32 @@
+entryPoints:
+  websecure:
+    address: ":443"
+http:
+  routers:
+    ledger-api:
+      rule: "PathPrefix(`/ledger`)"
+      entryPoints:
+        - websecure
+      middlewares:
+        - sso
+      service: ledger
+      tls: {}
+    audit:
+      rule: "Path(`/admin/audit`)"
+      entryPoints:
+        - websecure
+      service: admin
+      tls: {}
+  middlewares:
+    sso:
+      forwardAuth:
+        address: "https://auth.example.com/check"
+  services:
+    ledger:
+      loadBalancer:
+        servers:
+          - url: "http://ledger:8080"
+    admin:
+      loadBalancer:
+        servers:
+          - url: "http://admin:9000"

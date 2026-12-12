@@ -1,0 +1,300 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "backoffice/routes.py",
+ "sha256": "5d82773698caaa7550454e16feb127ae66d35bb9fefe47cccf8bdb834b643ab2",
+ "language": "python",
+ "extractor": "live reader (in-session model)",
+ "component": "backoffice",
+ "machines": [
+  {
+   "id": "backoffice.routes:export_users",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 6
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 8
+      }
+     ],
+     "requires": "admin"
+    }
+   ],
+   "transitions": [
+    {
+     "id": "export_users",
+     "from": "start",
+     "to": "done",
+     "event": "GET /admin/export",
+     "label": "when someone asks for the user export",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 6,
+       "end_line": 8
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/admin/export"
+     }
+    }
+   ]
+  },
+  {
+   "id": "backoffice.routes:audit_log",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 11
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 14
+      }
+     ],
+     "requires": "admin"
+    }
+   ],
+   "transitions": [
+    {
+     "id": "audit_log",
+     "from": "start",
+     "to": "done",
+     "event": "GET /admin/audit",
+     "label": "when an admin asks for the audit log",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 11,
+       "end_line": 14
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/admin/audit"
+     },
+     "auth": [
+      "admin"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "backoffice.routes:staff_reports",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 17
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 19
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "staff_reports",
+     "from": "start",
+     "to": "done",
+     "event": "GET /staff/reports",
+     "label": "when staff ask for reports",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 17,
+       "end_line": 19
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/staff/reports"
+     }
+    }
+   ]
+  },
+  {
+   "id": "backoffice.routes:stats",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 22
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 24
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "stats",
+     "from": "start",
+     "to": "done",
+     "event": "GET /internal/stats",
+     "label": "when someone asks for the stats",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 22,
+       "end_line": 24
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/internal/stats"
+     },
+     "ops_endpoint": "metrics",
+     "data_exposed": [
+      "metrics-labels"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "backoffice.routes:staff_me",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 27
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 29
+      }
+     ]
+    }
+   ],
+   "transitions": [
+    {
+     "id": "staff_me",
+     "from": "start",
+     "to": "done",
+     "event": "GET /staff/me",
+     "label": "when staff ask who they are",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "backoffice/routes.py",
+       "line": 27,
+       "end_line": 29
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/staff/me"
+     },
+     "trusts_forwarded_identity": true
+    }
+   ]
+  }
+ ]
+}

@@ -413,3 +413,89 @@ def _unmatched_exposure(model: dict[str, Any]) -> Iterator[Finding]:
         if rec["resolution"] in deploy.CAPPED_RESOLUTIONS:
             f["message"] += f" The rule is read from a value that is {rec['resolution']}."
         yield f
+
+
+# ---------- dx-env-divergence ----------
+
+# A setting of one of these kinds that is `on` makes a system more open.
+OPEN_SETTINGS = ("debug", "verbose-errors", "tls-off", "expose-metrics", "expose-docs", "cors-any")
+SETTING_OFF = ("off", "unset")
+
+
+def _pair_key(rec: dict[str, Any]) -> tuple:
+    """What makes two exposures the same one in two environments: the same kind of door, to the same service, at the same
+    path or port. The host is left out, because a staging host is never the production one."""
+    return (rec["kind"], rec.get("service") or "", "/" + "/".join(deploy.normalise_path(rec.get("path"))) if rec.get("path") else "",
+            (rec.get("listen") or {}).get("port"))
+
+
+def _divergent_exposures(j: dict[str, Any]) -> Iterator[Finding]:
+    rules = deploy.SEVERITY["dx-env-divergence"]
+    staging: dict[tuple, dict[str, Any]] = {}
+    for rec in sorted(j["exposures"], key=lambda r: r["id"]):
+        if rec["env"] == "staging":
+            staging.setdefault(_pair_key(rec), rec)
+    handlers = {h["key"]: h for h in j["handlers"]}
+    for prod in j["exposures"]:
+        twin = staging.get(_pair_key(prod)) if prod["env"] == "prod" else None
+        if not twin:
+            continue
+        reasons = []
+        if deploy.OPENNESS[prod["scope"]] > deploy.OPENNESS[twin["scope"]] >= 0:
+            reasons.append(f"its scope is `{prod['scope']}` ({prod['scope_basis']}) where the staging one is `{twin['scope']}` ({twin['scope_basis']})")
+        # A lost check only counts when prod is at least cluster-wide; host-local is narrower than staging's public rule.
+        lost = bool(twin["edge_auth"]) and not prod["edge_auth"] and deploy.OPENNESS[prod["scope"]] != 0
+        if lost:
+            reasons.append(f"staging has a {twin['edge_auth']['kind']} check at the edge and this one has none")
+        if not reasons:
+            continue
+        sev = rules["check missing in prod"] if lost else rules["more open"]
+        ev = _config_ev(prod)[:1] + [dict(e, side="config") for e in twin["evidence"][:1]]
+        h = next((handlers[m["handler"]] for m in prod["matches"] if m["handler"] in handlers), None)
+        f = finding(
+            "dx-env-divergence", "deployment", sev,
+            f"{_where(prod).capitalize()} ({_env_words(prod)}) is more open than {_where(twin)} ({_env_words(twin)}): "
+            + "; ".join(reasons) + ". The two files may not describe the same service, and a staging setup that is meant to be "
+            "closed is not a fault.",
+            subject=prod["id"], layer="architecture", evidence=ev + (_code_ev(h)[:1] if h else []),
+            suggestion="Check that the `prod` file is meant to be more open. If not, give it the same check or the same limit staging has.")
+        why = [f"{r['id']} is read from a value that is {r['resolution']}" for r in (prod, twin) if r["resolution"] in deploy.CAPPED_RESOLUTIONS]
+        if prod["scope"] == "unknown":
+            why.append("the files do not say whether any way in is published")
+        if j.get("assume"):
+            why.append("the config names controls outside the repo (" + ", ".join(j["assume"]) + ")")
+        yield _cap(f, why)
+
+
+def _divergent_settings(j: dict[str, Any]) -> Iterator[Finding]:
+    rules = deploy.SEVERITY["dx-env-divergence"]
+    staging: dict[tuple, dict[str, Any]] = {}
+    for st in sorted(j.get("settings", []), key=lambda s: (s["file"], s["key"])):
+        if st["env"] == "staging":
+            staging.setdefault((st["key"], st["kind"], st.get("applies_to") or ""), st)
+    for st in j.get("settings", []):
+        twin = staging.get((st["key"], st["kind"], st.get("applies_to") or "")) if st["env"] == "prod" else None
+        if not twin or st["kind"] not in OPEN_SETTINGS or st["value_class"] not in ("on", "templated") \
+                or twin["value_class"] not in SETTING_OFF:
+            continue
+        f = finding(
+            "dx-env-divergence", "deployment", rules["more open"],
+            f"`{st['key']}` ({st['kind']}) is {'on' if st['value_class'] == 'on' else 'a template'} in `{st['file']}` "
+            f"({_env_phrase(st['env'], st['env_basis'])}) and {twin['value_class']} in `{twin['file']}` "
+            f"({_env_phrase(twin['env'], twin['env_basis'])})."
+            + (" The file labelled `prod` turns it on where the staging one has it off." if st["value_class"] == "on"
+               else " It may be on once the template is filled in; this tool does not render templates."),
+            subject=f"{st['key']}@{st['file']}", layer="architecture",
+            evidence=[dict(e, side="config") for e in st["evidence"][:1] + twin["evidence"][:1]],
+            suggestion=f"Check that `{st['key']}` is meant to be on in the `prod` file; if not, turn it off there as it is in staging.")
+        yield _cap(f, (["the value is a template this tool does not render, so whether it is on is not known"]
+                       if st["value_class"] == "templated" else []))
+
+
+@check("dx-env-divergence", "deployment")
+def _env_divergence(model: dict[str, Any]) -> Iterator[Finding]:
+    j = _assessed(model)
+    if not j:
+        return
+    yield from _divergent_exposures(j)
+    yield from _divergent_settings(j)

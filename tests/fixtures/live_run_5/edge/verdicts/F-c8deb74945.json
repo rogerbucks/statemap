@@ -1,0 +1,12 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-c8deb74945",
+ "verdict": "uncertain",
+ "reason": "The port is a template this tool does not render, so the rule cannot be matched.",
+ "plain": "The rule uses a template value that cannot be read.",
+ "verifier": "live verifier (in-session model)",
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

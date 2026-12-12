@@ -1,0 +1,17 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-e861307a43",
+ "verdict": "confirmed",
+ "reason": "show_vars returns the whole environment with no check, and the serverless route has no authorizer.",
+ "plain": "A page that shows the program's settings is open to anyone.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Settings and secrets could leak.",
+ "evidence": [
+  {
+   "file": "admin/routes.py",
+   "line": 18,
+   "end_line": 20,
+   "side": "code"
+  }
+ ]
+}

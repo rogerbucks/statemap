@@ -1,0 +1,68 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "k8s/ingress.yaml",
+ "sha256": "de942a41d9fed5aab85a723c4f89d3efafee0dfd10e40367c3fe01739e526a90",
+ "language": "kubernetes",
+ "extractor": "live reader (in-session model)",
+ "component": "k8s",
+ "machines": [],
+ "exposures": [
+  {
+   "id": "ingress-api",
+   "kind": "route",
+   "source_kind": "kubernetes",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "evidence": [
+    {
+     "file": "k8s/ingress.yaml",
+     "line": 6
+    },
+    {
+     "file": "k8s/ingress.yaml",
+     "line": 9,
+     "end_line": 18
+    }
+   ],
+   "quote": "- host: portal.example.com http: paths: - path: /api pathType: Prefix backend: service: name: web port: number: 8000",
+   "host": "portal.example.com",
+   "path": "/api",
+   "match": "prefix",
+   "target": {
+    "service": "web",
+    "port": 8000
+   },
+   "edge_auth": {
+    "kind": "forward-auth",
+    "name": "https://auth.example.com/check",
+    "applies_to": "/api"
+   }
+  },
+  {
+   "id": "ingress-reports",
+   "kind": "route",
+   "source_kind": "kubernetes",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "unrendered",
+   "confidence": "high",
+   "evidence": [
+    {
+     "file": "k8s/ingress.yaml",
+     "line": 19,
+     "end_line": 25
+    }
+   ],
+   "quote": "- path: /reports pathType: Prefix backend: service: name: web port: number: {{ .Values.reportsPort }}",
+   "host": "portal.example.com",
+   "path": "/reports",
+   "match": "prefix",
+   "target": {
+    "service": "web",
+    "port": "{{ .Values.reportsPort }}"
+   }
+  }
+ ]
+}

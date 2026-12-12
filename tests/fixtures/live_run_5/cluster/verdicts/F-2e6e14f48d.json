@@ -1,0 +1,17 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-2e6e14f48d",
+ "verdict": "confirmed",
+ "reason": "export_entries returns data with no check, under /admin/.",
+ "plain": "An admin page is open to anyone.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Anyone can download entries.",
+ "evidence": [
+  {
+   "file": "admin/routes.py",
+   "line": 7,
+   "end_line": 9,
+   "side": "code"
+  }
+ ]
+}

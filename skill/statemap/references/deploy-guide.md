@@ -119,9 +119,46 @@ file's own lines; the quote is the line, with a secret's value left out.
   backend, and `edge_auth` from an auth annotation (`nginx.ingress.kubernetes.io/auth-url` is `forward-auth`).
   A `Service` of type `LoadBalancer` or `NodePort` is a `port` exposure with `service_type` set.
 
-The rest of the formats (Helm values and overlays, Terraform gateways, `serverless.yml`, `fly.toml`,
-`vercel.json`, Caddy, Traefik, `app.yaml`) are classed and read today but get their worked examples with
-the wider fixture.
+- **Helm values and overlays (`values*.yaml`).** A chart's values are read as text and never rendered, so a rule built
+  from them is `resolution: partial` (the template that uses the values is not seen). The environment comes from the
+  file name only: `values-prod.yaml` is `prod`, `values-staging.yaml` is `staging`, `values.yaml` is `unknown`. An
+  `ingress: {enabled: true, host: ..., path: /ledger}` block is a `route` exposure with `source_kind: helm`, `host`, `path`,
+  `match: prefix` and `target {service}`; an `ingress.annotations` auth-url is `edge_auth {kind: forward-auth}` and a
+  whitelist-source-range is `cidr`. An `ingress` block with `enabled: false` publishes nothing: record no route. An
+  `env:` entry that turns a switch on is a `deploy_settings` entry (`LEDGER_DEBUG: "true"` is `kind: debug`,
+  `value_class: on`, `applies_to` the service). A chart template (`templates/*.yaml` with `{{ ... }}`) is read as
+  Kubernetes: a value written as a template is `resolution: unrendered`, and its path or port is copied as written.
+- **Terraform (`*.tf`).** Only what the file declares. An `aws_lb_listener` with `port = 80` and `protocol = "HTTP"` is a
+  `listener`: `published: true`, `listen {port: 80, protocol: http, tls: false}`; a `protocol = "HTTPS"` listener has
+  `tls: true`. An `aws_apigatewayv2_route` is a `route` with `path` and `methods` from `route_key = "GET /admin/export"`,
+  `match: exact`, `via` the listeners it sits behind, and an `authorization_type` of anything but `NONE` is `edge_auth`
+  (`NONE` is no check). A security group `cidr_blocks` is `cidr`. Variables (`var.x`) make the fact `partial` or
+  `unrendered`; never follow them.
+- **serverless.yml.** Each function with an `events: - httpApi:` (or `http:`) is a `route` exposure with
+  `source_kind: platform`, `path`, `methods`, `published: true` (a function URL is public by design) and
+  `target {service: <function name>}`; list the function in `deploy_services` with a `component_hint` for the code it
+  runs. An `authorizer` under the event is `edge_auth {kind: jwt}`; no authorizer means none.
+- **fly.toml.** `[http_service]` is a `listener`: `published: true`, `target {service, port: internal_port}`, and
+  `force_https = true` is `listen.redirect_to_tls: true`. A `[[services.ports]]` with `port = 5432` and no handlers is
+  a `port` exposure (`published: true`).
+- **vercel.json.** Each `rewrites` or `routes` entry is a `route`: `source` is `path` (`match: exact`, or `regex` when it
+  has a group such as `/ledger/(.*)`), `published: true`, `target {service}` the service the destination names. A
+  `headers` or `redirects` entry is not a fact here.
+- **Caddy (`Caddyfile`).** A site address (`stats.example.com {`) is a `listener` with `host`; Caddy serves https by
+  default, so `listen {port: 443, tls: true}` is a default and the fact is `resolved`. A `handle /admin/stats { ...
+  reverse_proxy admin:9000 }` is a `route` (`match: exact` for a path with no `*`, `prefix` for `/x/*`) with `via` the
+  listener; `basic_auth` or `forward_auth` inside it is `edge_auth` with `applies_to` the handle's path. The hash under
+  `basic_auth` is a secret and reads `<redacted>` in your copy: quote only the lines before it.
+- **Traefik (`traefik*.yml`).** An `entryPoints` entry is a `listener` (`address: ":443"` is `listen.port`; a router with
+  `tls` on it is `tls: true`). Each `http.routers` entry is a `route`: `rule: "PathPrefix(`/ledger`)"` is
+  `match: prefix`, `Path(`/x`)` is `exact`, `via` is its entry points, `target {service}` is its `service`. A
+  `middlewares` list that names a `forwardAuth` or `basicAuth` middleware is `edge_auth`. Quote the router's own lines.
+- **App Engine (`app.yaml`).** Each `handlers` entry with a `url` is a `route` (`match: regex`: App Engine urls are
+  regular expressions), `published: true`. `login: admin` or `login: required` is `edge_auth {kind: login}`; `secure:
+  always` means the handler redirects to https. `env_variables` are `deploy_settings`.
+
+Wherever a format names a service by something the code model does not know (a function name, a Traefik service), list
+it in `deploy_services` with a `component_hint`, or the exposure stays unresolved and says why.
 
 ## The join
 
@@ -191,6 +228,7 @@ guide cannot drift from the code. Then three limits apply to every `dx-` finding
 | `dx-edge-auth-bypass` | needs a privilege / needs a signed-in caller | critical / high |
 | `dx-forwarded-identity-spoofable` | header trusted by the handler | high |
 | `dx-tls-off` | plain HTTP with no redirect / certificate checking off | medium |
+| `dx-env-divergence` | prod lacks a check staging has / prod otherwise more open | medium / info |
 
 **What counts as internal** (`dx-internal-published`): a service whose image is a datastore, cache or queue
 (`postgres`, `redis`, `rabbitmq` and the like, by image name, never by the service's name), or a component whose
@@ -203,6 +241,13 @@ Image names match exactly (a registry port or tag is stripped from the last path
 **What a quiet `dx-forwarded-identity-spoofable` means:** the handler's header name is not recorded, so a rule that
 sets or strips some header silences the finding, even an unrelated one such as `X-Request-Id`. Silence means some
 header is handled on that way in, not that the identity header is.
+
+**What `dx-env-divergence` compares:** a `prod` exposure with a `staging` twin: the same kind, the same service, the same
+path (or listen port), in a different file. It says so when the prod one has a wider derived scope, or when staging has a
+check at the edge and prod has none (medium); a setting of kind debug, verbose-errors, tls-off, expose-metrics,
+expose-docs or cors-any that is `on` in prod and `off` or `unset` in staging is info. A `dev` or unlabelled file is
+never a twin, an unknown scope is never called more open, and a rule read from a partly known value (a chart) is
+capped at `uncertain`. Only the two labels decide: the report says "the file labelled prod", never that anything is live.
 
 ## In the report
 

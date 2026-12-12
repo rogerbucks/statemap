@@ -1,0 +1,33 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-479e0193e0",
+ "verdict": "confirmed",
+ "reason": "/api/ is behind auth_basic in nginx, but the web port is also published on all interfaces, so whoami is reachable without it.",
+ "plain": "A side door skips the check on the front door.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Someone can reach the page without signing in.",
+ "evidence": [
+  {
+   "file": "deploy/nginx.prod.conf",
+   "line": 5,
+   "end_line": 8,
+   "side": "config"
+  },
+  {
+   "file": "docker-compose.prod.yml",
+   "line": 7,
+   "end_line": 8,
+   "side": "config"
+  },
+  {
+   "file": "portal/routes.py",
+   "line": 22,
+   "end_line": 24,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

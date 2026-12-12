@@ -1,0 +1,65 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "Caddyfile",
+ "sha256": "621b5f83cdd42e20a3eaf20a83cc8f6f45c6e364f2df2b490bb820a076f65c9d",
+ "language": "caddy",
+ "extractor": "live reader (in-session model)",
+ "component": "proxy",
+ "machines": [],
+ "exposures": [
+  {
+   "id": "caddy-site",
+   "kind": "listener",
+   "source_kind": "caddy",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "resolved",
+   "confidence": "medium",
+   "published": true,
+   "host": "stats.example.com",
+   "listen": {
+    "port": 443,
+    "protocol": "https",
+    "tls": true
+   },
+   "evidence": [
+    {
+     "file": "Caddyfile",
+     "line": 1
+    }
+   ],
+   "quote": "stats.example.com {"
+  },
+  {
+   "id": "caddy-stats",
+   "kind": "route",
+   "source_kind": "caddy",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "host": "stats.example.com",
+   "path": "/admin/stats",
+   "match": "exact",
+   "target": {
+    "service": "admin"
+   },
+   "via": [
+    "caddy-site"
+   ],
+   "edge_auth": {
+    "kind": "basic",
+    "name": "staff",
+    "applies_to": "/admin/stats"
+   },
+   "evidence": [
+    {
+     "file": "Caddyfile",
+     "line": 2,
+     "end_line": 6
+    }
+   ],
+   "quote": "handle /admin/stats { basic_auth {"
+  }
+ ]
+}

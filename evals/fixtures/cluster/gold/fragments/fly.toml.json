@@ -1,0 +1,37 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "fly.toml",
+  "sha256": "d204dd3251e23e6d72c43ebfe4947d095d67af7e1a37dbcfc467dcc106ed9659",
+  "language": "flyio",
+  "extractor": "gold (hand-written)",
+  "component": "platform",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "fly-http",
+      "kind": "listener",
+      "source_kind": "platform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "internal_port = 8080 force_https = true",
+      "evidence": [
+        {
+          "file": "fly.toml",
+          "line": 4,
+          "end_line": 5
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "listen": {
+        "protocol": "http",
+        "redirect_to_tls": true
+      },
+      "target": {
+        "service": "ledger",
+        "port": 8080
+      }
+    }
+  ]
+}

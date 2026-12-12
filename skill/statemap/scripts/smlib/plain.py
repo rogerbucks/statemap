@@ -471,6 +471,11 @@ FINDING_TEXT: dict[str, dict[str, str]] = {
         why="Without the lock, what travels is readable by anyone on the way, and without the check, a fake server can pose as the real one.",
         impact="Passwords, cookies and other private data could be read or changed on the way.",
         todo="Use a locked connection, redirect plain requests to it, and keep the certificate check on."),
+    "dx-env-divergence": T(
+        what="{subject} looks more open in the file labelled prod than in the file labelled staging.",
+        why="A staging file is often locked down on purpose. When the prod-labelled file drops a lock or a limit the staging one has, that may be a slip, not a plan.",
+        impact="A rule or setting that the staging file limits may be less limited in the file labelled prod, as that config publishes it. This does not show what is actually reachable.",
+        todo="Check that the file labelled prod is meant to be more open. If not, give it the same lock or the same limit as the staging file."),
     "dx-unmatched-exposure": T(
         what="The deployment files publish {subject}, but no route in the code matches it.",
         why="Either the review missed the route, or the config is out of date and points at something that does not exist.",

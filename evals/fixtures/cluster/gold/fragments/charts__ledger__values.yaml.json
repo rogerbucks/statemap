@@ -1,0 +1,52 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "charts/ledger/values.yaml",
+  "sha256": "fabc241517238053b9b1e60c40718645e1e44e53fb3ecfd951fdab69ac196f15",
+  "language": "helm-values",
+  "extractor": "gold (hand-written)",
+  "component": "charts",
+  "machines": [],
+  "deploy_settings": [
+    {
+      "key": "LEDGER_DEBUG",
+      "kind": "debug",
+      "value_class": "off",
+      "env": "unknown",
+      "applies_to": "ledger",
+      "quote": "LEDGER_DEBUG: \"false\"",
+      "evidence": [
+        {
+          "file": "charts/ledger/values.yaml",
+          "line": 7
+        }
+      ]
+    }
+  ],
+  "exposures": [
+    {
+      "id": "helm-default-svc",
+      "kind": "port",
+      "source_kind": "helm",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "service: type: ClusterIP port: 8080",
+      "evidence": [
+        {
+          "file": "charts/ledger/values.yaml",
+          "line": 3,
+          "end_line": 5
+        }
+      ],
+      "confidence": "high",
+      "service_type": "ClusterIP",
+      "listen": {
+        "port": 8080
+      },
+      "target": {
+        "service": "ledger",
+        "port": 8080
+      }
+    }
+  ]
+}

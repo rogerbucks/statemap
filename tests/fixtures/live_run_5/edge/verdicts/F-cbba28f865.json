@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-cbba28f865",
+ "verdict": "confirmed",
+ "reason": "The db service (postgres) publishes 5432 on every interface in the production compose file; nothing in the repo limits it.",
+ "plain": "The database is open to the whole network.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Strangers could try to read or change the data.",
+ "evidence": [
+  {
+   "file": "docker-compose.prod.yml",
+   "line": 15,
+   "end_line": 18,
+   "side": "config"
+  },
+  {
+   "file": "portal/db.py",
+   "line": 4,
+   "end_line": 9,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

@@ -1,0 +1,94 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "traefik/traefik.yml",
+ "sha256": "03a3cfef0303f705d05e7c652e66ae7146cfad328886e72b2422f98f1b171172",
+ "language": "traefik",
+ "extractor": "live reader (in-session model)",
+ "component": "proxy",
+ "machines": [],
+ "exposures": [
+  {
+   "id": "traefik-websecure",
+   "kind": "listener",
+   "source_kind": "traefik",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "published": true,
+   "listen": {
+    "port": 443,
+    "protocol": "https",
+    "tls": true
+   },
+   "evidence": [
+    {
+     "file": "traefik/traefik.yml",
+     "line": 1,
+     "end_line": 3
+    }
+   ],
+   "quote": "entryPoints: websecure: address: \":443\""
+  },
+  {
+   "id": "traefik-ledger-api",
+   "kind": "route",
+   "source_kind": "traefik",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "path": "/ledger",
+   "match": "prefix",
+   "target": {
+    "service": "ledger"
+   },
+   "via": [
+    "traefik-websecure"
+   ],
+   "edge_auth": {
+    "kind": "forward-auth",
+    "name": "https://auth.example.com/check",
+    "applies_to": "/ledger"
+   },
+   "evidence": [
+    {
+     "file": "traefik/traefik.yml",
+     "line": 6,
+     "end_line": 13
+    },
+    {
+     "file": "traefik/traefik.yml",
+     "line": 21,
+     "end_line": 23
+    }
+   ],
+   "quote": "ledger-api: rule: \"PathPrefix(`/ledger`)\" entryPoints: - websecure middlewares: - sso service: ledger tls: {}"
+  },
+  {
+   "id": "traefik-audit",
+   "kind": "route",
+   "source_kind": "traefik",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "literal",
+   "confidence": "high",
+   "path": "/admin/audit",
+   "match": "exact",
+   "target": {
+    "service": "admin"
+   },
+   "via": [
+    "traefik-websecure"
+   ],
+   "evidence": [
+    {
+     "file": "traefik/traefik.yml",
+     "line": 14,
+     "end_line": 19
+    }
+   ],
+   "quote": "audit: rule: \"Path(`/admin/audit`)\" entryPoints: - websecure service: admin tls: {}"
+  }
+ ]
+}

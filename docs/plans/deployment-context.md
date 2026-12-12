@@ -179,3 +179,63 @@ Each gets a `references/checks.md` entry with meaning, how to verify, and expect
 - **Default `deploy` to `auto` (inert with no deployment files) or `off`?** Recommended: `auto`, with the shard-count regression test as proof of inertness.
 - **Scope: stop after M2 for a go or no-go, or commit to M0 to M4 now?** Recommended: commit to M0 to M2 now, decide on M3 onwards after the gate.
 - **Formats in the first fixture:** Recommended: compose, nginx, Dockerfile, Procfile, one Kubernetes Ingress; everything else in M5.
+
+## M5 result: the wider formats, the live run and the whole-estate decision
+
+**Built.** A second fixture, `evals/fixtures/cluster`, covers Kubernetes (a Service, an Ingress, a database behind a
+LoadBalancer), a Helm chart (defaults, staging and prod overlays, an unrendered template), a Terraform load balancer and
+API gateway, `serverless.yml`, `fly.toml`, `vercel.json`, a Caddyfile, a Traefik file, a Procfile and `app.yaml`. With the
+edge fixture, every format in the plan has at least one exposure in a gold fragment. `evals/run_deploy_gold.sh` scores
+both fixtures. `deploy-guide.md` has a worked example for each remaining format. The ninth check, `dx-env-divergence`,
+is built: a `prod` exposure or setting that is more open than its `staging` twin (medium when staging has an edge check
+and prod has none, otherwise info; capped at `uncertain` when a chart's values are only partly known).
+
+**Two things the wider formats made visible, both fixed.** The validator read `route_key` (a Terraform gateway key) as a
+secret name and refused its quote; a short exact allowlist now excludes `route_key` and the table-key names, and every
+other name with a secret word is still held. And an expected file keyed by the gold exposure and machine ids cannot score
+a reader that names its own, so `eval` now also accepts a file and line selector (`file`, `kind`, `path`, `service`,
+`port` for an exposure; `evidence_file` and `evidence_line` for a finding). When an entry gives both a subject and
+lines, both must match, so the gold scores are no easier than before; the live run is scored against line-only copies
+(`tests/fixtures/live_run_5/<fixture>/expected.live.json`). The allowlist holds only `route_key`, `routekey`,
+`partition_key`, `sort_key` and `range_key`; `hash_key` can be a real key and is still redacted.
+
+**Done-test status, said plainly.** "Live recall at or above the earlier runs" is met provisionally, not independently:
+the reader also wrote the gold and no subagent was available. The 16 of 16 raised figure is close to a replay of the gold
+author's own reading and is not comparable to the earlier runs; on confirmed against raised the result is 12 of 16
+(0.75) against 20 of 23 (0.87), below the earlier run. Re-run the extraction with an independent subagent in the next
+session that has one before citing a recall figure.
+
+**The live run.** One in-session model read each fixture from the briefs and the redacted copies, wrote its own
+fragments (no gold in the folder), and a verifier model ruled on every finding with both sides read. It is recorded in
+`tests/test_live_run_5.py` with the fragments and verdicts under `tests/fixtures/live_run_5/`. Honest limits: the reader
+also wrote the gold, it was not an independent subagent, each fixture was read once, and both fixtures are invented. No
+real repo and no network was touched.
+
+- **Planted found (raised):** 16 of 16 (edge 8 of 8, cluster 8 of 8); the first live run raised 22 of 23.
+- **Confirmed against raised:** 12 of 16 confirmed, 4 uncertain, 0 rejected; the first run confirmed 20 of 23. The four
+  are uncertain by design: a plain-HTTP listener where a TLS end in front could settle it, a prod rule read from chart
+  values (capped), a docs switch no code reads, and an unrendered template (a coverage note).
+- **False positives after verification:** none on the negative controls (0 of 53). Extra findings were rulings on real
+  holes: three `auth-bypass-path` confirmations and one extra `dx-exposed-privileged-route`, caused by the reader taking
+  every route of a staff-only module as needing admin; the verifier rejected the one that Caddy basic auth covers, and
+  rejected the two placeholder `secret-in-code` hits.
+- **Errors by class:** extraction three (a quote copied from the redacted copy, two ports not in their quote; all three
+  refused by `validate` and fixed, plus the admin over-reading above); join none (all 50 expected join entries held: 39 matches
+  made and 11 exposures correctly left without a handler); verifier none (no disagreement); validator one (`route_key`); scoring one (the selectors).
+
+**Decision on whole-estate scanning: no-go for now; go for one repo at a time.** Reading one repo's deployment files
+and joining them to that repo's code is ready to use (`deploy: auto` stays inert without deployment files). Scanning
+many repos together is not, for these reasons:
+- **Exposure ids and `deploy_map` are repo-local.** A gateway in one repo that routes to a service in another cannot be
+  joined, and the tool would report it as unmatched, which reads as a gap in the config when it is a gap in the scan.
+- **The only live measure is on invented fixtures,** read once by a model that also wrote the answer. Nothing says yet
+  how extraction behaves on real, messy estates, and the biggest extraction risk seen (reading intent into a module) is a
+  matter of judgement that grows with variety.
+- **Charts and Terraform variables stay partly known,** so much of an estate's most important config can only ever give
+  `uncertain` findings. The report must say so before it is pointed at an estate.
+- **Cost is not measured.** Deployment shards are small, but an estate multiplies them, and the second-opinion rule now
+  applies to every high deployment finding.
+
+To revisit: run two independent extractors on one real repo of the owner's choosing (owner's call, read-only), compare their
+fragments for agreement, and design a cross-repo service id (`repo/service`) with a `deploy_map` that can name another
+repo's component. Until then, a whole-estate scan is not offered.

@@ -1,0 +1,416 @@
+{
+ "about": "Line-selector form of evals/fixtures/edge/expected.json, for scoring a live reader that names its own exposures and machines. The gold run uses the original, which needs the subject and the lines both.",
+ "deployment_files": {
+  "docker-compose.prod.yml": {
+   "deploy_kind": "compose",
+   "env": "prod",
+   "env_basis": "file name docker-compose.prod.yml"
+  },
+  "docker-compose.dev.yml": {
+   "deploy_kind": "compose",
+   "env": "dev",
+   "env_basis": "file name docker-compose.dev.yml"
+  },
+  "deploy/nginx.prod.conf": {
+   "deploy_kind": "nginx",
+   "env": "prod",
+   "env_basis": "file name nginx.prod.conf"
+  },
+  "Dockerfile": {
+   "deploy_kind": "dockerfile",
+   "env": "unknown",
+   "env_basis": "none"
+  },
+  "Procfile": {
+   "deploy_kind": "procfile",
+   "env": "unknown",
+   "env_basis": "none"
+  },
+  ".env.example": {
+   "deploy_kind": "env",
+   "env": "unknown",
+   "env_basis": "none"
+  },
+  "k8s/ingress.yaml": {
+   "deploy_kind": "kubernetes",
+   "env": "unknown",
+   "env_basis": "none"
+  }
+ },
+ "must_find": [
+  {
+   "check": "dx-exposed-privileged-route",
+   "evidence_file": "backoffice/routes.py",
+   "evidence_line": 7,
+   "why": "an admin route proxied with no check in the code or at the edge"
+  },
+  {
+   "check": "dx-unmatched-exposure",
+   "evidence_file": "deploy/nginx.prod.conf",
+   "evidence_line": 29,
+   "why": "the /legacy/ rule names an upstream, billing, that exists nowhere"
+  },
+  {
+   "check": "dx-internal-published",
+   "evidence_file": "docker-compose.prod.yml",
+   "evidence_line": 18,
+   "why": "a datastore image published on all interfaces in the production file"
+  },
+  {
+   "check": "dx-debug-in-prod",
+   "evidence_file": "docker-compose.prod.yml",
+   "evidence_line": 5,
+   "why": "debug on in the production file, and portal/server.py reads APP_DEBUG"
+  },
+  {
+   "check": "dx-ops-endpoint-exposed",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 18,
+   "why": "a metrics route whose answer has per-user labels, with no check in front of it"
+  },
+  {
+   "check": "dx-edge-auth-bypass",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 23,
+   "why": "proxy auth on /api/ while the web port is also published directly"
+  },
+  {
+   "check": "dx-forwarded-identity-spoofable",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 23,
+   "why": "takes the caller from X-Forwarded-User on ways in that do not set it"
+  },
+  {
+   "check": "dx-tls-off",
+   "evidence_file": "deploy/nginx.prod.conf",
+   "evidence_line": 2,
+   "why": "a public listener serving plain HTTP with no redirect"
+  }
+ ],
+ "must_not_find": [
+  {
+   "check": "dx-exposed-privileged-route",
+   "evidence_file": "backoffice/routes.py",
+   "evidence_line": 18,
+   "why": "behind proxy basic auth, and the back-office service has no other way in"
+  },
+  {
+   "check": "dx-exposed-privileged-route",
+   "evidence_file": "backoffice/routes.py",
+   "evidence_line": 12,
+   "why": "published with no edge auth, but the handler checks for admin itself"
+  },
+  {
+   "check": "dx-exposed-privileged-route",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 8,
+   "why": "the handler checks for a signed-in user itself and needs no special rights"
+  },
+  {
+   "check": "dx-exposed-privileged-route",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 13,
+   "why": "a constant ok, with nothing privileged behind it"
+  },
+  {
+   "check": "dx-unmatched-exposure",
+   "evidence_file": "deploy/nginx.prod.conf",
+   "evidence_line": 11,
+   "why": "reaches /admin/export and /admin/audit"
+  },
+  {
+   "check": "dx-unmatched-exposure",
+   "evidence_file": "deploy/nginx.prod.conf",
+   "evidence_line": 15,
+   "why": "reaches /staff/reports"
+  },
+  {
+   "check": "dx-unmatched-exposure",
+   "evidence_file": "k8s/ingress.yaml",
+   "evidence_line": 12,
+   "why": "reaches /api/orders and /api/whoami"
+  },
+  {
+   "check": "dx-internal-published",
+   "evidence_file": "docker-compose.dev.yml",
+   "evidence_line": 9,
+   "why": "the dev override binds the database to loopback"
+  },
+  {
+   "check": "dx-internal-published",
+   "evidence_file": "docker-compose.prod.yml",
+   "evidence_line": 8,
+   "why": "the web app is meant to be reached; only a datastore or internal component is held to this"
+  },
+  {
+   "check": "dx-internal-published",
+   "evidence_file": "docker-compose.prod.yml",
+   "evidence_line": 22,
+   "why": "not published: a cluster-only port"
+  },
+  {
+   "check": "dx-debug-in-prod",
+   "evidence_file": "docker-compose.dev.yml",
+   "evidence_line": 4,
+   "why": "debug on only in the dev override"
+  },
+  {
+   "check": "dx-debug-in-prod",
+   "evidence_file": ".env.example",
+   "evidence_line": 2,
+   "why": "the example file has debug off"
+  },
+  {
+   "check": "dx-ops-endpoint-exposed",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 13,
+   "why": "a constant ok gives nothing away"
+  },
+  {
+   "check": "dx-ops-endpoint-exposed",
+   "evidence_file": "backoffice/routes.py",
+   "evidence_line": 23,
+   "why": "metrics labels, but reached only on a cluster network"
+  },
+  {
+   "check": "dx-edge-auth-bypass",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 8,
+   "why": "the handler checks for a signed-in user itself"
+  },
+  {
+   "check": "dx-edge-auth-bypass",
+   "evidence_file": "backoffice/routes.py",
+   "evidence_line": 18,
+   "why": "protected at the edge, and the only public way in is that one"
+  },
+  {
+   "check": "dx-edge-auth-bypass",
+   "evidence_file": "backoffice/routes.py",
+   "evidence_line": 28,
+   "why": "protected at the edge, and the only public way in is that one"
+  },
+  {
+   "check": "dx-forwarded-identity-spoofable",
+   "evidence_file": "backoffice/routes.py",
+   "evidence_line": 28,
+   "why": "trusts the header, but the only public way in sets it"
+  },
+  {
+   "check": "dx-forwarded-identity-spoofable",
+   "evidence_file": "portal/routes.py",
+   "evidence_line": 8,
+   "why": "does not take the caller from a header"
+  },
+  {
+   "check": "dx-tls-off",
+   "evidence_file": "deploy/nginx.prod.conf",
+   "evidence_line": 42,
+   "why": "the plain-HTTP listener redirects every request to https"
+  },
+  {
+   "check": "dx-tls-off",
+   "evidence_file": "Procfile",
+   "evidence_line": 1,
+   "why": "the file says nothing about TLS: not read as plain HTTP"
+  },
+  {
+   "check": "dx-exposed-privileged-route|dx-internal-published|dx-debug-in-prod|dx-ops-endpoint-exposed|dx-edge-auth-bypass|dx-forwarded-identity-spoofable|dx-tls-off",
+   "evidence_file": "k8s/ingress.yaml",
+   "evidence_line": 22,
+   "why": "a templated port is read as unrendered: a coverage note at most, never a finding of its own"
+  }
+ ],
+ "reached": [
+  {
+   "exposure": "ngx-api",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/api/",
+   "route": "GET /api/orders",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "ngx-api",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/api/",
+   "route": "GET /api/whoami",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "ngx-admin",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/admin/",
+   "route": "GET /admin/export",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "ngx-admin",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/admin/",
+   "route": "GET /admin/audit",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "ngx-staff",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/staff/",
+   "route": "GET /staff/reports",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "ngx-healthz",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/healthz",
+   "route": "GET /healthz",
+   "quality": "exact"
+  },
+  {
+   "exposure": "ngx-metrics",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/metrics",
+   "route": "GET /metrics",
+   "quality": "exact"
+  },
+  {
+   "exposure": "ing-api",
+   "file": "k8s/ingress.yaml",
+   "kind": "route",
+   "path": "/api",
+   "route": "GET /api/orders",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "ing-api",
+   "file": "k8s/ingress.yaml",
+   "kind": "route",
+   "path": "/api",
+   "route": "GET /api/whoami",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "prod-web-8000",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "web",
+   "port": 8000,
+   "route": "GET /api/orders",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "prod-web-8000",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "web",
+   "port": 8000,
+   "route": "GET /api/whoami",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "prod-web-8000",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "web",
+   "port": 8000,
+   "route": "GET /healthz",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "prod-web-8000",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "web",
+   "port": 8000,
+   "route": "GET /metrics",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "dev-web-8000",
+   "file": "docker-compose.dev.yml",
+   "kind": "port",
+   "service": "web",
+   "port": 8000,
+   "route": "GET /api/whoami",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "procfile-web",
+   "file": "Procfile",
+   "kind": "listener",
+   "service": "web",
+   "route": "GET /api/whoami",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "ngx-staff-me",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/staff/me",
+   "route": "GET /staff/me",
+   "quality": "exact"
+  },
+  {
+   "exposure": "prod-backoffice-9100",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "backoffice",
+   "port": 9100,
+   "route": "GET /internal/stats",
+   "quality": "prefix"
+  },
+  {
+   "exposure": "prod-backoffice-9100",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "backoffice",
+   "port": 9100,
+   "route": "GET /staff/me",
+   "quality": "prefix"
+  }
+ ],
+ "not_reached": [
+  {
+   "exposure": "ngx-legacy",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "route",
+   "path": "/legacy/",
+   "why": "billing is defined nowhere"
+  },
+  {
+   "exposure": "ing-reports",
+   "file": "k8s/ingress.yaml",
+   "kind": "route",
+   "path": "/reports",
+   "why": "no handler answers /reports"
+  },
+  {
+   "exposure": "prod-db-5432",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "db",
+   "port": 5432,
+   "why": "a datastore: no code component runs there"
+  },
+  {
+   "exposure": "prod-proxy-80",
+   "file": "docker-compose.prod.yml",
+   "kind": "port",
+   "service": "proxy",
+   "port": 80,
+   "why": "the proxy is not a component of the code model"
+  },
+  {
+   "exposure": "ngx-listen-8080",
+   "file": "deploy/nginx.prod.conf",
+   "kind": "listener",
+   "port": 8080,
+   "why": "a listener that only redirects: it names no service"
+  }
+ ]
+}

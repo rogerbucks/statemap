@@ -1,0 +1,25 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-e6dc94e633",
+ "verdict": "confirmed",
+ "reason": "APP_DEBUG is set on in the production compose file and portal/server.py reads it.",
+ "plain": "Debug mode is on in the live setup.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Visitors could see inside the program when something fails.",
+ "evidence": [
+  {
+   "file": "docker-compose.prod.yml",
+   "line": 5,
+   "side": "config"
+  },
+  {
+   "file": "portal/server.py",
+   "line": 4,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

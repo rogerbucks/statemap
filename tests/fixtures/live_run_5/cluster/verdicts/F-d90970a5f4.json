@@ -1,0 +1,12 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-d90970a5f4",
+ "verdict": "uncertain",
+ "reason": "The path is a template value that cannot be read.",
+ "plain": "The rule uses a template value that cannot be read.",
+ "verifier": "live verifier (in-session model)",
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

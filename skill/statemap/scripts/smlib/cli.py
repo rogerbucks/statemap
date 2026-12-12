@@ -1162,7 +1162,18 @@ def cmd_eval(args, out: Path) -> int:
         if exp.get("machine_contains") and not any(k.lower() in mid for k in exp["machine_contains"].split("|")):
             return False
         text = ((f.get("subject") or "") + " " + f.get("message", "")).lower()
-        if exp.get("subject_contains") and not any(k.lower() in text for k in exp["subject_contains"].split("|")):
+        by_name = exp.get("subject_contains") and any(k.lower() in text for k in exp["subject_contains"].split("|"))
+        # A live reader names its own exposures, so a deployment entry may instead point at the lines it is about:
+        # `evidence_file` (part of a path) and `evidence_line`, which an evidence range of the finding must cover.
+        by_lines = bool(exp.get("evidence_file")) and any(
+            exp["evidence_file"] in (e.get("file") or "")
+            and (exp.get("evidence_line") is None
+                 or e.get("line", 0) <= exp["evidence_line"] <= (e.get("end_line") or e.get("line", 0)))
+            for e in f.get("evidence") or [])
+        # When an entry gives both selectors, both must match: the lines alone never stand in for the subject.
+        if exp.get("subject_contains") and not by_name:
+            return False
+        if exp.get("evidence_file") and not by_lines:
             return False
         return True
 
@@ -1190,24 +1201,41 @@ def cmd_eval(args, out: Path) -> int:
     return 0 if recall >= args.min_recall and false_pos == 0 and join_wrong == 0 else 1
 
 
+def _find_exposure(recs: list[dict[str, Any]], exp: dict[str, Any]) -> dict[str, Any] | None:
+    """The join record an expected entry means. By `exposure` (its id) when a record has that id; otherwise by the
+    selector a live extraction can meet, since a live reader chooses its own ids: `file` with any of `kind`, `path`,
+    `service` and `port` (the listen port). A selector that picks no record, or more than one, gives None."""
+    for r in recs:
+        if r["id"] == exp.get("exposure"):
+            return r
+    if not exp.get("file"):
+        return None
+    found = [r for r in recs if r["file"] == exp["file"]
+             and all(exp.get(k) is None or got == exp[k]
+                     for k, got in (("kind", r["kind"]), ("path", r.get("path")), ("service", r.get("service")),
+                                    ("port", (r.get("listen") or {}).get("port"))))]
+    return found[0] if len(found) == 1 else None
+
+
 def _score_join(join: dict[str, Any], expected: dict[str, Any]) -> int:
     """The join itself, scored apart from the checks: `reached` lists (exposure, route, quality) that must be matched,
-    `not_reached` lists exposures that must match no handler. A join regression fails here even when no check fires."""
+    `not_reached` lists exposures that must match no handler. A join regression fails here even when no check fires.
+    An entry names its exposure by id, or by a `file` selector (see `_find_exposure`) so a live extraction is scored too."""
     want, none = expected.get("reached", []), expected.get("not_reached", [])
     if not want and not none:
         return 0
-    got = {(r["id"], m["route"]): m["quality"] for r in join.get("exposures", []) for m in r["matches"]}
-    by_id = {r["id"]: r for r in join.get("exposures", [])}
+    recs = join.get("exposures", [])
     made = left = 0
     for exp in want:
-        quality = got.get((exp["exposure"], exp["route"]))
+        rec = _find_exposure(recs, exp)
+        quality = next((m["quality"] for m in rec["matches"] if m["route"] == exp["route"]), None) if rec else None
         if quality is not None and exp.get("quality", quality) == quality:
             made += 1
             continue
         print(f"NOT REACHED  {exp['exposure']} -> {exp['route']}" + (f" as {exp['quality']}" if exp.get("quality") else "")
               + (f"  (got {quality})" if quality else "") + (f"  ({exp['why']})" if exp.get("why") else ""))
     for exp in none:
-        rec = by_id.get(exp["exposure"])
+        rec = _find_exposure(recs, exp)
         if rec is None:
             print(f"MISSING  exposure {exp['exposure']} is not in the join")
         elif rec["matches"]:

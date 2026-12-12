@@ -235,13 +235,16 @@ _KV = re.compile(r"""(?<![\w.-])(?:--?)?([A-Za-z_][\w.-]*)["']?\s*[:=]\s*("[^"]*
 _ENV_SPACE = re.compile(r"(?i)^\s*(?:ENV|ARG)\s+([A-Za-z_][\w.-]*)\s+(\S.*)$")
 _SECRET_WORDS = {"password", "passwd", "pwd", "passphrase", "secret", "secrets", "token", "key", "apikey", "credential", "credentials"}
 _NAME_ENDINGS = {"name", "ref", "file", "path", "env", "from", "enabled", "id", "url"}
+# Whole key names that contain a secret word but name a route or a table column, never a credential. The list is
+# short and exact on purpose: a name that is not on it is still held as secret-named.
+_NOT_SECRET_KEYS = {"route_key", "routekey", "partition_key", "sort_key", "range_key"}
 _PLAIN_VALUES = {"", "true", "false", "yes", "no", "on", "off", "none", "null", "~"}
 
 
 def _key_is_secret_named(key: str) -> bool:
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)
     parts = [p for p in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if p]
-    if not parts or parts == ["key"] or "public" in parts or parts[-1] in _NAME_ENDINGS:
+    if not parts or parts == ["key"] or "public" in parts or parts[-1] in _NAME_ENDINGS or "_".join(parts) in _NOT_SECRET_KEYS:
         return False
     return any(p in _SECRET_WORDS for p in parts)
 

@@ -1,0 +1,21 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "ledger/server.py",
+  "sha256": "8a5e3a3993bc01d0a379004f79a75b8ea2891956b665e2dfe284e1c518771496",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "ledger",
+  "machines": [],
+  "skipped": "no states of its own",
+  "config_reads": [
+    {
+      "key": "LEDGER_DEBUG",
+      "evidence": [
+        {
+          "file": "ledger/server.py",
+          "line": 4
+        }
+      ]
+    }
+  ]
+}

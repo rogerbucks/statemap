@@ -1,0 +1,8 @@
+stats.example.com {
+	handle /admin/stats {
+		basic_auth {
+			staff JDJhJDE0JGV4YW1wbGVoYXNoZXhhbXBsZWhhc2g
+		}
+		reverse_proxy admin:9000
+	}
+}

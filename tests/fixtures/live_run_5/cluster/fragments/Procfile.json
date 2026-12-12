@@ -1,0 +1,34 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "Procfile",
+ "sha256": "c84ea6abf059dc92a073f45f69f68d31078311320caacc9d9a5bf9d7dfa5f9f9",
+ "language": "procfile",
+ "extractor": "live reader (in-session model)",
+ "component": "platform",
+ "machines": [],
+ "exposures": [
+  {
+   "id": "procfile-web",
+   "kind": "listener",
+   "source_kind": "procfile",
+   "env": "unknown",
+   "env_basis": "none",
+   "resolution": "partial",
+   "confidence": "medium",
+   "published": true,
+   "listen": {
+    "bind": "0.0.0.0"
+   },
+   "target": {
+    "service": "ledger"
+   },
+   "evidence": [
+    {
+     "file": "Procfile",
+     "line": 1
+    }
+   ],
+   "quote": "web: python -m ledger.server --host 0.0.0.0 --port $PORT"
+  }
+ ]
+}

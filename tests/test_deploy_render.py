@@ -364,8 +364,6 @@ class Coverage(unittest.TestCase):
 class Words(unittest.TestCase):
     def test_every_deployment_check_has_plain_wording_without_forbidden_claims(self):
         for check in deploy.DEPLOY_CHECKS:
-            if check == "dx-env-divergence":
-                continue  # M5
             t = plain.FINDING_TEXT.get(check)
             self.assertIsNotNone(t, check)
             for part in (t["what"], t["why"], t["impact"], t["todo"]):

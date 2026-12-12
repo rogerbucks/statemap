@@ -1,0 +1,236 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "admin/routes.py",
+  "sha256": "80c836676cb522bac254ae58780774c9134cdbc75049be08d6dbdc2bec90393e",
+  "language": "python",
+  "extractor": "gold (hand-written)",
+  "component": "admin",
+  "machines": [
+    {
+      "id": "admin.routes:admin",
+      "layer": "security",
+      "kind": "other",
+      "long_lived": true,
+      "initial": [
+        "outside"
+      ],
+      "states": [
+        {
+          "id": "outside",
+          "kind": "initial"
+        },
+        {
+          "id": "exporting",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "id": "auditing",
+          "kind": "normal",
+          "requires": "admin",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 15
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "export",
+          "from": "outside",
+          "to": "exporting",
+          "event": "GET /admin/export",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 7,
+              "end_line": 9
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/admin/export"
+          }
+        },
+        {
+          "id": "export_done",
+          "from": "exporting",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 9
+            }
+          ]
+        },
+        {
+          "id": "audit",
+          "from": "outside",
+          "to": "auditing",
+          "event": "GET /admin/audit",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 12,
+              "end_line": 15
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "auth": [
+            "admin"
+          ],
+          "route": {
+            "method": "GET",
+            "path": "/admin/audit"
+          }
+        },
+        {
+          "id": "audit_done",
+          "from": "auditing",
+          "to": "outside",
+          "event": "respond",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 15
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "admin.routes:show_vars",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 18
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 20
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "show_vars_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /admin/vars",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 18,
+              "end_line": 20
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/admin/vars"
+          },
+          "ops_endpoint": "debug",
+          "data_exposed": [
+            "env"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "admin.routes:stats",
+      "layer": "code",
+      "kind": "function",
+      "initial": [
+        "received"
+      ],
+      "states": [
+        {
+          "id": "received",
+          "kind": "initial",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 23
+            }
+          ]
+        },
+        {
+          "id": "answered",
+          "kind": "terminal",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 25
+            }
+          ]
+        }
+      ],
+      "transitions": [
+        {
+          "id": "stats_request",
+          "from": "received",
+          "to": "answered",
+          "event": "GET /admin/stats",
+          "source": "observed",
+          "confidence": "high",
+          "evidence": [
+            {
+              "file": "admin/routes.py",
+              "line": 23,
+              "end_line": 25
+            }
+          ],
+          "channel": "http",
+          "entry": true,
+          "route": {
+            "method": "GET",
+            "path": "/admin/stats"
+          },
+          "ops_endpoint": "metrics",
+          "data_exposed": [
+            "metrics-labels"
+          ]
+        }
+      ]
+    }
+  ]
+}

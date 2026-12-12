@@ -1,0 +1,121 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "infra/main.tf",
+  "sha256": "52ad162ede2ceb5b1d9797ebbc510266dba7679ab760236ea22622b134c62093",
+  "language": "terraform",
+  "extractor": "gold (hand-written)",
+  "component": "infra",
+  "machines": [],
+  "exposures": [
+    {
+      "id": "tf-lb-80",
+      "kind": "listener",
+      "source_kind": "terraform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "port = 80 protocol = \"HTTP\"",
+      "evidence": [
+        {
+          "file": "infra/main.tf",
+          "line": 6,
+          "end_line": 9
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "cidr": [
+        "0.0.0.0/0"
+      ],
+      "listen": {
+        "port": 80,
+        "protocol": "http",
+        "tls": false
+      }
+    },
+    {
+      "id": "tf-lb-443",
+      "kind": "listener",
+      "source_kind": "terraform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "port = 443 protocol = \"HTTPS\"",
+      "evidence": [
+        {
+          "file": "infra/main.tf",
+          "line": 17,
+          "end_line": 20
+        }
+      ],
+      "confidence": "high",
+      "published": true,
+      "cidr": [
+        "0.0.0.0/0"
+      ],
+      "listen": {
+        "port": 443,
+        "protocol": "https",
+        "tls": true
+      }
+    },
+    {
+      "id": "tf-gw-export",
+      "kind": "route",
+      "source_kind": "terraform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "route_key = \"GET /admin/export\" authorization_type = \"NONE\"",
+      "evidence": [
+        {
+          "file": "infra/main.tf",
+          "line": 26,
+          "end_line": 27
+        }
+      ],
+      "confidence": "high",
+      "path": "/admin/export",
+      "match": "exact",
+      "methods": [
+        "GET"
+      ],
+      "target": {
+        "service": "admin"
+      },
+      "via": [
+        "tf-lb-80",
+        "tf-lb-443"
+      ]
+    },
+    {
+      "id": "tf-gw-audit",
+      "kind": "route",
+      "source_kind": "terraform",
+      "env": "unknown",
+      "env_basis": "none",
+      "resolution": "literal",
+      "quote": "route_key = \"GET /admin/audit\" authorization_type = \"NONE\"",
+      "evidence": [
+        {
+          "file": "infra/main.tf",
+          "line": 33,
+          "end_line": 34
+        }
+      ],
+      "confidence": "high",
+      "path": "/admin/audit",
+      "match": "exact",
+      "methods": [
+        "GET"
+      ],
+      "target": {
+        "service": "admin"
+      },
+      "via": [
+        "tf-lb-80",
+        "tf-lb-443"
+      ]
+    }
+  ]
+}

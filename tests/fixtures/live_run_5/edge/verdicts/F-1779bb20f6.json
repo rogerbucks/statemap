@@ -1,0 +1,27 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-1779bb20f6",
+ "verdict": "confirmed",
+ "reason": "nginx proxies /admin/ to the back office with no auth_basic, and export_users has no check of its own.",
+ "plain": "The admin export is open to everyone.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Anyone can download all users.",
+ "evidence": [
+  {
+   "file": "deploy/nginx.prod.conf",
+   "line": 11,
+   "end_line": 13,
+   "side": "config"
+  },
+  {
+   "file": "backoffice/routes.py",
+   "line": 6,
+   "end_line": 8,
+   "side": "code"
+  }
+ ],
+ "sides_read": [
+  "config",
+  "code"
+ ]
+}

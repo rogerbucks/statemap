@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/status", "destination": "https://ledger.example.com/status" },
+    { "source": "/ledger/(.*)", "destination": "https://ledger.example.com/ledger/$1" }
+  ]
+}

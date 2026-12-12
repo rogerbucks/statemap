@@ -1,0 +1,17 @@
+{
+ "schema": "statemap.verdict/1",
+ "finding": "F-ea6fe9d5a8",
+ "verdict": "confirmed",
+ "reason": "export_users returns every user with no check, and the route sits under /admin/.",
+ "plain": "An admin page hands over all users to anyone.",
+ "verifier": "live verifier (in-session model)",
+ "impact": "Anyone who finds the address can download the user list.",
+ "evidence": [
+  {
+   "file": "backoffice/routes.py",
+   "line": 6,
+   "end_line": 8,
+   "side": "code"
+  }
+ ]
+}

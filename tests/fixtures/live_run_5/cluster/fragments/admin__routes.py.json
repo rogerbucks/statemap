@@ -1,0 +1,249 @@
+{
+ "schema": "statemap.fragment/1",
+ "file": "admin/routes.py",
+ "sha256": "80c836676cb522bac254ae58780774c9134cdbc75049be08d6dbdc2bec90393e",
+ "language": "python",
+ "extractor": "live reader (in-session model)",
+ "component": "admin",
+ "machines": [
+  {
+   "id": "admin.routes:export_entries",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 7
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 9
+      }
+     ],
+     "requires": "admin"
+    }
+   ],
+   "transitions": [
+    {
+     "id": "export_entries",
+     "from": "start",
+     "to": "done",
+     "event": "GET /admin/export",
+     "label": "when staff ask for /admin/export",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 7,
+       "end_line": 9
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/admin/export"
+     }
+    }
+   ]
+  },
+  {
+   "id": "admin.routes:audit_log",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 12
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 15
+      }
+     ],
+     "requires": "admin"
+    }
+   ],
+   "transitions": [
+    {
+     "id": "audit_log",
+     "from": "start",
+     "to": "done",
+     "event": "GET /admin/audit",
+     "label": "when staff ask for /admin/audit",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 12,
+       "end_line": 15
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/admin/audit"
+     },
+     "auth": [
+      "admin"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "admin.routes:show_vars",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 18
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 20
+      }
+     ],
+     "requires": "admin"
+    }
+   ],
+   "transitions": [
+    {
+     "id": "show_vars",
+     "from": "start",
+     "to": "done",
+     "event": "GET /admin/vars",
+     "label": "when staff ask for /admin/vars",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 18,
+       "end_line": 20
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/admin/vars"
+     },
+     "ops_endpoint": "debug",
+     "data_exposed": [
+      "env"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "admin.routes:stats",
+   "layer": "code",
+   "kind": "function",
+   "initial": [
+    "start"
+   ],
+   "states": [
+    {
+     "id": "start",
+     "kind": "initial",
+     "label": "the request arrives",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 23
+      }
+     ]
+    },
+    {
+     "id": "done",
+     "kind": "terminal",
+     "label": "the answer is sent",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 25
+      }
+     ],
+     "requires": "admin"
+    }
+   ],
+   "transitions": [
+    {
+     "id": "stats",
+     "from": "start",
+     "to": "done",
+     "event": "GET /admin/stats",
+     "label": "when staff ask for /admin/stats",
+     "source": "observed",
+     "confidence": "high",
+     "evidence": [
+      {
+       "file": "admin/routes.py",
+       "line": 23,
+       "end_line": 25
+      }
+     ],
+     "channel": "http",
+     "entry": true,
+     "route": {
+      "method": "GET",
+      "path": "/admin/stats"
+     },
+     "ops_endpoint": "metrics",
+     "data_exposed": [
+      "metrics-labels"
+     ]
+    }
+   ]
+  }
+ ]
+}

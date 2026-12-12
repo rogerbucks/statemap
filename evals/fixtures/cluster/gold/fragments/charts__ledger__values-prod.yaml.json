@@ -1,0 +1,64 @@
+{
+  "schema": "statemap.fragment/1",
+  "file": "charts/ledger/values-prod.yaml",
+  "sha256": "6ac40f5d7138b8f984303238dba869f71d4e6dcad46ed1034dc53ba60383093d",
+  "language": "helm-values",
+  "extractor": "gold (hand-written)",
+  "component": "charts",
+  "machines": [],
+  "deploy_settings": [
+    {
+      "key": "LEDGER_DEBUG",
+      "kind": "debug",
+      "value_class": "on",
+      "env": "prod",
+      "applies_to": "ledger",
+      "quote": "LEDGER_DEBUG: \"true\"",
+      "evidence": [
+        {
+          "file": "charts/ledger/values-prod.yaml",
+          "line": 2
+        }
+      ]
+    },
+    {
+      "key": "API_DOCS",
+      "kind": "expose-docs",
+      "value_class": "on",
+      "env": "prod",
+      "applies_to": "ledger",
+      "quote": "API_DOCS: \"true\"",
+      "evidence": [
+        {
+          "file": "charts/ledger/values-prod.yaml",
+          "line": 3
+        }
+      ]
+    }
+  ],
+  "exposures": [
+    {
+      "id": "helm-prod-ingress",
+      "kind": "route",
+      "source_kind": "helm",
+      "env": "prod",
+      "env_basis": "file name values-prod.yaml",
+      "resolution": "partial",
+      "quote": "ingress: enabled: true host: ledger.example.com path: /ledger",
+      "evidence": [
+        {
+          "file": "charts/ledger/values-prod.yaml",
+          "line": 4,
+          "end_line": 7
+        }
+      ],
+      "confidence": "high",
+      "host": "ledger.example.com",
+      "path": "/ledger",
+      "match": "prefix",
+      "target": {
+        "service": "ledger"
+      }
+    }
+  ]
+}
