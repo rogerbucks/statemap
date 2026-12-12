@@ -23,7 +23,7 @@ import re
 import sys
 from typing import Any, TextIO
 
-from . import __version__, plain
+from . import __version__, mcp_panel, plain
 from .jsonschema_lite import validate as schema_validate
 from .mcp_bundle import Bundle, BundleError, BundleStore, log
 from .util import SEVERITY_ORDER
@@ -98,10 +98,31 @@ TOOLS: list[dict[str, Any]] = [
         "annotations": dict(_ANNOTATIONS),
     },
 ]
-_TOOL_BY_NAME = {t["name"]: t for t in TOOLS}
+
+# The drawing tool and the model-only marking of every tool exist only for a client that advertised the UI extension
+# (mcp_panel.UI_EXTENSION): any other client sees the four text tools exactly as before.
+DRAWING_TOOL: dict[str, Any] = {
+    "name": "show_finding_drawing",
+    "title": "Show a finding's drawing",
+    "description": ("Show the drawing of one finding in a panel in the chat, with a short written summary. If the finding has "
+                    "no drawing, only the summary and one line saying why come back."),
+    "inputSchema": {"type": "object", "required": ["bundle", "id"], "additionalProperties": False, "properties": {
+        "bundle": _BUNDLE, "id": {"type": "string", "minLength": 1, "maxLength": 200}}},
+    "outputSchema": {"type": "object", "required": ["notice", "bundle", "id", "drawing", "reason"], "properties": {
+        "notice": _NOTICE, "bundle": {"type": "string"}, "id": {"type": "string"}, "drawing": {"type": "boolean"},
+        "reason": {"type": "string"}, "parts": {"type": "array", "items": {"type": "object"}}}},
+    "annotations": dict(_ANNOTATIONS),
+    # The flat key is deprecated in the spec but hosts written against earlier drafts still read only it.
+    "_meta": {"ui": {"resourceUri": mcp_panel.RESOURCE_URI, "visibility": ["model"]}, "ui/resourceUri": mcp_panel.RESOURCE_URI},
+}
+UI_TOOLS: list[dict[str, Any]] = [dict(t, _meta={"ui": {"visibility": ["model"]}}) for t in TOOLS] + [DRAWING_TOOL]
+_TOOL_BY_NAME = {t["name"]: t for t in UI_TOOLS}
+UI_INSTRUCTIONS = (" show_finding_drawing shows one finding's drawing in a panel; the drawing goes to the panel, not to you, "
+                   "and what comes back to you is a short summary.")
 
 # JSON-RPC error codes.
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
+RESOURCE_NOT_FOUND = -32002  # https://modelcontextprotocol.io/specification/2025-11-25/server/resources (error handling)
 
 
 class _ToolError(Exception):
@@ -256,6 +277,24 @@ class Tools:
         # The text shows the short fields first so the cap never cuts the advice.
         return _result({"bundle": b.stem, "finding": out})
 
+    def show_finding_drawing(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The drawing goes only in structuredContent, which the panel reads and the model does not; `content` is a short
+        sanitised summary (capped like every other tool's text) that never holds the drawing."""
+        b = self._bundle(args)
+        f = b.by_id.get(args["id"])
+        if f is None:
+            raise _ToolError("No finding with that id in this bundle. Use list_findings to see the ids.")
+        p = self._plain_for(b, f)
+        parts, reason = b.drawing(f["id"])
+        summary = {"bundle": b.stem, "id": _cap(f["id"], 200), "check": _cap(f["check"], 80), "severity": _cap(f["severity"], 40),
+                   "status": _cap(f["status"], 40), "what": _cap(p.get("what"), 600), "why": _cap(p.get("why"), 800),
+                   "what_to_do": _cap(p.get("todo"), 800),
+                   "drawing": "Shown in the panel." if parts else reason}
+        out: dict[str, Any] = {"bundle": b.stem, "id": _cap(f["id"], 200), "drawing": bool(parts), "reason": "" if parts else reason}
+        if parts:
+            out["parts"] = [{"machine": part["machine"], "data": part["data"]} for part in parts]
+        return _result(out, summary)
+
     def get_summary(self, args: dict[str, Any]) -> dict[str, Any]:
         b = self._bundle(args)
 
@@ -292,6 +331,7 @@ class Server:
     def __init__(self, store: BundleStore):
         self.tools = Tools(store)
         self.initialized_started = False  # a good initialize request was answered
+        self.ui = False  # the client advertised the UI extension with the panel MIME type
 
     def handle_line(self, line: str) -> dict[str, Any] | None:
         """One input line in, one response out (None for a notification)."""
@@ -339,9 +379,17 @@ class Server:
         if not self.initialized_started:
             raise _RpcError(INVALID_REQUEST, "Server not initialized")
         if method == "tools/list":
-            return {"tools": TOOLS}
+            return {"tools": UI_TOOLS if self.ui else TOOLS}
         if method == "tools/call":
             return self._call(params)
+        if self.ui and method == "resources/list":
+            return {"resources": [mcp_panel.resource_entry()]}
+        if self.ui and method == "resources/read":
+            if not isinstance(params, dict) or not isinstance(params.get("uri"), str):
+                raise _RpcError(INVALID_PARAMS, "Invalid params")
+            if params["uri"] != mcp_panel.RESOURCE_URI:
+                raise _RpcError(RESOURCE_NOT_FOUND, "Resource not found")
+            return {"contents": [mcp_panel.read_resource()]}
         raise _RpcError(METHOD_NOT_FOUND, "Method not found")
 
     def _initialize(self, params: Any) -> dict[str, Any]:
@@ -350,15 +398,19 @@ class Server:
         # Version negotiation (lifecycle page): a version this server does not speak is answered with the one it does,
         # and the client decides whether to go on. Only a missing or non-string version is an error.
         self.initialized_started = True
-        return {"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {"listChanged": False}},
+        self.ui = mcp_panel.client_supports_ui(params)
+        caps: dict[str, Any] = {"tools": {"listChanged": False}}
+        if self.ui:
+            caps["resources"] = {"subscribe": False, "listChanged": False}
+        return {"protocolVersion": PROTOCOL_VERSION, "capabilities": caps,
                 "serverInfo": {"name": "statemap-results", "title": "statemap results", "version": __version__},
-                "instructions": INSTRUCTIONS}
+                "instructions": INSTRUCTIONS + (UI_INSTRUCTIONS if self.ui else "")}
 
     def _call(self, params: Any) -> dict[str, Any]:
         if not isinstance(params, dict) or not isinstance(params.get("name"), str):
             raise _RpcError(INVALID_PARAMS, "Invalid params")
         tool = _TOOL_BY_NAME.get(params["name"])
-        if tool is None:
+        if tool is None or (tool is DRAWING_TOOL and not self.ui):  # the drawing tool does not exist for a client without panels
             raise _RpcError(INVALID_PARAMS, "Unknown tool")
         args = params.get("arguments", {})
         if args is None:

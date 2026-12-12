@@ -477,6 +477,12 @@ own capability.
 - `<name>.style.json`: the presentation sidecar. It is copied from the default once and then kept, so it sets the
   colours of the built-in drawing (the one shown with scripting off) for that bundle; the live viewer keeps its own
   palette. A copy made by an older version keeps the older colours: delete it to take the current default.
+- `<name>.views.json`: each finding's drawing as data, for the results MCP server. Derived by `S render` (and so
+  `S finish`) from the same code the report's drawings use; never edit it. It holds `file:line` evidence only, no
+  links (every `h` is null, and only same-document `#id` anchors survive), and no repo root, home folder or absolute
+  path; a string that looks like a secret is replaced whole. Each finding's entry is capped at 150,000 characters;
+  over the cap, or with nothing to draw, it keeps its text and says why there is no drawing. It carries the sha256 of
+  the source file it was made from, so a server treats it as out of date once the source changes.
 
 The report opens with **Since the last scan** (from `history/`; see section 1).
 

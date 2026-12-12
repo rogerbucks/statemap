@@ -33,8 +33,22 @@ async function launch() {
   const s = (m, p) => send(m, p, sessionId);
   await s('Page.enable'); await s('Runtime.enable');
   const errors = [];
+  // A sandboxed frame the top page cannot reach into may run in a process of its own: it is then a target of its own, and is
+  // driven through the session it is attached with.
+  const frames = [];
+  await s('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   listeners.push(m => {
-    if (m.sessionId === sessionId && m.method === 'Runtime.exceptionThrown') { errors.push(m.params.exceptionDetails.text + ' ' + JSON.stringify(m.params.exceptionDetails.exception || {}).slice(0, 200)); }
+    if (m.sessionId === sessionId && m.method === 'Target.attachedToTarget' && m.params.targetInfo.type === 'iframe') {
+      frames.push(m.params.sessionId);
+      send('Runtime.enable', {}, m.params.sessionId).catch(() => {});
+    }
+    if (m.method === 'Target.detachedFromTarget') {
+      const i = frames.indexOf(m.params.sessionId);
+      if (i >= 0) { frames.splice(i, 1); }
+    }
+  });
+  listeners.push(m => {
+    if ((m.sessionId === sessionId || frames.indexOf(m.sessionId) >= 0) && m.method === 'Runtime.exceptionThrown') { errors.push(m.params.exceptionDetails.text + ' ' + JSON.stringify(m.params.exceptionDetails.exception || {}).slice(0, 200)); }
   });
   const page = {
     errors,
@@ -43,6 +57,14 @@ async function launch() {
     sleep: ms => new Promise(r => setTimeout(r, ms)),
     async eval(expr) {
       const r = await s('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+      if (r.exceptionDetails) { throw new Error(r.exceptionDetails.exception ? r.exceptionDetails.exception.description : r.exceptionDetails.text); }
+      return r.result.value;
+    },
+    // Runs a script inside the page's sandboxed iframe, when that frame is a target of its own.
+    async evalInFrame(expr) {
+      const fs = frames[frames.length - 1];
+      if (!fs) { throw new Error('the page holds no frame of its own to drive'); }
+      const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, fs);
       if (r.exceptionDetails) { throw new Error(r.exceptionDetails.exception ? r.exceptionDetails.exception.description : r.exceptionDetails.text); }
       return r.result.value;
     },
