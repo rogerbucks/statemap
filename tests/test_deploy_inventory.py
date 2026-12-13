@@ -20,7 +20,7 @@ from smlib.validate import check_fragment, redact_text
 
 EDGE = ROOT / "evals" / "fixtures" / "edge"
 FIXTURES = ROOT / "evals" / "fixtures"
-SECRET = "hunter2hunter2"
+PLANTED = "hunter2hunter2"  # a made-up value planted in the test repos, for redaction to find and hide
 
 
 def tmp(testcase) -> Path:
@@ -274,12 +274,12 @@ class WhichFilesAreSeen(unittest.TestCase):
             inv_mod.run_inventory(out, {**cfg, "repo": str(repo)})
 
 
-COMPOSE_SECRET = (
+COMPOSE_PLANTED = (
     "services:\n"
     "  web:\n"
     "    image: example/web:1\n"
     "    environment:\n"
-    f"      DB_PASSWORD: {SECRET}\n"
+    f"      DB_PASSWORD: {PLANTED}\n"
     "      DEBUG: \"true\"\n"
     "      DSN: postgres://app:pw12345@db.example.com/app\n"
     "    ports:\n"
@@ -292,9 +292,9 @@ class SecretsAreHidden(unittest.TestCase):
 
     def setUp(self):
         self.repo = tmp(self)
-        put(self.repo, "docker-compose.prod.yml", COMPOSE_SECRET)
-        put(self.repo, ".env", f"DEBUG=true\nPORT=8080\nAPI_BASE=https://api.example.com\nDB_PASSWORD={SECRET}\nTOKEN=${{TOKEN}}\n")
-        put(self.repo, "Dockerfile", f"FROM scratch\nENV API_TOKEN {SECRET}\nEXPOSE 80\n")
+        put(self.repo, "docker-compose.prod.yml", COMPOSE_PLANTED)
+        put(self.repo, ".env", f"DEBUG=true\nPORT=8080\nAPI_BASE=https://api.example.com\nDB_PASSWORD={PLANTED}\nTOKEN=${{TOKEN}}\n")
+        put(self.repo, "Dockerfile", f"FROM scratch\nENV API_TOKEN {PLANTED}\nEXPOSE 80\n")
         self.out, self.files = inventory_of(self, self.repo)
 
     def test_the_seeded_secret_is_caught_by_line(self):
@@ -303,14 +303,14 @@ class SecretsAreHidden(unittest.TestCase):
         self.assertEqual(self.files["Dockerfile"]["secret_lines"], [2])
 
     def test_redaction_keeps_the_lines_and_hides_the_values(self):
-        red, changed, hidden = redact_text(COMPOSE_SECRET, "compose")
-        self.assertEqual(len(red.split("\n")), len(COMPOSE_SECRET.split("\n")))
-        self.assertNotIn(SECRET, red)
+        red, changed, hidden = redact_text(COMPOSE_PLANTED, "compose")
+        self.assertEqual(len(red.split("\n")), len(COMPOSE_PLANTED.split("\n")))
+        self.assertNotIn(PLANTED, red)
         self.assertNotIn("pw12345", red)
         self.assertIn("DB_PASSWORD: <redacted>", red)
         self.assertIn('DEBUG: "true"', red)
         self.assertEqual(changed, [5, 7])
-        self.assertIn(SECRET, hidden)
+        self.assertIn(PLANTED, hidden)
 
     def test_env_files_keep_keys_and_a_few_plain_values_only(self):
         text = (self.repo / ".env").read_text()
@@ -328,12 +328,12 @@ class SecretsAreHidden(unittest.TestCase):
         self.assertEqual(run(self.out, "brief", "extract", "W1"), 0)
         copy_ = redacted_copy_path(self.out, "docker-compose.prod.yml")
         self.assertTrue(copy_.exists())
-        self.assertEqual(copy_.read_text().count("\n"), COMPOSE_SECRET.count("\n"))
+        self.assertEqual(copy_.read_text().count("\n"), COMPOSE_PLANTED.count("\n"))
         found = []
         for path in self.out.rglob("*"):
             if path.is_file():
                 text = path.read_text(errors="replace")
-                if SECRET in text or "pw12345" in text:
+                if PLANTED in text or "pw12345" in text:
                     found.append(path.name)
         self.assertEqual(found, [])
 
@@ -350,7 +350,7 @@ class SecretsAreHidden(unittest.TestCase):
         return check_fragment(f, self.files, self.repo)[0]
 
     def test_a_fragment_quoting_the_value_is_refused(self):
-        errors = self.errors(self.frag(quote=f"DB_PASSWORD: {SECRET}", evidence=[{"file": "docker-compose.prod.yml", "line": 5}],
+        errors = self.errors(self.frag(quote=f"DB_PASSWORD: {PLANTED}", evidence=[{"file": "docker-compose.prod.yml", "line": 5}],
                                        listen={"port": 8080}, target={"service": "web", "port": 80}))
         self.assertTrue(any("secret" in e for e in errors), errors)
 

@@ -54,12 +54,13 @@ def slug(text: str) -> str:
     return "m-" + re.sub(r"[^A-Za-z0-9_]+", "-", text).strip("-").lower()
 
 
-XML_BAD = re.compile("[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]")
+# The characters XML 1.0 forbids: C0 controls other than tab, newline and carriage return, and U+FFFE and U+FFFF.
+XML_BAD = dict.fromkeys([*range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20), 0xFFFE, 0xFFFF])
 
 
 def xml_clean(text: str) -> str:
     """Drop the control characters an SVG picture cannot hold, so a saved drawing always opens."""
-    return XML_BAD.sub("", text)
+    return text.translate(XML_BAD)
 
 
 READ_STATUSES = ("new", "changed", "unchanged")

@@ -189,7 +189,7 @@ def out_lock(out: Path, wait: float = LOCK_WAIT):
         yield
         return
     try:
-        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)  # owner-only, like every record in OUT
     except OSError as exc:
         raise StatemapError(f"cannot take the lock {path}: {exc}") from exc
     try:

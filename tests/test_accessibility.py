@@ -248,18 +248,18 @@ class RenderedReport(unittest.TestCase):
 
     def test_it_stays_offline_and_the_script_is_only_an_inline_enhancement(self):
         self.assertNotRegex(self.raw, r"(?i)<script[^>]*\ssrc=|\son\w+=|javascript:")
-        scripts = re.findall(r"<script([^>]*)>", self.raw)
+        scripts = re.findall(r"(?i)<script\b([^>]*)>", self.raw)
         self.assertEqual(sorted(scripts), ["", ' type="application/json" id="sm-data"'], "one inline script and one data island, nothing else")
         self.assertNotRegex(self.raw, r"(?i)(src|href)=\"https?://|@import|url\(\s*['\"]?https?:")
         self.assertNotIn("<link", self.raw)
 
     def script(self):
-        return re.search(r"<script>(.*?)</script>", self.raw, re.S).group(1)
+        return re.search(r"<script>(.*?)</script\b[^>]*>", self.raw, re.S | re.I).group(1)
 
     def test_the_page_is_complete_without_scripting(self):
         # Nothing is hidden in the HTML itself, every control the script adds is built by the script, and the
         # altitude switch, the details and the contents list are native.
-        body = re.sub(r"<script>.*?</script>", "", self.raw, flags=re.S)
+        body = re.sub(r"<script>.*?</script\b[^>]*>", "", self.raw, flags=re.S | re.I)
         self.assertNotRegex(body, r"<[^>]+\shidden[\s>=]")
         self.assertNotIn('id="q"', body)
         self.assertIn('class="toc"', body)
@@ -347,7 +347,7 @@ class RenderedReport(unittest.TestCase):
 
     def test_without_the_script_every_finding_walk_and_machine_is_still_readable(self):
         import json as j
-        body = re.sub(r"<script.*?</script>", "", self.raw, flags=re.S)
+        body = re.sub(r"<script\b.*?</script\b[^>]*>", "", self.raw, flags=re.S | re.I)
         cards = re.findall(r'<article class="finding [^>]*>.*?</article>', body, re.S)
         self.assertTrue(cards)
         for c in cards:
